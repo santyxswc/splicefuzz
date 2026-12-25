@@ -12,15 +12,15 @@ keywords = ["fuzzing", "corpus", "linux"]
 categories = ["development-tools::testing", "filesystem"]
 
 [dependencies]
-splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
-splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
-splicefuzz-os = { path = "../splicefuzz-os", version = "0.1.0" }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.2.0" }
+splicefuzz-os = { path = "../splicefuzz-os", version = "0.2.0" }
 thiserror = "2"
 
 # The ports in memory come from testing/synthetic, and the tests that every
 # implementation of the ports has to pass from testing/contract.
 [dev-dependencies]
-splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.1.0" }
+splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.2.0" }
 splicefuzz-contract = { path = "../../testing/contract" }
 splicefuzz-synthetic = { path = "../../testing/synthetic" }
 

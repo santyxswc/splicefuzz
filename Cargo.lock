@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
@@ -220,14 +220,14 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rand_xoshiro",
 ]
 
 [[package]]
 name = "splicefuzz-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz",
  "splicefuzz-contract",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-triage",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-exec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-monitor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-mutators"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-os"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "rustix",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-contract",
  "splicefuzz-core",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-synthetic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-contract",
  "splicefuzz-core",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-triage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
 ]
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "serde_json",

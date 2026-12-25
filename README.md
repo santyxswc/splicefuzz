@@ -125,8 +125,8 @@ The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), t
 Each [release](https://github.com/santyxswc/splicefuzz/releases) has a static binary for Linux on x86-64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
 
 ```sh
-archive=splicefuzz-0.1.0-x86_64-unknown-linux-musl.tar.gz
-gh release download v0.1.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
+archive=splicefuzz-0.2.0-x86_64-unknown-linux-musl.tar.gz
+gh release download v0.2.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/splicefuzz \
   --signer-workflow santyxswc/splicefuzz/.github/workflows/build-release.yml

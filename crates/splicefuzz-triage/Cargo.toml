@@ -12,7 +12,7 @@ keywords = ["fuzzing", "asan", "sanitizer", "parser", "no-std"]
 categories = ["no-std", "parser-implementations", "development-tools::testing"]
 
 [dependencies]
-splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
 
 [lints]
 workspace = true

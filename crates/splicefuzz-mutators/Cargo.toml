@@ -12,8 +12,8 @@ keywords = ["fuzzing", "mutation", "havoc", "no-std"]
 categories = ["no-std", "development-tools::testing"]
 
 [dependencies]
-splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
-splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.2.0" }
 
 [lints]
 workspace = true

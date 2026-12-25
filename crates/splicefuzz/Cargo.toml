@@ -13,14 +13,14 @@ categories = ["development-tools::testing"]
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
-splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
-splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
-splicefuzz-exec = { path = "../splicefuzz-exec", version = "0.1.0" }
-splicefuzz-monitor = { path = "../splicefuzz-monitor", version = "0.1.0" }
-splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.1.0" }
-splicefuzz-os = { path = "../splicefuzz-os", version = "0.1.0" }
-splicefuzz-store = { path = "../splicefuzz-store", version = "0.1.0" }
-splicefuzz-triage = { path = "../splicefuzz-triage", version = "0.1.0" }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.2.0" }
+splicefuzz-exec = { path = "../splicefuzz-exec", version = "0.2.0" }
+splicefuzz-monitor = { path = "../splicefuzz-monitor", version = "0.2.0" }
+splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.2.0" }
+splicefuzz-os = { path = "../splicefuzz-os", version = "0.2.0" }
+splicefuzz-store = { path = "../splicefuzz-store", version = "0.2.0" }
+splicefuzz-triage = { path = "../splicefuzz-triage", version = "0.2.0" }
 thiserror = "2"
 
 [dev-dependencies]
