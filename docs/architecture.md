@@ -7,19 +7,22 @@ This document describes the code that exists and the rules it is checked against
 | Crate | Layer | Contents |
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `Mutator`: the port through which an input is changed. The loop of the fuzzer is planned |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, blind for now, which decides what is a finding and which ones are saved. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade |
+| [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. Its tests are those of `campaign` |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
 The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill.
 
-There is no command that fuzzes yet. The generator, the operations and the mutator are used only by their tests.
+The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
+
+There is no command that fuzzes yet. The campaign, the generator, the operations and the mutator are used only by their tests.
 
 ## How a target is run
 
@@ -47,6 +50,31 @@ These parts exist so that a campaign can be run again with the same result, and 
 **Lineage.** `encode` writes where an input comes from as text: a seed, or the number of its parent and one operation on each line. Each lineage has one text, and `decode` refuses any other. A record can come from somebody else's directory, so the decoder has limits and is fuzzed. The grammar is in the documentation of the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs). Nothing writes these records to disk yet.
 
 A stored list of operations rebuilds its input in later versions too. Running a campaign again from its seed needs the same version, because the mutator can change.
+
+## How a campaign runs
+
+`campaign` is a function of the engine, so it cannot start a process, open a file, read a clock or ask the system for random numbers. It gets all of that through ports, which are traits:
+
+| Port | What the campaign asks of it |
+| --- | --- |
+| `Executor` | To run the target on an input |
+| `Corpus` | How many seeds there are, and the bytes of one |
+| `Scheduler` | Which seed is mutated next. `Uniform` gives all the same probability |
+| `Mutator` | To change a copy of it |
+| `FindingSink` | To save a finding with its lineage |
+| `EventSink` | Nothing: it is told what happens |
+| `Clock` | How long the campaign has been running |
+| `StopSignal` | Whether somebody wants it to end |
+
+1. Every seed is run once, in order. One that crashes or times out is a finding and is not mutated. If none is left, the campaign ends with an error.
+2. Until the budget is spent or a stop is requested, the scheduler chooses a seed, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes is forgotten, because without coverage nothing says whether it did something new.
+3. The campaign returns a summary, which is also the last event.
+
+An error of a port ends the campaign and is never a finding.
+
+**Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, or a crash with a given signal. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
+
+**What repeats.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds count, or a duration. If both are executions, no decision looks at the clock. Then two campaigns with the same seed, corpus and mutator save the same findings in the same order and emit the same events, apart from the times in them, as long as the target depends only on its input. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not repeat.
 
 ## Layers
 

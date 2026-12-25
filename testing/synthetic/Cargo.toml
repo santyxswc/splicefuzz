@@ -1,0 +1,20 @@
+[package]
+name = "splicefuzz-synthetic"
+description = "A target that is not a process and ports in memory, for the tests of splicefuzz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+splicefuzz-core = { path = "../../crates/splicefuzz-core" }
+splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
+
+[dev-dependencies]
+splicefuzz-mutators = { path = "../../crates/splicefuzz-mutators" }
+
+[lints]
+workspace = true

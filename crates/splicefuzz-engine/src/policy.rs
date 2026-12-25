@@ -1,0 +1,120 @@
+/*
+ * @file policy.rs
+ * @brief Decides which findings are saved.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Decides which findings are saved.
+//!
+//! A blind fuzzer runs into the same bug thousands of times. The rule that
+//! keeps that from filling the disk:
+//!
+//! * Findings are put in buckets by their [`FindingKind`].
+//! * An input that was already recorded in its bucket is dropped.
+//! * A bucket takes a limited number of inputs. The rest are dropped.
+//! * What is dropped is counted.
+//!
+//! It counts too much, because different inputs that reach one bug are
+//! different findings. It also counts too little, because two bugs with the
+//! same signal share a bucket, and the first can fill it. Grouping by cause is
+//! the task of the triage, planned for a later version.
+//!
+//! The memory is bounded: a bucket keeps a copy of what it recorded, and there
+//! are at most 65 buckets, one for each signal and one for timeouts.
+
+#[cfg(test)]
+mod tests;
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
+
+use crate::FindingKind;
+
+/// @brief What happened to the findings of one kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FindingCounts {
+    /// @brief Those that were saved.
+    pub recorded: u64,
+    /// @brief Those that were dropped because the same input is saved.
+    pub duplicates: u64,
+    /// @brief Those that were dropped because enough of the kind are saved. An
+    /// input that comes twice is counted twice: it is not remembered.
+    pub over_limit: u64,
+}
+
+impl FindingCounts {
+    /// @brief Counts the findings that were not saved.
+    ///
+    /// @return The sum of the two reasons.
+    #[must_use]
+    pub const fn dropped(&self) -> u64 {
+        self.duplicates.saturating_add(self.over_limit)
+    }
+}
+
+/// @brief What was seen of one kind.
+#[derive(Debug, Default)]
+struct Bucket {
+    /// @brief The inputs that were recorded.
+    inputs: BTreeSet<Vec<u8>>,
+    /// @brief The counts.
+    counts: FindingCounts,
+}
+
+/// @brief Decides which findings are saved, and counts them all.
+#[derive(Debug)]
+pub struct FindingPolicy {
+    /// @brief Most inputs of a bucket.
+    limit: NonZeroUsize,
+    /// @brief The buckets that have seen a finding.
+    buckets: BTreeMap<FindingKind, Bucket>,
+}
+
+impl FindingPolicy {
+    /// @brief Creates the policy of a campaign.
+    ///
+    /// @param limit Most findings of each kind that are saved.
+    ///
+    /// @return The policy, which has seen nothing.
+    pub const fn new(limit: NonZeroUsize) -> Self {
+        Self {
+            limit,
+            buckets: BTreeMap::new(),
+        }
+    }
+
+    /// @brief Decides about one finding and counts it.
+    ///
+    /// @param kind Its kind.
+    ///
+    /// @param input Its input. It is copied only if the answer is yes.
+    ///
+    /// @return Whether it has to be saved.
+    pub fn admit(&mut self, kind: FindingKind, input: &[u8]) -> bool {
+        let Bucket { inputs, counts } = self.buckets.entry(kind).or_default();
+        let (count, admitted) = if inputs.contains(input) {
+            (&mut counts.duplicates, false)
+        } else if inputs.len() >= self.limit.get() {
+            (&mut counts.over_limit, false)
+        } else {
+            inputs.insert(input.to_vec());
+            (&mut counts.recorded, true)
+        };
+        *count = count.saturating_add(1);
+        admitted
+    }
+
+    /// @brief Gives the counts.
+    ///
+    /// @return Those of each kind that was seen.
+    pub fn counts(&self) -> BTreeMap<FindingKind, FindingCounts> {
+        self.buckets
+            .iter()
+            .map(|(kind, bucket)| (*kind, bucket.counts))
+            .collect()
+    }
+}

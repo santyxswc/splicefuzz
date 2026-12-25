@@ -1,0 +1,160 @@
+/*
+ * @file config.rs
+ * @brief What a campaign is told to do, and what it says at the end.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What a campaign is told to do, and what it says at the end.
+
+use alloc::collections::BTreeMap;
+use core::num::{NonZeroU64, NonZeroUsize};
+use core::time::Duration;
+
+use crate::{FindingCounts, FindingKind};
+
+/// @brief When a campaign ends by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Budget {
+    /// @brief After exactly so many executions. Those of the seeds count, so a
+    /// small budget can end before every seed was run.
+    Executions(u64),
+    /// @brief Before the first execution that would start when the clock has
+    /// reached this time.
+    Duration(Duration),
+}
+
+/// @brief How often [`Event::Progress`](crate::Event::Progress) is emitted.
+///
+/// Whether it is time is looked at after each execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressInterval {
+    /// @brief Each time that the number of executions is a multiple of this.
+    Executions(NonZeroU64),
+    /// @brief When at least this time has passed since the last one, or since
+    /// the campaign started.
+    Duration(Duration),
+}
+
+/// @brief What decides how a campaign runs, apart from its ports.
+///
+/// @example
+///
+/// ```
+/// use core::time::Duration;
+///
+/// use splicefuzz_engine::{Budget, CampaignConfig};
+///
+/// let mut config = CampaignConfig::new(7, Budget::Executions(100_000));
+/// assert_eq!(config.max_findings_per_kind.get(), 8);
+/// assert!(config.is_deterministic());
+///
+/// config.budget = Budget::Duration(Duration::from_secs(60));
+/// assert!(!config.is_deterministic());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CampaignConfig {
+    /// @brief The seed of every random decision.
+    pub seed: u64,
+    /// @brief When the campaign ends.
+    pub budget: Budget,
+    /// @brief How often it says how it is going.
+    pub progress: ProgressInterval,
+    /// @brief Most findings of each [`FindingKind`] that are saved. A copy of
+    /// their inputs stays in memory.
+    pub max_findings_per_kind: NonZeroUsize,
+}
+
+impl CampaignConfig {
+    /// @brief Findings of each kind that are saved, if nothing else is said.
+    const MAX_FINDINGS_PER_KIND: NonZeroUsize = match NonZeroUsize::new(8) {
+        Some(limit) => limit,
+        None => NonZeroUsize::MIN,
+    };
+
+    /// @brief Executions between two progress events, if nothing else is said.
+    const PROGRESS_EXECUTIONS: NonZeroU64 = match NonZeroU64::new(1000) {
+        Some(executions) => executions,
+        None => NonZeroU64::MIN,
+    };
+
+    /// @brief Configures a campaign with the default values.
+    ///
+    /// @param seed The seed.
+    ///
+    /// @param budget When it ends.
+    ///
+    /// @return The configuration: progress every 1000 executions, and at most 8
+    /// findings of each kind.
+    #[must_use]
+    pub const fn new(seed: u64, budget: Budget) -> Self {
+        Self {
+            seed,
+            budget,
+            progress: ProgressInterval::Executions(Self::PROGRESS_EXECUTIONS),
+            max_findings_per_kind: Self::MAX_FINDINGS_PER_KIND,
+        }
+    }
+
+    /// @brief Tells whether no decision of the campaign looks at the clock.
+    ///
+    /// @return `true` if both the budget and the progress are counted in
+    /// executions.
+    #[must_use]
+    pub const fn is_deterministic(&self) -> bool {
+        matches!(
+            (self.budget, self.progress),
+            (Budget::Executions(_), ProgressInterval::Executions(_))
+        )
+    }
+}
+
+/// @brief Why a campaign ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// @brief The budget was spent. It is also the reason if a stop was
+    /// requested when nothing was left to do.
+    BudgetSpent,
+    /// @brief Somebody asked for it.
+    StopRequested,
+}
+
+/// @brief Whether the findings of a campaign can be had again.
+///
+/// Repeating means the same version, seed, corpus, mutator and limit of
+/// findings, and a budget of [`Summary::executions`]. That works too for a
+/// campaign that was stopped by the clock or by a request: neither changes what
+/// was done before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reproducibility {
+    /// @brief Nothing that was observed depends on time.
+    ///
+    /// @note It assumes that the target depends only on its input. The engine
+    /// cannot check that, and it cannot see that an execution almost timed out.
+    Kept,
+    /// @brief An execution timed out. Whether it does so again depends on the
+    /// load of the machine, and so does what follows from it.
+    Lost {
+        /// @brief The first execution that did. What came before it can still be
+        /// repeated.
+        execution: u64,
+    },
+}
+
+/// @brief What a campaign did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    /// @brief How many times the target was run, those of the seeds included.
+    pub executions: u64,
+    /// @brief The findings of each kind that was seen.
+    pub findings: BTreeMap<FindingKind, FindingCounts>,
+    /// @brief Why it ended.
+    pub stop: StopReason,
+    /// @brief Whether it can be repeated.
+    pub reproducibility: Reproducibility,
+    /// @brief What the clock said at the end. It is an observation, and it
+    /// differs when the campaign is repeated.
+    pub elapsed: Duration,
+}

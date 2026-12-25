@@ -13,11 +13,21 @@
 //! processes and never looks at a clock: what it needs from the outside, it
 //! asks for through a trait that an outer crate implements (ADR 0007).
 //!
-//! * [`Executor`]: the port for running a target.
-//! * [`Mutator`]: the port for changing an input.
-//! * [`repro()`]: runs a target once and reads its sanitizer report.
+//! The use cases:
 //!
-//! The loop of the fuzzer does not exist yet.
+//! * [`repro()`]: runs a target once and reads its sanitizer report.
+//! * [`campaign()`]: fuzzes a target, without coverage yet, in a way that can be
+//!   repeated.
+//!
+//! The ports:
+//!
+//! * [`Executor`]: runs a target.
+//! * [`Corpus`]: has the inputs that a campaign starts from.
+//! * [`Scheduler`]: chooses which one is mutated next. [`Uniform`] is one.
+//! * [`Mutator`]: changes an input.
+//! * [`FindingSink`]: saves what was found.
+//! * [`EventSink`]: is told what happens.
+//! * [`Clock`] and [`StopSignal`]: the time, and the request to stop.
 
 #![no_std]
 #![deny(
@@ -34,10 +44,27 @@
 
 extern crate alloc;
 
+mod campaign;
+mod control;
+mod corpus;
+mod event;
 mod executor;
+mod finding;
 mod mutator;
+mod policy;
 mod repro;
+mod scheduler;
 
+pub use campaign::{
+    Budget, CampaignConfig, CampaignError, Ports, PortsError, ProgressInterval, Reproducibility,
+    StopReason, Summary, campaign,
+};
+pub use control::{Clock, StopSignal};
+pub use corpus::Corpus;
+pub use event::{Event, EventSink, Origin};
 pub use executor::{Execution, Executor};
+pub use finding::{Finding, FindingKind, FindingSink};
 pub use mutator::Mutator;
+pub use policy::FindingCounts;
 pub use repro::{ReportOutcome, Reproduction, repro};
+pub use scheduler::{Scheduler, Uniform};

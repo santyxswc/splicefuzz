@@ -1,0 +1,261 @@
+/*
+ * @file memory.rs
+ * @brief The other ports of a campaign, in memory.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The other ports of a campaign, in memory.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use splicefuzz_core::lineage::{EntryId, Lineage};
+use splicefuzz_engine::{
+    Clock, Corpus, Event, EventSink, Finding, FindingKind, FindingSink, StopSignal, Summary,
+};
+
+use crate::{Calls, Injected};
+
+/// @brief A corpus in memory that remembers what was read.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryCorpus {
+    /// @brief The entries, in the order of their identifiers.
+    entries: Vec<Vec<u8>>,
+    /// @brief Every read that succeeded, in order.
+    pub reads: Vec<EntryId>,
+    /// @brief The calls so far.
+    calls: Calls,
+}
+
+impl MemoryCorpus {
+    /// @brief Creates a corpus.
+    ///
+    /// @param entries The bytes of each entry.
+    ///
+    /// @return The corpus.
+    pub fn new(entries: impl IntoIterator<Item = impl Into<Vec<u8>>>) -> Self {
+        Self {
+            entries: entries.into_iter().map(Into::into).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// @brief Makes one read fail.
+    ///
+    /// @param call Its number, from 1.
+    ///
+    /// @return The corpus.
+    #[must_use]
+    pub fn fails_at(mut self, call: u64) -> Self {
+        self.calls.failing = Some(call);
+        self
+    }
+
+    /// @brief Gives the bytes of an entry.
+    ///
+    /// @param entry The entry.
+    ///
+    /// @return Its bytes.
+    ///
+    /// # Panics
+    ///
+    /// There is no such entry.
+    #[must_use]
+    pub fn bytes(&self, entry: EntryId) -> &[u8] {
+        let index = usize::try_from(entry.number()).expect("an index of 32 bits fits");
+        &self.entries[index]
+    }
+}
+
+impl Corpus for MemoryCorpus {
+    type Error = Injected;
+
+    /// @brief Counts the entries.
+    ///
+    /// @return How many there are.
+    fn entry_count(&self) -> u32 {
+        u32::try_from(self.entries.len()).expect("a test has less than 2^32 entries")
+    }
+
+    /// @brief Copies an entry and remembers that it was read.
+    ///
+    /// @param entry The entry.
+    ///
+    /// @param\[out\] input Receives its bytes.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Injected)` It is the read that has to fail. Half of the entry
+    /// was copied, as when a file cannot be read to its end.
+    fn read(&mut self, entry: EntryId, input: &mut Vec<u8>) -> Result<(), Injected> {
+        assert_eq!(*input, [], "the port promises an empty buffer");
+        let bytes = self.bytes(entry);
+        let half = bytes.len() / 2;
+        input.extend_from_slice(&bytes[..half]);
+        self.calls.next()?;
+        input.extend_from_slice(&self.bytes(entry)[half..]);
+        self.reads.push(entry);
+        Ok(())
+    }
+}
+
+/// @brief A [`Finding`] that owns what it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFinding {
+    /// @brief How the execution ended.
+    pub kind: FindingKind,
+    /// @brief The number of the execution.
+    pub execution: u64,
+    /// @brief The input.
+    pub input: Vec<u8>,
+    /// @brief Where it comes from.
+    pub lineage: Lineage,
+    /// @brief What the target wrote.
+    pub diagnostics: Vec<u8>,
+}
+
+/// @brief Keeps the findings in memory.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryFindings {
+    /// @brief The findings, in the order in which they were recorded.
+    pub saved: Vec<SavedFinding>,
+    /// @brief The calls so far.
+    calls: Calls,
+}
+
+impl MemoryFindings {
+    /// @brief Makes one call fail.
+    ///
+    /// @param call Its number, from 1.
+    ///
+    /// @return The sink.
+    #[must_use]
+    pub fn fails_at(mut self, call: u64) -> Self {
+        self.calls.failing = Some(call);
+        self
+    }
+}
+
+impl FindingSink for MemoryFindings {
+    type Error = Injected;
+
+    /// @brief Copies the finding.
+    ///
+    /// @param finding The finding.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Injected)` It is the call that has to fail. Nothing was kept.
+    fn record(&mut self, finding: &Finding<'_>) -> Result<(), Injected> {
+        self.calls.next()?;
+        self.saved.push(SavedFinding {
+            kind: finding.kind,
+            execution: finding.execution,
+            input: finding.input.to_vec(),
+            lineage: finding.lineage.clone(),
+            diagnostics: finding.diagnostics.to_vec(),
+        });
+        Ok(())
+    }
+}
+
+/// @brief Keeps every event.
+#[derive(Debug, Clone, Default)]
+pub struct Recorder {
+    /// @brief The events, in order.
+    pub events: Vec<Event>,
+}
+
+impl EventSink for Recorder {
+    /// @brief Copies the event.
+    ///
+    /// @param event The event.
+    fn emit(&mut self, event: &Event) {
+        self.events.push(event.clone());
+    }
+}
+
+/// @brief Sets every time to zero, to compare the events of two campaigns.
+///
+/// @param events The events.
+///
+/// @return The same events without what the clock said.
+#[must_use]
+pub fn without_times(events: &[Event]) -> Vec<Event> {
+    events
+        .iter()
+        .cloned()
+        .map(|event| match event {
+            Event::Progress {
+                executions,
+                findings,
+                elapsed: _,
+            } => Event::Progress {
+                executions,
+                findings,
+                elapsed: Duration::ZERO,
+            },
+            Event::Finished(summary) => Event::Finished(Summary {
+                elapsed: Duration::ZERO,
+                ..summary
+            }),
+            Event::Started { .. }
+            | Event::SeedRun { .. }
+            | Event::ReproducibilityLost { .. }
+            | Event::FindingRecorded { .. } => event,
+        })
+        .collect()
+}
+
+/// @brief A clock that moves only when it is told to. Its copies are the same
+/// clock.
+#[derive(Debug, Clone, Default)]
+pub struct ManualClock {
+    /// @brief What it shows.
+    now: Rc<Cell<Duration>>,
+}
+
+impl ManualClock {
+    /// @brief Moves the clock forward.
+    ///
+    /// @param by How much.
+    pub fn advance(&self, by: Duration) {
+        self.now.set(self.now.get() + by);
+    }
+}
+
+impl Clock for ManualClock {
+    /// @brief Reads the clock.
+    ///
+    /// @return How much it was advanced in all.
+    fn elapsed(&self) -> Duration {
+        self.now.get()
+    }
+}
+
+/// @brief A request to stop that a test makes. Its copies are the same flag.
+#[derive(Debug, Clone, Default)]
+pub struct StopFlag {
+    /// @brief Whether it was made.
+    requested: Rc<Cell<bool>>,
+}
+
+impl StopFlag {
+    /// @brief Requests the stop.
+    pub fn request(&self) {
+        self.requested.set(true);
+    }
+}
+
+impl StopSignal for StopFlag {
+    /// @brief Tells whether [`StopFlag::request`] was called.
+    ///
+    /// @return Whether it was.
+    fn is_requested(&self) -> bool {
+        self.requested.get()
+    }
+}
