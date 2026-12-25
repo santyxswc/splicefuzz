@@ -152,6 +152,10 @@ pub enum StoredFile {
     Format,
     /// @brief The list of the names that the seeds had.
     Seeds,
+    /// @brief What decides the campaign, as its user gave it.
+    Parameters,
+    /// @brief The log of what happened in the campaign.
+    Events,
     /// @brief The bytes of an input.
     Input(SavedInput),
     /// @brief The record that says where an input comes from.
@@ -164,10 +168,12 @@ pub enum StoredFile {
 impl StoredFile {
     /// @brief Gives the directory that the file is in.
     ///
-    /// @return Its path inside the output directory.
+    /// @return Its path inside the output directory, or an empty text for a file
+    /// that is directly in it.
     pub(crate) fn folder(self) -> String {
         match self {
-            Self::Format | Self::Seeds => OWN.to_owned(),
+            Self::Events => String::new(),
+            Self::Format | Self::Seeds | Self::Parameters => OWN.to_owned(),
             Self::Input(input) => input.kind().to_owned(),
             Self::Lineage(input) => format!("{OWN}/lineage/{}", input.kind()),
             Self::Diagnostics(input) => format!("{OWN}/diagnostics/{}", input.kind()),
@@ -181,6 +187,8 @@ impl StoredFile {
         own_name(&match self {
             Self::Format => "format".to_owned(),
             Self::Seeds => "seeds".to_owned(),
+            Self::Parameters => "parameters".to_owned(),
+            Self::Events => "events.jsonl".to_owned(),
             Self::Input(SavedInput::Crash { number, signal }) => {
                 format!("id:{number:06},sig:{:02}", signal.number())
             }
@@ -197,7 +205,11 @@ impl fmt::Display for StoredFile {
     ///
     /// @return The result of writing.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.folder(), self.name())
+        let folder = self.folder();
+        if !folder.is_empty() {
+            write!(f, "{folder}/")?;
+        }
+        self.name().fmt(f)
     }
 }
 
@@ -258,6 +270,7 @@ mod tests {
         for file in [
             StoredFile::Format,
             StoredFile::Seeds,
+            StoredFile::Parameters,
             StoredFile::Input(id),
             StoredFile::Lineage(id),
             StoredFile::Input(SavedInput::Hang(0)),
@@ -266,5 +279,7 @@ mod tests {
         ] {
             assert!(FOLDERS.contains(&file.folder().as_str()), "{file}");
         }
+        // Except the log, which is next to the first of them.
+        assert_eq!(StoredFile::Events.to_string(), "events.jsonl");
     }
 }

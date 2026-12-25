@@ -21,6 +21,8 @@
 //! * [`file`](mod@file): reading a file that can be a trap, and finding a program.
 //! * [`directory`]: an open directory that no later change of a path can
 //!   redirect, and files that appear in it complete or not at all.
+//! * [`signal`]: the request of the user to stop, as a flag.
+//! * [`random`]: a number that nobody can guess, to start a campaign from.
 //!
 //! The target is hostile (ADR 0009). Everything that comes back from it is
 //! data without trust: its exit status, and the bytes of the capture.
@@ -33,4 +35,6 @@ pub mod directory;
 pub mod file;
 pub mod memfd;
 pub mod probe;
+pub mod random;
+pub mod signal;
 pub mod spawn;

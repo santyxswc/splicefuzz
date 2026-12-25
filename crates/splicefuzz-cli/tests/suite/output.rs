@@ -21,6 +21,8 @@ fn the_help_has_the_exit_codes_and_every_option() {
         &["--help"][..],
         &["repro", "--help"],
         &["doctor", "--help"],
+        &["fuzz", "--help"],
+        &["lineage", "--help"],
         &["help", "repro"],
     ] {
         let text = stdout(&splicefuzz().args(arguments).output().unwrap(), 0);
@@ -37,6 +39,22 @@ fn the_help_has_the_exit_codes_and_every_option() {
         "--env",
         "--no-symbolize",
         "--no-core",
+        "--format",
+    ] {
+        assert!(text.contains(option), "{option}");
+    }
+    let text = stdout(&splicefuzz().args(["fuzz", "-h"]).output().unwrap(), 0);
+    for option in [
+        "-i, --input",
+        "-o, --output",
+        "--seed",
+        "--budget",
+        "--deterministic",
+        "--max-findings",
+        "--quiet",
+        "--timeout",
+        "--max-len",
+        "--env",
         "--format",
     ] {
         assert!(text.contains(option), "{option}");

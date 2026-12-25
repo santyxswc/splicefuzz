@@ -9,10 +9,11 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
 | [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, blind for now, which decides what is a finding and which ones are saved. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
-| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, and facts about the host |
+| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
-| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
+| [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common |
+| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `fuzz`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings |
@@ -24,7 +25,7 @@ The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
-There is no command that fuzzes yet. The campaign, the generator, the operations, the mutator and the store are used only by their tests.
+`splicefuzz fuzz` joins all of this in a program. It is a blind fuzzer: there is no coverage yet, so it only finds bugs that are close to the seeds.
 
 ## How a target is run
 
@@ -90,6 +91,8 @@ An error of a port ends the campaign and is never a finding.
 
 **Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, or a crash with a given signal. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
 
+**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. Then it calls `campaign` with `ForkExec`, the store, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
+
 **What repeats.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds count, or a duration. If both are executions, no decision looks at the clock. Then two campaigns with the same seed, corpus and mutator save the same findings in the same order and emit the same events, apart from the times in them, as long as the target depends only on its input. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not repeat.
 
 ## How a campaign is stored
@@ -126,7 +129,6 @@ None of these exists yet. The version is the one of the plan in the [README](../
 
 | Crate | Layer | Planned for |
 | --- | --- | --- |
-| `splicefuzz-monitor` | `adapter` | v0.2.0 (phase 1) |
 | `splicefuzz-proto` | `pure` | v0.4.0 (phase 3) |
 
 The runtime that is linked into the target is C and is not part of the workspace. It is planned for v0.3.0 ([ADR 0006](adr/0006-target-runtime-in-c.md)).

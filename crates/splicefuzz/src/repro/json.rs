@@ -12,16 +12,13 @@
 //! The names of the fields are part of the interface. Text that the target or
 //! the user chose is always a value, escaped, and never a name.
 
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
-
 use serde::{Serialize, Serializer};
-use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::ReportOutcome;
-use splicefuzz_os::probe::signal_name;
+use splicefuzz_monitor::json::{Ending, escaped, microseconds};
 use splicefuzz_triage::{AccessKind, AsanReport, Frame, Stack, StackRole, Text};
 
 use super::{ReproReport, Symbolizer};
+use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
 const SCHEMA: &str = "splicefuzz.repro/1";
@@ -57,26 +54,6 @@ struct Document<'a> {
     warnings: Vec<String>,
     /// @brief The standard error.
     diagnostics: Diagnostics,
-}
-
-/// @brief How the target ended.
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Ending {
-    /// @brief It exited.
-    Completed {
-        /// @brief The exit code.
-        exit_code: u8,
-    },
-    /// @brief A signal ended it.
-    Crashed {
-        /// @brief Number of the signal.
-        signal: u8,
-        /// @brief Its name, if it has one.
-        signal_name: Option<&'static str>,
-    },
-    /// @brief It was killed at the deadline.
-    TimedOut,
 }
 
 /// @brief The input.
@@ -260,15 +237,6 @@ fn frames<S: Serializer>(frames: &[Frame], serializer: S) -> Result<S::Ok, S::Er
     }))
 }
 
-/// @brief Escapes a path.
-///
-/// @param path The path.
-///
-/// @return Printable ASCII.
-fn escaped(path: &Path) -> String {
-    Escaped::new(path.as_os_str().as_bytes()).to_string()
-}
-
 /// @brief Describes a stack.
 ///
 /// @param stack The stack.
@@ -327,28 +295,21 @@ impl Serialize for ReproReport {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let result = &self.result;
         let (symbolizer, path) = match &self.symbolizer {
-            Symbolizer::Program(path) => ("program", Some(escaped(path))),
+            Symbolizer::Program(path) => ("program", Some(escaped_path(path))),
             Symbolizer::NotFound => ("not_found", None),
             Symbolizer::Disabled => ("disabled", None),
         };
         Document {
             schema: SCHEMA,
-            verdict: match result.verdict {
-                Verdict::Completed { exit_code } => Ending::Completed { exit_code },
-                Verdict::Crashed { signal } => Ending::Crashed {
-                    signal: signal.number(),
-                    signal_name: signal_name(signal),
-                },
-                Verdict::TimedOut => Ending::TimedOut,
-            },
+            verdict: result.verdict.into(),
             finding: result.verdict.is_finding(),
             contradictory: result.is_contradictory(),
-            elapsed_us: u64::try_from(result.elapsed.as_micros()).unwrap_or(u64::MAX),
+            elapsed_us: microseconds(result.elapsed),
             input: Input {
-                path: escaped(&self.input),
+                path: escaped_path(&self.input),
                 size: self.input_len,
             },
-            target: escaped(&self.target),
+            target: escaped_path(&self.target),
             pid: self.pid,
             cleanup_complete: self.cleanup_complete,
             sanitizer: match &result.report {
@@ -371,7 +332,7 @@ impl Serialize for ReproReport {
             diagnostics: Diagnostics {
                 size: result.diagnostics.len(),
                 near_limit: self.capture_near_limit,
-                text: Escaped::new(&result.diagnostics).to_string(),
+                text: escaped(&result.diagnostics),
             },
         }
         .serialize(serializer)

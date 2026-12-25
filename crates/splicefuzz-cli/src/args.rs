@@ -13,11 +13,13 @@
 //! the documentation comments, tags included.
 
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use splicefuzz::Budget;
 
 use crate::{exit, value};
 
@@ -26,7 +28,8 @@ use crate::{exit, value};
 #[command(
     name = "splicefuzz",
     version,
-    about = "Runs a program once on an input and says how it ended. There is no fuzzer yet",
+    about = "A fuzzer for C and C++ programs whose campaigns can be repeated exactly. This version \
+             is blind: it does not look at the coverage of the target yet",
     after_help = exit::HELP
 )]
 pub struct Arguments {
@@ -38,6 +41,19 @@ pub struct Arguments {
 /// @brief The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// @brief `splicefuzz fuzz`.
+    #[command(
+        about = "Run a target on random changes of the seeds, and save the inputs that make it \
+                 crash or hang",
+        after_help = exit::HELP
+    )]
+    Fuzz(FuzzArguments),
+    /// @brief `splicefuzz lineage`.
+    #[command(
+        about = "Rebuild a saved input from its seed, and say how it was made. It runs nothing",
+        after_help = exit::HELP
+    )]
+    Lineage(LineageArguments),
     /// @brief `splicefuzz repro`.
     #[command(
         about = "Run a target once on an input, say how it ended and read its sanitizer report",
@@ -50,6 +66,127 @@ pub enum Command {
         after_help = exit::HELP
     )]
     Doctor(DoctorArguments),
+}
+
+/// @brief The arguments of `splicefuzz fuzz`.
+#[derive(Debug, Args)]
+pub struct FuzzArguments {
+    /// @brief The directory of the seeds.
+    #[arg(
+        short = 'i',
+        long,
+        value_name = "SEEDS",
+        help = "Directory with the seeds. Only the regular files directly in it are used"
+    )]
+    pub input: PathBuf,
+    /// @brief The output directory.
+    #[arg(
+        short = 'o',
+        long,
+        value_name = "OUTPUT",
+        help = "Directory for the results. It must not exist, or be empty"
+    )]
+    pub output: PathBuf,
+    /// @brief The seed of the random decisions.
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = value::seed,
+        help = "Seed of the random decisions: a number of 64 bits, decimal or 0x and hexadecimal. \
+                By default the system gives one, and it is reported"
+    )]
+    pub seed: Option<u64>,
+    /// @brief When the campaign ends.
+    #[arg(
+        long,
+        value_name = "BUDGET",
+        value_parser = value::budget,
+        help = "End after a number of executions, as 1000000x, or after a time, as 90s, 30m or \
+                2h. By default it runs until it is interrupted"
+    )]
+    pub budget: Option<Budget>,
+    /// @brief Whether nothing may depend on the clock.
+    #[arg(
+        long,
+        help = "Let nothing depend on the clock: refuse a budget that is a time, and report the \
+                progress by executions"
+    )]
+    pub deterministic: bool,
+    /// @brief Findings of each kind that are saved.
+    #[arg(
+        long,
+        value_name = "K",
+        default_value = "8",
+        value_parser = value::count,
+        help = "Save at most so many inputs for each way of ending: a timeout, or a signal"
+    )]
+    pub max_findings: NonZeroUsize,
+    /// @brief Whether the progress is not shown.
+    #[arg(long, help = "Do not write the progress on the standard error")]
+    pub quiet: bool,
+    /// @brief How long one execution may take.
+    #[arg(
+        long,
+        value_name = "TIME",
+        default_value = "1s",
+        value_parser = value::duration,
+        help = "How long one execution may take: 1s, 250ms, or a number of seconds"
+    )]
+    pub timeout: Duration,
+    /// @brief Largest input.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "1MiB",
+        value_parser = value::length,
+        help = "Make no larger input and use no larger seed: 64KiB, 1MiB, or a number of bytes, \
+                up to 256MiB"
+    )]
+    pub max_len: u32,
+    /// @brief Variables of the target.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        value_parser = OsStringValueParser::new().try_map(value::variable),
+        help = "Set a variable of the target. It gets no other, apart from the options of the \
+                sanitizers. It is written in the output directory. Can be repeated"
+    )]
+    pub env: Vec<(OsString, OsString)>,
+    /// @brief How to write the summary.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the summary")]
+    pub format: Format,
+    /// @brief The target and its arguments.
+    #[arg(
+        last = true,
+        required = true,
+        value_name = "TARGET",
+        help = "The program and its arguments. The argument @@ is replaced with the path of the \
+                input; without it, the input is the standard input"
+    )]
+    pub target: Vec<OsString>,
+}
+
+/// @brief The arguments of `splicefuzz lineage`.
+#[derive(Debug, Args)]
+pub struct LineageArguments {
+    /// @brief The saved input.
+    #[arg(
+        value_name = "INPUT",
+        help = "An input inside the output directory of a campaign, such as \
+                out/crashes/id:000000,sig:06"
+    )]
+    pub input: PathBuf,
+    /// @brief Where the rebuilt bytes go.
+    #[arg(
+        short = 'o',
+        long,
+        value_name = "FILE",
+        help = "Write the rebuilt bytes to this file, which must not exist"
+    )]
+    pub output: Option<PathBuf>,
+    /// @brief How to write the result.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
+    pub format: Format,
 }
 
 /// @brief The arguments of `splicefuzz repro`.

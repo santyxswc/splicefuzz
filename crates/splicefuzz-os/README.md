@@ -6,6 +6,9 @@ What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any
 * `spawn`: starting a target, waiting for it with a deadline, and ending what it left behind.
 * `probe`: what the kernel and the host offer.
 * `file`: reading a file that can be a trap, and finding a program.
+* `directory`: an open directory that no later change of a path can redirect, and files that appear in it complete or not at all.
+* `signal`: SIGINT and SIGTERM as a flag that says that somebody wants to stop.
+* `random`: a random number from the kernel.
 
 ```rust
 use std::time::Duration;

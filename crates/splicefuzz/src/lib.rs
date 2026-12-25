@@ -13,20 +13,24 @@
 //! the files, finds the programs and starts the processes, and leaves the
 //! decisions to the crates below.
 //!
+//! * [`fuzz()`]: runs a target on random changes of the seeds, and saves the
+//!   inputs that make it crash or hang.
+//! * [`lineage()`]: rebuilds one of those inputs from its seed.
 //! * [`repro()`]: runs a target once on an input, says how it ended and reads
 //!   the report of AddressSanitizer.
 //! * [`doctor()`]: says what this host offers.
 //!
-//! There is no fuzzer yet. The target is hostile (ADR 0009) and this version
-//! does not confine it: run only what you would run without splicefuzz, or do it
-//! in a disposable machine.
+//! The fuzzer is blind for now: it does not look at the coverage of the target,
+//! so it only finds what is close to the seeds. The target is hostile (ADR 0009)
+//! and this version does not confine it: run only what you would run without
+//! splicefuzz, or do it in a disposable machine.
 //!
-//! Both results can be serialized. In that form everything that the target or
+//! The results can be serialized. In that form everything that the target or
 //! another program chose is printable ASCII. In the fields of the types it is
 //! as it came, inside types that escape it when they are displayed, except where
 //! the documentation of a field warns.
 //!
-//! @warning Both functions make this process the one that adopts the orphans of
+//! @warning All of them except [`lineage()`] make this process the one that adopts the orphans of
 //! its descendants, and kill the children that splicefuzz did not start. Do not
 //! start others from the same process. See [`ForkExec`](splicefuzz_exec::ForkExec).
 
@@ -49,16 +53,29 @@
 
 pub mod doctor;
 mod error;
+pub mod fuzz;
+pub mod lineage;
 pub mod repro;
 mod target;
 
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
+pub use fuzz::{FuzzOptions, FuzzReport, StopOnSignal, fuzz};
+pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
-pub use splicefuzz_engine::{ReportOutcome, Reproduction};
+pub use splicefuzz_engine::{
+    Budget, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
+    Reproduction, StopReason, StopSignal, Summary,
+};
 pub use splicefuzz_exec::{CoreDumps, ExecError};
 pub use splicefuzz_os::file::ReadError;
 pub use splicefuzz_os::probe::signal_name;
+pub use splicefuzz_store::{SavedInput, SkipReason, Skipped, Step, StoreError};
 pub use splicefuzz_triage as triage;
+
+/// @brief Compiles the examples of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

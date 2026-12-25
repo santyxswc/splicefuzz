@@ -10,6 +10,7 @@
 //! @brief Creates the output directory of a campaign and writes in it.
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -120,6 +121,53 @@ impl Campaign {
     /// @retval `Err(_)` A directory or a file cannot be created, as in
     /// [`Campaign::save`].
     pub fn create(path: &Path, seeds: Vec<Seed>, limits: StoreLimits) -> Result<Self, StoreError> {
+        Self::create_with(path, seeds, limits, None)
+    }
+
+    /// @brief Creates an output directory, as [`Campaign::create`], that also
+    /// says what decides the campaign.
+    ///
+    /// @param path The directory.
+    ///
+    /// @param seeds The seeds.
+    ///
+    /// @param limits How large the files can be.
+    ///
+    /// @param parameters The text of `splicefuzz/parameters`, for people. It is
+    /// stored as it is, and nothing here reads it. Whoever writes it escapes
+    /// what comes from outside. A campaign that can be opened has it whole.
+    ///
+    /// @return The campaign.
+    ///
+    /// @retval `Err(_)` The same as [`Campaign::create`].
+    pub fn create_with_parameters(
+        path: &Path,
+        seeds: Vec<Seed>,
+        limits: StoreLimits,
+        parameters: &str,
+    ) -> Result<Self, StoreError> {
+        Self::create_with(path, seeds, limits, Some(parameters))
+    }
+
+    /// @brief Creates an output directory.
+    ///
+    /// @param path The directory.
+    ///
+    /// @param seeds The seeds.
+    ///
+    /// @param limits How large the files can be.
+    ///
+    /// @param parameters What decides the campaign, if it is known.
+    ///
+    /// @return The campaign.
+    ///
+    /// @retval `Err(_)` The same as [`Campaign::create`].
+    fn create_with(
+        path: &Path,
+        seeds: Vec<Seed>,
+        limits: StoreLimits,
+        parameters: Option<&str>,
+    ) -> Result<Self, StoreError> {
         let queue_len = u32::try_from(seeds.len()).map_err(|_| StoreError::Full)?;
         let entries = || (0..queue_len).map(|number| SavedInput::Queue(EntryId::new(number)));
         for (input, seed) in entries().zip(&seeds) {
@@ -155,6 +203,9 @@ impl Campaign {
             let _ = writeln!(names, "{:06} {} {name}", input.number(), bytes.len());
         }
         campaign.write_with(StoredFile::Seeds, names.as_bytes(), unsynced)?;
+        if let Some(parameters) = parameters {
+            campaign.write_with(StoredFile::Parameters, parameters.as_bytes(), unsynced)?;
+        }
         campaign.output.sync()?;
         campaign.write(StoredFile::Format, FORMAT.as_bytes())?;
         Ok(campaign)
@@ -175,6 +226,17 @@ impl Campaign {
     #[must_use]
     pub fn queue(&self) -> Queue {
         self.queue.clone()
+    }
+
+    /// @brief Creates the log of the campaign, `events.jsonl`.
+    ///
+    /// @return The file, empty and open for writing at its end. Nothing here
+    /// writes in it, and it is not synced.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` It exists, also as a link, or it
+    /// cannot be created.
+    pub fn create_log(&self) -> Result<File, StoreError> {
+        self.output.create_log(StoredFile::Events)
     }
 
     /// @brief Stores an input that made the target crash or time out.

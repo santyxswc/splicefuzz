@@ -10,12 +10,17 @@
 //! @brief Why a use case could not give a result.
 
 use std::ffi::OsString;
+use std::io;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use splicefuzz_core::Escaped;
+use splicefuzz_engine::CampaignError;
 use splicefuzz_exec::{ExecError, SpawnError};
+use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
+use splicefuzz_os::random::RandomError;
+use splicefuzz_store::{LoadError, SavedInput, Skipped, StoreError};
 use thiserror::Error;
 
 /// @brief Longest path, in bytes, that a message repeats.
@@ -36,7 +41,7 @@ pub enum ErrorClass {
 
 /// @brief Why a use case could not give a result.
 ///
-/// None of these says anything about the input. The messages escape every name,
+/// None of these says anything about an input. The messages escape every name,
 /// so they are safe to print.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -64,6 +69,117 @@ pub enum Error {
     /// @brief The target could not be run.
     #[error(transparent)]
     Execution(#[from] ExecError),
+    /// @brief The directory of the seeds was not read.
+    #[error(transparent)]
+    Seeds(#[from] LoadError),
+    /// @brief There is no seed to start from.
+    #[error("{}", no_seeds(path, skipped))]
+    NoSeeds {
+        /// @brief The directory of the seeds.
+        path: PathBuf,
+        /// @brief What is in it, and why it is not used.
+        skipped: Vec<Skipped>,
+    },
+    /// @brief Every seed made the target crash or time out, so there is nothing
+    /// to change. They were saved as findings.
+    #[error(
+        "no seed is left to mutate: all {seeds} made the target crash or time out, and were \
+         saved in {}",
+        Escaped::truncated(output.as_os_str().as_bytes(), SHOWN)
+    )]
+    NoUsableSeed {
+        /// @brief How many seeds there are.
+        seeds: u32,
+        /// @brief The output directory.
+        output: PathBuf,
+    },
+    /// @brief The options ask for a campaign that no clock decides, with a
+    /// budget that is a time.
+    #[error(
+        "a deterministic campaign needs a budget in executions, such as 1000000x, and not a time"
+    )]
+    TimeBudget,
+    /// @brief The maximum length of an input is more than splicefuzz reads back.
+    #[error("an input cannot have more than {maximum} bytes")]
+    MaxLen {
+        /// @brief The largest maximum.
+        maximum: u32,
+    },
+    /// @brief The output directory was refused, or cannot be written.
+    #[error(transparent)]
+    Output(StoreError),
+    /// @brief The campaign ended before its time. What it had saved stays.
+    #[error("the campaign could not go on")]
+    Campaign(#[source] Box<CampaignError<ExecError, StoreError, StoreError>>),
+    /// @brief The system gave no seed for the random decisions.
+    #[error(transparent)]
+    Random(#[from] RandomError),
+    /// @brief The signals that ask for a stop cannot be handled.
+    #[error("cannot handle SIGINT and SIGTERM")]
+    Signals(#[source] io::Error),
+    /// @brief A path is not one of an input that a campaign saved.
+    #[error(transparent)]
+    NotSaved(StoreError),
+    /// @brief The output directory contradicts itself, or cannot be read, so the
+    /// input was not rebuilt.
+    #[error("cannot rebuild {input}")]
+    Rebuild {
+        /// @brief The input.
+        input: SavedInput,
+        /// @brief The reason. It names the entry that is wrong.
+        source: StoreError,
+    },
+    /// @brief A new file was not written.
+    #[error("cannot write {}", Escaped::truncated(path.as_os_str().as_bytes(), SHOWN))]
+    NewFile {
+        /// @brief The file.
+        path: PathBuf,
+        /// @brief The reason.
+        source: DirectoryError,
+    },
+}
+
+/// @brief Explains that a directory has no usable seed.
+///
+/// @param path The directory.
+///
+/// @param skipped What is in it.
+///
+/// @return One line, with the reason of the first entry.
+fn no_seeds(path: &Path, skipped: &[Skipped]) -> String {
+    let path = Escaped::truncated(path.as_os_str().as_bytes(), SHOWN);
+    match skipped {
+        [] => format!("there is no seed in {path}: it is empty"),
+        [Skipped { name, reason }] => {
+            format!("there is no usable seed in {path}: {name} was skipped, because {reason}")
+        }
+        [Skipped { name, reason }, ..] => format!(
+            "there is no usable seed in {path}: its {} entries were skipped, the first one, \
+             {name}, because {reason}",
+            skipped.len()
+        ),
+    }
+}
+
+/// @brief Tells who has to act when the target was not run.
+///
+/// @param error The error.
+///
+/// @return The class.
+fn execution_class(error: &ExecError) -> ErrorClass {
+    match error {
+        ExecError::Options(_)
+        | ExecError::VariableName(_)
+        | ExecError::Start {
+            source: SpawnError::ZeroByte,
+            ..
+        } => ErrorClass::Rejected,
+        ExecError::Start {
+            source: SpawnError::Execute(_),
+            ..
+        } => ErrorClass::Environment,
+        _ => ErrorClass::Infrastructure,
+    }
 }
 
 impl Error {
@@ -73,31 +189,45 @@ impl Error {
     #[must_use]
     pub fn class(&self) -> ErrorClass {
         match self {
+            Self::Execution(error) => execution_class(error),
+            Self::Campaign(error) => match &**error {
+                CampaignError::Executor { source, .. } => execution_class(source),
+                _ => ErrorClass::Infrastructure,
+            },
+            Self::TargetNotFound(_) => ErrorClass::Environment,
+            // The path leads to something that is not there or is something
+            // else, unless the system could not even look.
+            Self::NotSaved(StoreError::Read {
+                source: ReadError::System(error),
+                ..
+            }) if error.kind() != io::ErrorKind::NotFound => ErrorClass::Infrastructure,
             Self::Input { .. }
             | Self::Placeholder(_)
-            | Self::Execution(
-                ExecError::Options(_)
-                | ExecError::VariableName(_)
-                | ExecError::Start {
-                    source: SpawnError::ZeroByte,
-                    ..
-                },
-            ) => ErrorClass::Rejected,
-            Self::TargetNotFound(_)
-            | Self::Execution(ExecError::Start {
-                source: SpawnError::Execute(_),
+            | Self::NotSaved(_)
+            | Self::Seeds(_)
+            | Self::NoSeeds { .. }
+            | Self::NoUsableSeed { .. }
+            | Self::TimeBudget
+            | Self::MaxLen { .. }
+            | Self::Output(StoreError::Directory { .. } | StoreError::NotEmpty { .. })
+            | Self::NewFile {
+                source: DirectoryError::Exists,
                 ..
-            }) => ErrorClass::Environment,
-            Self::Execution(_) => ErrorClass::Infrastructure,
+            } => ErrorClass::Rejected,
+            Self::Output(_)
+            | Self::Random(_)
+            | Self::Signals(_)
+            | Self::Rebuild { .. }
+            | Self::NewFile { .. } => ErrorClass::Infrastructure,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-
     use splicefuzz_exec::{Protection, Step};
+    use splicefuzz_os::directory::{FileName, Operation};
+    use splicefuzz_store::{SkipReason, StoredFile};
 
     use super::*;
 
@@ -155,6 +285,105 @@ mod tests {
     }
 
     #[test]
+    fn the_errors_of_a_campaign_have_the_class_of_their_cause() {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let missing = || io::Error::from(io::ErrorKind::NotFound);
+        let input = SavedInput::Hang(0);
+        let read = |source| StoreError::Read {
+            file: StoredFile::Input(input),
+            source: ReadError::System(source),
+        };
+        let start = |source| ExecError::Start {
+            program: "/a".into(),
+            source,
+        };
+        let execution = |source| {
+            Error::Campaign(Box::new(CampaignError::Executor {
+                execution: 7,
+                source,
+            }))
+        };
+        let new_file = |source| Error::NewFile {
+            path: "a".into(),
+            source,
+        };
+        let system = DirectoryError::System {
+            operation: Operation::Write,
+            source: denied(),
+        };
+        let cases = [
+            (Error::TimeBudget, ErrorClass::Rejected),
+            (Error::MaxLen { maximum: 1 }, ErrorClass::Rejected),
+            (
+                Error::NoUsableSeed {
+                    seeds: 1,
+                    output: "a".into(),
+                },
+                ErrorClass::Rejected,
+            ),
+            (
+                Error::Output(StoreError::NotEmpty { path: "a".into() }),
+                ErrorClass::Rejected,
+            ),
+            (Error::Output(StoreError::Full), ErrorClass::Infrastructure),
+            (Error::Signals(denied()), ErrorClass::Infrastructure),
+            (Error::NotSaved(read(missing())), ErrorClass::Rejected),
+            (Error::NotSaved(read(denied())), ErrorClass::Infrastructure),
+            (
+                Error::Rebuild {
+                    input,
+                    source: read(missing()),
+                },
+                ErrorClass::Infrastructure,
+            ),
+            (new_file(DirectoryError::Exists), ErrorClass::Rejected),
+            (new_file(system), ErrorClass::Infrastructure),
+            (
+                execution(start(SpawnError::Execute(missing()))),
+                ErrorClass::Environment,
+            ),
+            (
+                execution(start(SpawnError::Process(denied()))),
+                ErrorClass::Infrastructure,
+            ),
+            (
+                Error::Campaign(Box::new(CampaignError::Findings {
+                    execution: 7,
+                    source: StoreError::Full,
+                })),
+                ErrorClass::Infrastructure,
+            ),
+        ];
+        for (error, class) in cases {
+            assert_eq!(error.class(), class, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_without_seeds_says_why() {
+        let skipped = |names: &[&str]| {
+            let skipped = names.iter().map(|name| Skipped {
+                name: FileName::new(name.as_bytes()).unwrap(),
+                reason: SkipReason::Unusable(ReadError::NotRegular),
+            });
+            Error::NoSeeds {
+                path: "dir\r".into(),
+                skipped: skipped.collect(),
+            }
+            .to_string()
+        };
+        assert_eq!(skipped(&[]), r"there is no seed in dir\x0d: it is empty");
+        assert_eq!(
+            skipped(&["a\x1b"]),
+            r"there is no usable seed in dir\x0d: a\x1b was skipped, because it is not a regular file"
+        );
+        assert_eq!(
+            skipped(&["a", "b", "c"]),
+            r"there is no usable seed in dir\x0d: its 3 entries were skipped, the first one, a, because it is not a regular file"
+        );
+    }
+
+    #[test]
     fn a_name_cannot_write_to_the_terminal() {
         let name = || OsString::from("\x1b[31m\r\u{202e}");
         for error in [
@@ -164,6 +393,14 @@ mod tests {
             },
             Error::Placeholder(name()),
             Error::TargetNotFound(name()),
+            Error::NoUsableSeed {
+                seeds: 1,
+                output: name().into(),
+            },
+            Error::NewFile {
+                path: name().into(),
+                source: DirectoryError::Exists,
+            },
         ] {
             let text = error.to_string();
             assert!(text.contains(r"\x1b[31m\x0d\xe2\x80\xae"), "{text}");

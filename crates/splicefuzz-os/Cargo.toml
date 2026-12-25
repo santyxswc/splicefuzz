@@ -13,7 +13,7 @@ categories = ["os::linux-apis", "development-tools::testing"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "0.2", default-features = false }
-rustix = { version = "1", default-features = false, features = ["std", "event", "fs", "process", "thread"] }
+rustix = { version = "1", default-features = false, features = ["std", "event", "fs", "process", "rand", "thread"] }
 splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
 
 # The lints of the workspace, repeated because cargo cannot inherit them and

@@ -185,6 +185,8 @@ pub enum Operation {
     List,
     /// @brief Creating the temporary file.
     CreateFile,
+    /// @brief Creating a file that grows under its final name.
+    CreateLog,
     /// @brief Writing the contents.
     Write,
     /// @brief Waiting until the contents are on the disk.
@@ -209,6 +211,7 @@ impl fmt::Display for Operation {
             Self::CreateDirectory => "create the directory",
             Self::List => "list the directory",
             Self::CreateFile => "create a temporary file",
+            Self::CreateLog => "create the file",
             Self::Write => "write the file",
             Self::SyncFile => "sync the file",
             Self::Rename => "give the file its name",
@@ -480,6 +483,35 @@ impl Directory {
             file.write_all(contents)
                 .map_err(DirectoryError::during(Operation::Write))
         })
+    }
+
+    /// @brief Creates an empty file and leaves it open, for a log that grows.
+    ///
+    /// Whoever looks sees it from the start, with what was written so far. The
+    /// mode is 0600.
+    ///
+    /// @param name Its name.
+    ///
+    /// @return The file. Every write goes to its end. Nothing is synced.
+    ///
+    /// @retval `Err(DirectoryError::Exists)` The name is taken, also by a link
+    /// that leads nowhere. What has it is not touched.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` It cannot be created.
+    pub fn create_log(&self, name: &FileName) -> Result<File, DirectoryError> {
+        let flags = OFlags::WRONLY
+            | OFlags::APPEND
+            | OFlags::CREATE
+            | OFlags::EXCL
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC;
+        let mode = Mode::RUSR | Mode::WUSR;
+        rustix::fs::openat(&self.descriptor, name.as_path(), flags, mode)
+            .map(File::from)
+            .map_err(|error| match error {
+                Errno::EXIST => DirectoryError::Exists,
+                error => DirectoryError::during(Operation::CreateLog)(error),
+            })
     }
 
     /// @brief Waits until everything that was written to the file system of

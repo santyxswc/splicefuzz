@@ -8,12 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `splicefuzz fuzz`, a command that runs a target on random changes of a directory of seeds and saves the inputs that make it crash or hang. It is blind: it does not look at coverage yet, so it only finds bugs that are close to the seeds. The seed of the campaign is always reported, and with a budget in executions the same seed saves the same inputs. SIGINT and SIGTERM end it cleanly. It writes a summary as text or JSON, and a log of the campaign as JSON Lines. The target is not confined.
+- `splicefuzz lineage`, a command that rebuilds a saved input from its seed, checks that it equals the stored file, and shows the operations.
+- `splicefuzz`, the library, has the functions `fuzz`, `lineage` and `save_new`.
+- `splicefuzz-monitor`, a crate that writes the events of a campaign as JSON Lines and has the parts that all JSON outputs share.
 - `splicefuzz-core` has a random generator that gives the same values for the same seed in every release (`rng`), with an independent stream for each consumer.
 - `splicefuzz-core` describes the mutations of an input as data (`mutation`) and performs them with one strict function, used to mutate and to rebuild. The origin of an input is written as a canonical text record (`lineage`), whose decoder treats it as hostile and is fuzzed.
-- `splicefuzz-mutators`, a `no_std` crate with the mutator `Havoc`, which performs a random number of random operations. It implements `Mutator`, a new port of `splicefuzz-engine`. No command uses it yet.
-- `splicefuzz-engine` has the loop of a blind fuzzer, `campaign`. It runs the seeds, mutates them until a budget is spent or a stop is requested, saves a limited number of findings for each way of ending, and tells what happens through events. With a budget in executions the same seed gives the same campaign, and a timeout, which can break that, is reported. It works through ports, so it is tested with a synthetic target. No command uses it yet.
-- `splicefuzz-store`, a crate that reads a directory of seeds as hostile input and keeps the output directory of a campaign: the queue, the crashes, the hangs and the lineage of each input, from which a saved input is rebuilt and compared. A kill leaves no half-written file. It implements the ports `Corpus` and `FindingSink` of the engine. The layout is specified in `docs/output-directory.md`. No command uses it yet.
-- `splicefuzz-os` has open directories that no later change of a path can redirect, and creates files in them that appear whole or not at all, without overwriting (`directory`).
+- `splicefuzz-mutators`, a `no_std` crate with the mutator `Havoc`, which performs a random number of random operations. It implements `Mutator`, a new port of `splicefuzz-engine`.
+- `splicefuzz-engine` has the loop of a blind fuzzer, `campaign`. It runs the seeds, mutates them until a budget is spent or a stop is requested, saves a limited number of findings for each way of ending, and tells what happens through events. With a budget in executions the same seed gives the same campaign, and a timeout, which can break that, is reported. It works through ports, so it is tested with a synthetic target.
+- `splicefuzz-store`, a crate that reads a directory of seeds as hostile input and keeps the output directory of a campaign: the queue, the crashes, the hangs and the lineage of each input, from which a saved input is rebuilt and compared. A kill leaves no half-written file. It implements the ports `Corpus` and `FindingSink` of the engine. The layout is specified in `docs/output-directory.md`.
+- `splicefuzz-os` has open directories that no later change of a path can redirect, and creates files in them that appear whole or not at all, without overwriting (`directory`). It also has a flag that SIGINT and SIGTERM set (`signal`) and random numbers of the system (`random`).
 
 ### Changed
 

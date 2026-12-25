@@ -16,7 +16,7 @@ use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
-use splicefuzz_os::file::{ReadError, find_program, read_regular};
+use splicefuzz_os::file::{ReadError, check_program, find_program, read_regular};
 
 /// @brief Creates an empty directory for one test.
 ///
@@ -110,4 +110,21 @@ fn a_program_is_looked_up_in_the_path_of_this_process() {
     let shell = find_program("sh".as_ref()).unwrap();
     assert!(shell.is_absolute() && shell.ends_with("sh"));
     assert_eq!(find_program("no-such-program".as_ref()), None);
+}
+
+#[test]
+fn a_program_is_a_regular_file_that_can_be_executed() {
+    let root = directory("program");
+    fs::write(root.join("text"), b"").unwrap();
+    symlink("/bin/sh", root.join("link")).unwrap();
+    check_program(Path::new("/bin/sh")).unwrap();
+    check_program(&root.join("link")).unwrap();
+    for (path, kind) in [
+        (root.join("text"), ErrorKind::PermissionDenied),
+        (root.clone(), ErrorKind::PermissionDenied),
+        (root.join("missing"), ErrorKind::NotFound),
+    ] {
+        assert_eq!(check_program(&path).unwrap_err().kind(), kind, "{path:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
 }

@@ -11,8 +11,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::os::unix::ffi::OsStrExt as _;
 use std::time::Duration;
+
+use splicefuzz::Budget;
+use splicefuzz::fuzz::MAX_LEN;
 
 /// @brief Why a value is not valid. The argument parser adds the name of the
 /// option and the value.
@@ -28,6 +32,12 @@ pub enum ValueError {
     TooLarge,
     /// @brief It is not a variable.
     Variable,
+    /// @brief It is not the seed of a campaign.
+    Seed,
+    /// @brief It is not a budget.
+    Budget,
+    /// @brief It is not a count.
+    Count,
 }
 
 impl fmt::Display for ValueError {
@@ -43,6 +53,11 @@ impl fmt::Display for ValueError {
             Self::Zero => "it must be more than zero",
             Self::TooLarge => "it is too large",
             Self::Variable => "a variable is NAME=VALUE, with a name that is not empty",
+            Self::Seed => "a seed is a whole number, or 0x followed by hexadecimal digits",
+            Self::Budget => {
+                "a budget is a whole number followed by x, for executions, or by s, m or h"
+            }
+            Self::Count => "it is not a whole number",
         })
     }
 }
@@ -99,6 +114,74 @@ pub fn size(text: &str) -> Result<u64, ValueError> {
     positive(digits, ValueError::Size)?
         .checked_mul(unit)
         .ok_or(ValueError::TooLarge)
+}
+
+/// @brief Reads the maximum length of an input, in the form of a [`size`].
+///
+/// @param text The value of the option.
+///
+/// @return The number of bytes.
+///
+/// @retval `Err(_)` It has another form, or is zero or more than a campaign can
+/// have.
+pub fn length(text: &str) -> Result<u32, ValueError> {
+    u32::try_from(size(text)?)
+        .ok()
+        .filter(|length| *length <= MAX_LEN)
+        .ok_or(ValueError::TooLarge)
+}
+
+/// @brief Reads the seed of a campaign: `7` or `0x1f`.
+///
+/// @param text The value of the option.
+///
+/// @return The seed. Zero is one.
+///
+/// @retval `Err(_)` It has another form, or more than 64 bits.
+pub fn seed(text: &str) -> Result<u64, ValueError> {
+    let (digits, radix) = text
+        .strip_prefix("0x")
+        .map_or((text, 10), |rest| (rest, 16));
+    // The standard library accepts a sign.
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+        return Err(ValueError::Seed);
+    }
+    u64::from_str_radix(digits, radix).map_err(|_| ValueError::TooLarge)
+}
+
+/// @brief Reads a budget: `1000000x`, `90s`, `30m` or `2h`.
+///
+/// @param text The value of the option. A number alone is refused: nothing says
+/// whether it is executions or a time.
+///
+/// @return The budget.
+///
+/// @retval `Err(_)` It has another form, or is zero or too large.
+pub fn budget(text: &str) -> Result<Budget, ValueError> {
+    if let Some(digits) = text.strip_suffix('x') {
+        return positive(digits, ValueError::Budget).map(Budget::Executions);
+    }
+    let (digits, unit) = [("s", 1), ("m", 60), ("h", 3600)]
+        .into_iter()
+        .find_map(|(suffix, unit)| Some((text.strip_suffix(suffix)?, unit)))
+        .ok_or(ValueError::Budget)?;
+    positive(digits, ValueError::Budget)?
+        .checked_mul(unit)
+        .map(|seconds| Budget::Duration(Duration::from_secs(seconds)))
+        .ok_or(ValueError::TooLarge)
+}
+
+/// @brief Reads a count that is not zero.
+///
+/// @param text The value of the option.
+///
+/// @return The count.
+///
+/// @retval `Err(_)` It is not a number, or is zero or too large.
+pub fn count(text: &str) -> Result<NonZeroUsize, ValueError> {
+    let number = positive(text, ValueError::Count)?;
+    let number = usize::try_from(number).map_err(|_| ValueError::TooLarge)?;
+    NonZeroUsize::new(number).ok_or(ValueError::Zero)
 }
 
 /// @brief Reads a variable: `NAME=VALUE`.
@@ -161,6 +244,63 @@ mod tests {
         }
         assert_eq!(size("0MiB"), Err(ValueError::Zero));
         assert_eq!(size("18446744073709551615GiB"), Err(ValueError::TooLarge));
+    }
+
+    #[test]
+    fn a_length_is_a_size_that_a_campaign_can_have() {
+        assert_eq!(length("64"), Ok(64));
+        assert_eq!(length("256MiB"), Ok(MAX_LEN));
+        assert_eq!(length("268435457"), Err(ValueError::TooLarge));
+        assert_eq!(length("4GiB"), Err(ValueError::TooLarge));
+        assert_eq!(length("0"), Err(ValueError::Zero));
+        assert_eq!(length("1MB"), Err(ValueError::Size));
+    }
+
+    #[test]
+    fn a_seed_has_64_bits_in_one_of_two_bases() {
+        assert_eq!(seed("0"), Ok(0));
+        assert_eq!(seed("007"), Ok(7));
+        assert_eq!(seed("0x1F"), Ok(31));
+        assert_eq!(seed("18446744073709551615"), Ok(u64::MAX));
+        assert_eq!(seed("0xffffffffffffffff"), Ok(u64::MAX));
+        for text in [
+            "", "0x", "-1", "+1", "0x+1", " 1", "1 ", "1f", "0X1", "0xg", "1.5", "1_0", "\u{665}",
+        ] {
+            assert_eq!(seed(text), Err(ValueError::Seed), "{text:?}");
+        }
+        for text in ["18446744073709551616", "0x10000000000000000"] {
+            assert_eq!(seed(text), Err(ValueError::TooLarge), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_budget_always_has_a_unit() {
+        let seconds = |seconds| Ok(Budget::Duration(Duration::from_secs(seconds)));
+        assert_eq!(budget("1000000x"), Ok(Budget::Executions(1_000_000)));
+        assert_eq!(budget("90s"), seconds(90));
+        assert_eq!(budget("30m"), seconds(1800));
+        assert_eq!(budget("2h"), seconds(7200));
+        for text in [
+            "", "x", "s", "90", "-1x", "+1x", "1 x", "1X", "1.5h", "1d", "5ms", "1h30m", "x1",
+        ] {
+            assert_eq!(budget(text), Err(ValueError::Budget), "{text:?}");
+        }
+        for text in ["0x", "0s", "00h"] {
+            assert_eq!(budget(text), Err(ValueError::Zero), "{text:?}");
+        }
+        for text in ["18446744073709551616x", "18446744073709551615h"] {
+            assert_eq!(budget(text), Err(ValueError::TooLarge), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_count_is_a_number_from_one() {
+        assert_eq!(count("8").map(NonZeroUsize::get), Ok(8));
+        assert_eq!(count("0"), Err(ValueError::Zero));
+        for text in ["", "-1", "8x", "1.0"] {
+            assert_eq!(count(text), Err(ValueError::Count), "{text:?}");
+        }
+        assert_eq!(count("18446744073709551616"), Err(ValueError::TooLarge));
     }
 
     #[test]

@@ -11,18 +11,19 @@
 
 use std::process::ExitCode;
 
-use splicefuzz::{ErrorClass, ReproReport};
+use splicefuzz::{ErrorClass, FuzzReport, ReproReport};
 
 /// @brief How the program ends. The numbers are part of its interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Exit {
-    /// @brief The command finished, and the run is not a finding. It says
-    /// nothing about whether the target has bugs.
+    /// @brief The command finished, and no run was a finding. It says nothing
+    /// about whether the target has bugs.
     Clean = 0,
-    /// @brief The target crashed or did not end in time.
+    /// @brief The target crashed or did not end in time, at least once.
     Finding = 1,
-    /// @brief The arguments or the input were refused.
+    /// @brief The arguments, the input, the seeds or the output directory were
+    /// refused.
     Rejected = 2,
     /// @brief The target is missing or cannot be executed here.
     Environment = 3,
@@ -33,13 +34,14 @@ pub enum Exit {
 /// @brief The same codes, for the help.
 pub const HELP: &str = "\
 Exit codes:
-  0  The command finished. For repro: the target ended by itself, with any exit
-     code, and that is not a finding
-  1  repro has a finding: the target crashed or did not end in time
-  2  The arguments or the input were refused
+  0  The command finished. For repro and fuzz: the target always ended by
+     itself, with any exit code, and that is not a finding
+  1  There is a finding: the target crashed or did not end in time
+  2  The arguments, the input, the seeds or the output directory were refused
   3  The target is missing or cannot be executed
-  4  The system failed, or the verdict cannot be trusted: the target completed
-     and left a sanitizer report";
+  4  The system failed or a file could not be written; for repro, the verdict
+     cannot be trusted: the target completed and left a sanitizer report; for
+     lineage, the output directory contradicts itself";
 
 impl From<Exit> for ExitCode {
     /// @brief Converts to the type that `main` returns.
@@ -81,6 +83,24 @@ impl From<&ReproReport> for Exit {
         if report.result.is_contradictory() {
             Self::Infrastructure
         } else if report.result.verdict.is_finding() {
+            Self::Finding
+        } else {
+            Self::Clean
+        }
+    }
+}
+
+impl From<&FuzzReport> for Exit {
+    /// @brief Judges a campaign that ended.
+    ///
+    /// @param report What is known about it.
+    ///
+    /// @return The code. A log that is not complete is a failure of the system,
+    /// also if there are findings.
+    fn from(report: &FuzzReport) -> Self {
+        if report.log_error.is_some() {
+            Self::Infrastructure
+        } else if report.has_findings() {
             Self::Finding
         } else {
             Self::Clean

@@ -175,6 +175,25 @@ pub fn find_program(name: &OsStr) -> Option<PathBuf> {
     find_in(&env::var_os("PATH")?, name)
 }
 
+/// @brief Checks that a path is a program that this user may execute.
+///
+/// It finds a mistake early, before anything is written or started. It proves
+/// nothing: the file can change, and only the kernel knows whether it can run
+/// what is in it.
+///
+/// @param path The program. Links are followed, as when it is executed.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` There is no such file, or it is not a regular one with the
+/// permission to be executed. The error is the one that executing it would give.
+pub fn check_program(path: &Path) -> io::Result<()> {
+    if !path.metadata()?.is_file() {
+        return Err(Errno::ACCESS.into());
+    }
+    Ok(rustix::fs::access(path, Access::EXEC_OK)?)
+}
+
 /// @brief Finds a program in a list of directories.
 ///
 /// @param directories The list, in the form of `PATH`.
@@ -186,7 +205,7 @@ fn find_in(directories: &OsString, name: &OsStr) -> Option<PathBuf> {
     env::split_paths(directories)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(name))
-        .find(|path| path.is_file() && rustix::fs::access(path, Access::EXEC_OK).is_ok())
+        .find(|path| check_program(path).is_ok())
 }
 
 #[cfg(test)]

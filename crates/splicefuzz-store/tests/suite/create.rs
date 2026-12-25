@@ -10,6 +10,7 @@
 //! @brief Tests of creating and opening an output directory.
 
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 
@@ -236,4 +237,43 @@ fn a_path_leads_to_its_campaign_and_its_input() {
         error.unwrap_err(),
         StoreError::NotACampaign { path } if path == Path::new(".")
     ));
+}
+
+#[test]
+fn the_parameters_are_stored_as_they_are_given() {
+    let root = Temporary::new("create-parameters");
+    let out = root.path("out");
+    let text = "seed 7\nmax-len 64\n";
+    Campaign::create_with_parameters(&out, vec![], StoreLimits::default(), text).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("splicefuzz/parameters")).unwrap(),
+        text
+    );
+    // Without them there is no such file, and the campaign is still one.
+    create(&root.path("other")).unwrap();
+    assert!(!root.path("other/splicefuzz/parameters").exists());
+    OutputDirectory::open(&root.path("other"), StoreLimits::default()).unwrap();
+}
+
+#[test]
+fn the_log_is_created_once_and_never_through_a_link() {
+    let root = Temporary::new("create-log");
+    let first = campaign(&root.path("first"));
+    first.create_log().unwrap().write_all(b"line\n").unwrap();
+    let log = root.path("first/events.jsonl");
+    assert_eq!(fs::read(&log).unwrap(), b"line\n");
+    let mode = fs::metadata(&log).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    // Somebody plants a link after the campaign was created.
+    let second = campaign(&root.path("second"));
+    symlink(root.path("elsewhere"), root.path("second/events.jsonl")).unwrap();
+    for campaign in [first, second] {
+        let error = campaign.create_log().unwrap_err();
+        assert_eq!(
+            chain(&error),
+            "cannot write events.jsonl: the name already exists"
+        );
+    }
+    assert!(!root.path("elsewhere").exists());
 }
