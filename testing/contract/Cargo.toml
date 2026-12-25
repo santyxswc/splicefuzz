@@ -1,0 +1,20 @@
+[package]
+name = "splicefuzz-contract"
+description = "Tests that every executor of splicefuzz has to pass"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+splicefuzz-core = { path = "../../crates/splicefuzz-core" }
+splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
+
+[dev-dependencies]
+splicefuzz-synthetic = { path = "../synthetic" }
+
+[lints]
+workspace = true

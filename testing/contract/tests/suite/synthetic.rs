@@ -1,0 +1,46 @@
+/*
+ * @file synthetic.rs
+ * @brief The synthetic target keeps the contract.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The synthetic target keeps the contract.
+
+use splicefuzz_contract::{Outcome, check};
+
+use crate::support::{REASON, Synthetic};
+
+#[test]
+fn the_synthetic_target_keeps_the_contract() {
+    let report = check(&Synthetic::new(|target, _: &_| target));
+    println!("{report}");
+    report.assert_kept();
+    assert_eq!(report.ran(), 29);
+    assert_eq!(
+        report.skipped(),
+        [
+            "writes through a bad pointer",
+            "hangs and ignores SIGTERM",
+            "leaves a child and exits",
+            "leaves a child and aborts",
+            "leaves a child and hangs",
+            "leaves a child in its own session and exits",
+            "leaves a child in its own session and aborts",
+            "leaves a child in its own session and hangs",
+        ]
+    );
+    // The reader of the report sees them, and why.
+    let text = report.to_string();
+    let lines = text.lines().filter(|line| line.starts_with("skipped "));
+    assert_eq!(lines.filter(|line| line.ends_with(REASON)).count(), 8);
+    assert!(text.ends_with("29 cases run, 0 broken, 8 skipped"));
+    assert!(
+        report
+            .cases
+            .iter()
+            .all(|case| matches!(case.outcome, Outcome::Kept | Outcome::Skipped(REASON)))
+    );
+}

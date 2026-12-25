@@ -13,6 +13,7 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
+| [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), and the table of the target that they use |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade |
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. Its tests are those of `campaign` |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
@@ -38,6 +39,20 @@ There is no command that fuzzes yet. The campaign, the generator, the operations
 `repro` does this once. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
 A target that could not be started is an error and never a verdict. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+
+## What every executor guarantees
+
+The trait `Executor` says which functions there are. These seven points say what they mean, so that one executor can replace another:
+
+1. **Verdicts.** An exit code, a signal and a deadline each give their own verdict. A target that ends itself with SIGKILL crashed, and one that the executor killed at the deadline timed out. A target that could not be started is an error.
+2. **The input is the input.** The target receives exactly the bytes it was given, also when there are none.
+3. **Independence.** The verdict does not depend on the executions before it.
+4. **Deadline.** A target that does not end is stopped no earlier than the deadline and no later than two seconds after it, even if it ignores SIGTERM. Most of the two seconds is for a loaded machine. The time that the executor gives agrees with this.
+5. **Diagnostics.** They are what the last execution wrote to its standard error, up to a limit, and nothing from earlier ones. Zeros at the end may be missing: `ForkExec` takes the length from the contents, and cannot tell them from what was never written.
+6. **The input cannot be changed.** Whatever the target does to its input, the bytes of the caller and the next input are intact.
+7. **Nothing is left behind.** When the executor returns, no process of the target is alive, also if it changed its session. A target that creates processes faster than they are killed is a known gap, and is not tested as solved.
+
+The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs all the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. The synthetic target follows the table and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
 
 ## How an input is repeated
 
