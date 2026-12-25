@@ -9,7 +9,7 @@ Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](doc
 ## Commits and pull requests
 
 - Work on a branch and open a pull request against `main`. Nothing is pushed to `main` directly.
-- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, ...), with the part of the project as scope when there is one: `core`, `proto`, `engine`, `mutators`, `sys`, `exec`, `triage`, `store`, `monitor`, `runtime`, `cli`, `bench` or `ci`. For example, `feat(core): derive one random stream per component`.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, ...), with the part of the project as scope when there is one: `core`, `proto`, `engine`, `mutators`, `os`, `exec`, `triage`, `store`, `monitor`, `runtime`, `cli`, `bench` or `ci`. For example, `feat(core): derive one random stream per component`.
 - Pull requests are merged by squash, so the title of the pull request becomes the commit in `main` and follows the same format. Write it in the imperative, saying what the change does.
 - Sign your commits.
 - CI must be green before merging.
