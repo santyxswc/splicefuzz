@@ -1,0 +1,294 @@
+/*
+ * @file report.rs
+ * @brief What is known about a campaign when it ends.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What is known about a campaign when it ends.
+
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Serialize, Serializer};
+use splicefuzz_engine::Summary;
+use splicefuzz_monitor::json::{self, Findings, escaped, microseconds};
+use splicefuzz_store::{Skipped, StoredFile};
+
+use crate::target::escaped_path;
+
+/// @brief Name and version of the format.
+const SCHEMA: &str = "splicefuzz.fuzz/1";
+
+/// @brief Most files that are not used as seeds and have a warning of their own.
+const NAMED: usize = 10;
+
+/// @brief What is known about a campaign when it ends.
+///
+/// `Serialize` writes the object that `docs/cli.md` describes.
+#[derive(Debug)]
+pub struct FuzzReport {
+    /// @brief The seed of the random decisions, given or taken from the system.
+    pub seed: u64,
+    /// @brief Whether the options said that nothing may depend on the clock.
+    pub deterministic: bool,
+    /// @brief What the engine did.
+    pub summary: Summary,
+    /// @brief Absolute path of the program that was executed.
+    ///
+    /// @warning Its name can hold anything. Escape it before it is shown.
+    pub target: PathBuf,
+    /// @brief The output directory, as it was given.
+    ///
+    /// @warning Its name can hold anything. Escape it before it is shown.
+    pub output: PathBuf,
+    /// @brief How many seeds the queue has.
+    pub seeds_used: usize,
+    /// @brief The entries of the directory of seeds that are not used.
+    pub skipped: Vec<Skipped>,
+    /// @brief Executions after which some process of the target could not be
+    /// ended.
+    pub incomplete_sweeps: u64,
+    /// @brief Whether every process that the target left was ended by the end of
+    /// the campaign. If not, some may still be running.
+    pub cleanup_complete: bool,
+    /// @brief Why the log is not complete. `None` if it is.
+    pub log_error: Option<io::Error>,
+}
+
+impl FuzzReport {
+    /// @brief Tells whether the target crashed or timed out in some execution.
+    ///
+    /// @return Whether it did. Such an input is then in the output directory.
+    #[must_use]
+    pub fn has_findings(&self) -> bool {
+        !self.summary.findings.is_empty()
+    }
+
+    /// @brief Gives the path of the log.
+    ///
+    /// @return The path of `events.jsonl`, in the output directory.
+    #[must_use]
+    pub fn log(&self) -> PathBuf {
+        self.output.join(StoredFile::Events.to_string())
+    }
+
+    /// @brief Lists what deserves the look of a person.
+    ///
+    /// @return One sentence for each problem, in printable ASCII. Of the files
+    /// that are not used as seeds only the first ones have a sentence, and
+    /// [`FuzzReport::skipped`] has them all.
+    #[must_use]
+    pub fn warnings(&self) -> Vec<String> {
+        let mut found: Vec<String> = self
+            .skipped
+            .iter()
+            .take(NAMED)
+            .map(|Skipped { name, reason }| {
+                let reason = escaped(reason.to_string().as_bytes());
+                format!("the seed {name} is not used: {reason}")
+            })
+            .collect();
+        let more = self.skipped.len().saturating_sub(NAMED);
+        if more > 0 {
+            found.push(format!(
+                "{more} more seeds are not used, and the log names them"
+            ));
+        }
+        if !self.cleanup_complete {
+            found.push(
+                "not every process that the target left could be ended: some may still be running"
+                    .to_owned(),
+            );
+        } else if self.incomplete_sweeps > 0 {
+            found.push(format!(
+                "after {} executions some process that the target left could not be ended at \
+                 once: it was still running during the next one",
+                self.incomplete_sweeps
+            ));
+        }
+        if let Some(error) = &self.log_error {
+            let error = escaped(error.to_string().as_bytes());
+            found.push(format!(
+                "the log is not complete, because it could not be written: {error}"
+            ));
+        }
+        found
+    }
+}
+
+/// @brief The whole object.
+#[derive(Serialize)]
+struct Document {
+    /// @brief Name and version of the format.
+    schema: &'static str,
+    /// @brief The seed. It is text, because many readers of JSON round a number
+    /// of 64 bits.
+    seed: String,
+    /// @brief Whether nothing could depend on the clock.
+    deterministic: bool,
+    /// @brief Executions in all.
+    executions: u64,
+    /// @brief The time in microseconds.
+    elapsed_us: u64,
+    /// @brief Why it ended.
+    stop: &'static str,
+    /// @brief The execution from which on it may not repeat.
+    first_timeout: Option<u64>,
+    /// @brief The findings of each kind.
+    findings: Vec<Findings>,
+    /// @brief The program.
+    target: String,
+    /// @brief The output directory.
+    output: String,
+    /// @brief The seeds.
+    seeds: SeedCounts,
+    /// @brief Executions after which something of the target was left.
+    incomplete_sweeps: u64,
+    /// @brief Whether nothing of the target was left at the end.
+    cleanup_complete: bool,
+    /// @brief The log.
+    log: LogState,
+    /// @brief Sentences for a person.
+    warnings: Vec<String>,
+}
+
+/// @brief What became of the directory of seeds.
+#[derive(Serialize)]
+struct SeedCounts {
+    /// @brief Files that are in the queue.
+    used: usize,
+    /// @brief Entries that are not.
+    skipped: usize,
+}
+
+/// @brief What became of the log.
+#[derive(Serialize)]
+struct LogState {
+    /// @brief Its path.
+    path: String,
+    /// @brief Whether every line was written.
+    complete: bool,
+}
+
+impl Serialize for FuzzReport {
+    /// @brief Writes the object that `docs/cli.md` describes.
+    ///
+    /// @param serializer Destination.
+    ///
+    /// @return The result of writing.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let summary = &self.summary;
+        Document {
+            schema: SCHEMA,
+            seed: self.seed.to_string(),
+            deterministic: self.deterministic,
+            executions: summary.executions,
+            elapsed_us: microseconds(summary.elapsed),
+            stop: json::stop(summary.stop),
+            first_timeout: json::first_timeout(summary.reproducibility),
+            findings: json::findings(&summary.findings),
+            target: escaped_path(&self.target),
+            output: escaped_path(&self.output),
+            seeds: SeedCounts {
+                used: self.seeds_used,
+                skipped: self.skipped.len(),
+            },
+            incomplete_sweeps: self.incomplete_sweeps,
+            cleanup_complete: self.cleanup_complete,
+            log: LogState {
+                path: escaped_path(&self.log()),
+                complete: self.log_error.is_none(),
+            },
+            warnings: self.warnings(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use splicefuzz_engine::{Reproducibility, StopReason};
+    use splicefuzz_store::{FileName, ReadError, SkipReason};
+
+    use super::*;
+
+    /// @brief A campaign in which nothing happened.
+    fn report() -> FuzzReport {
+        FuzzReport {
+            seed: 7,
+            deterministic: false,
+            summary: Summary {
+                executions: 3,
+                findings: BTreeMap::new(),
+                stop: StopReason::StopRequested,
+                reproducibility: Reproducibility::Kept,
+                elapsed: Duration::ZERO,
+            },
+            target: "/target".into(),
+            output: "out".into(),
+            seeds_used: 1,
+            skipped: Vec::new(),
+            incomplete_sweeps: 0,
+            cleanup_complete: true,
+            log_error: None,
+        }
+    }
+
+    #[test]
+    fn processes_that_were_left_are_a_warning() {
+        let mut report = report();
+        assert_eq!(report.warnings(), [""; 0]);
+        report.incomplete_sweeps = 2;
+        let [warning] = &report.warnings()[..] else {
+            panic!("{report:?}");
+        };
+        assert!(warning.starts_with("after 2 executions some process"));
+        report.cleanup_complete = false;
+        let [warning] = &report.warnings()[..] else {
+            panic!("{report:?}");
+        };
+        assert!(warning.ends_with("some may still be running"));
+    }
+
+    #[test]
+    fn a_log_that_is_not_complete_is_a_warning() {
+        let mut report = report();
+        report.log_error = Some(io::ErrorKind::StorageFull.into());
+        assert_eq!(
+            report.warnings(),
+            ["the log is not complete, because it could not be written: no storage space"]
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["log"]["path"], "out/events.jsonl");
+        assert_eq!(json["log"]["complete"], false);
+    }
+
+    #[test]
+    fn many_files_that_are_not_used_have_one_warning_for_the_rest() {
+        let mut report = report();
+        for number in 0..NAMED + 3 {
+            report.skipped.push(Skipped {
+                name: FileName::new(format!("{number}\r").as_bytes()).unwrap(),
+                reason: SkipReason::Unusable(ReadError::Link),
+            });
+        }
+        let warnings = report.warnings();
+        assert_eq!(warnings.len(), NAMED + 1);
+        assert_eq!(
+            warnings[0],
+            r"the seed 0\x0d is not used: it is a symbolic link, which is not followed"
+        );
+        assert_eq!(
+            warnings[NAMED],
+            "3 more seeds are not used, and the log names them"
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["seeds"]["skipped"], 13);
+    }
+}

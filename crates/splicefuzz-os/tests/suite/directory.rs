@@ -362,3 +362,34 @@ fn a_temporary_name_is_told_by_its_start() {
     assert!(name(&format!("{TEMPORARY_PREFIX}1-2")).is_temporary());
     assert!(!name("id:000000").is_temporary());
 }
+
+#[test]
+fn a_log_is_new_and_grows_at_its_end() {
+    use std::io::Write as _;
+
+    let root = directory("log");
+    let open = Directory::open(&root).unwrap();
+    let mut log = open.create_log(&name("log")).unwrap();
+    assert_eq!(fs::read(root.join("log")).unwrap(), b"");
+    assert_eq!(mode(&root.join("log")), 0o600);
+    log.write_all(b"one\n").unwrap();
+    // Whoever cuts it does not leave a hole.
+    fs::write(root.join("log"), b"").unwrap();
+    log.write_all(b"two\n").unwrap();
+    assert_eq!(fs::read(root.join("log")).unwrap(), b"two\n");
+
+    symlink(root.join("elsewhere"), root.join("link")).unwrap();
+    for taken in ["log", "link"] {
+        let error = open.create_log(&name(taken)).unwrap_err();
+        assert!(matches!(error, DirectoryError::Exists), "{error:?}");
+    }
+    assert!(!root.join("elsewhere").exists());
+    assert_eq!(fs::read(root.join("log")).unwrap(), b"two\n");
+
+    // The directory was removed while it was open.
+    let gone = Directory::create(&root.join("gone"), 0o700).unwrap();
+    fs::remove_dir(root.join("gone")).unwrap();
+    let error = gone.create_log(&name("log")).unwrap_err();
+    assert_eq!(error.to_string(), "the system could not create the file");
+    fs::remove_dir_all(root).unwrap();
+}

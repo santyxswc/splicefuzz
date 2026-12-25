@@ -1,15 +1,17 @@
 # The output directory of a campaign
 
-This is the specification of the directory in which splicefuzz keeps what a campaign finds. The crate [`splicefuzz-store`](../crates/splicefuzz-store) writes and reads it, and its tests check what is said here. No command creates one yet.
+This is the specification of the directory in which splicefuzz keeps what a campaign finds. The crate [`splicefuzz-store`](../crates/splicefuzz-store) writes and reads it, and its tests check what is said here. [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) creates one, and [`splicefuzz lineage`](cli.md#splicefuzz-lineage) reads it.
 
 ```text
 <out>/
   queue/id:000000              an input that others are made from: the seeds, in this version
   crashes/id:000000,sig:06     an input that made the target crash, with the number of the signal
   hangs/id:000000              an input that timed out
+  events.jsonl                 what happened, as JSON Lines
   splicefuzz/                  what only splicefuzz reads
     format                     the version of this layout
     seeds                      which file each seed was
+    parameters                 what decides the campaign
     lineage/queue/000000       where each input comes from
     lineage/crashes/000000
     lineage/hangs/000000
@@ -38,15 +40,61 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 **`splicefuzz/seeds`** has a line for each seed: its number in the queue, its length in bytes, and the name that its file had, separated by one space. The name goes up to the end of the line. In it a backslash is written `\\`, and every byte that is not printable ASCII is written `\xNN`. It is there for people, and splicefuzz does not read it.
 
+**`splicefuzz/parameters`** has what decides the campaign, apart from the seeds: with the same values and the same version, it can be run again. Each line is a word, a space and a value up to the end of the line, escaped like the names in `splicefuzz/seeds`. It is there for people, and splicefuzz does not read it.
+
+```text
+splicefuzz-parameters 1
+version 0.1.0
+seed 7
+max-len 1048576
+max-block 4096
+max-stack 64
+max-findings 4
+budget-executions 2000
+timeout-us 1000000
+target target/planted-overflow
+argument @@
+```
+
+`max-block` and `max-stack` are limits of the mutator that no option changes. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
+
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
 **`splicefuzz/diagnostics/`** has the start of what the target wrote on its standard error, up to a limit that is 1 MiB by default. The target controls these bytes: they can have escape sequences for the terminal.
 
+## The log
+
+`events.jsonl` tells the campaign while it runs. Each line is a JSON object ([JSON Lines](https://jsonlines.org)) with the fields `schema`, which is `splicefuzz.event/1`, and `event`:
+
+| `event` | When | Other fields |
+| --- | --- | --- |
+| `started` | First | `seed`, `entries` (seeds in the queue), `budget`, `progress` (how often there is a `progress` event), `max_findings`, `deterministic` |
+| `seed_skipped` | After `started`, for each entry of the directory of seeds that is not used | `name`, `reason` |
+| `seed_run` | A seed was run | `entry` (its number in the queue), `verdict` |
+| `reproducibility_lost` | The first timeout. From there on the campaign may not repeat | `execution` |
+| `finding_saved` | A finding is in the output directory | `verdict`, `execution`, `parent` (an entry of the queue), `operations` (how many were done to it; 0 if the finding is the seed itself) |
+| `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `elapsed_us` |
+| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `stop`, `first_timeout`, `elapsed_us` |
+
+```json
+{"schema":"splicefuzz.event/1","event":"finding_saved","verdict":{"kind":"crashed","signal":6,"signal_name":"SIGABRT"},"execution":2,"parent":0,"operations":64}
+```
+
+- `budget` and `progress` are `{"executions":N}` or `{"duration_us":N}`. `budget` is `null` if there is none.
+- `verdict` has the form that it has in [`repro`](cli.md#json), and `findings`, `stop` and `first_timeout` the one that they have in [`fuzz`](cli.md#summary-as-json).
+- Executions are counted from 1, and the runs of the seeds count.
+- The first `finding_saved` with a crash is about `crashes/id:000000`, the second about `crashes/id:000001`, and so on. The timeouts and `hangs/` are the same.
+- Every string is printable ASCII, also after a JSON reader has undone its own escapes. Nothing that the target wrote is in the log.
+
+A line is written whole, in one call and after what it tells. If the program is killed, the last line can be cut: **a reader has to ignore a last line without a line feed**. If the log cannot be written, for example because the disk is full, the campaign goes on and writes nothing more to it, and at the end there is a warning and the exit code is 4. The log is not synced, so its end can be lost if the power fails.
+
+It is created once the directory is complete, only if there is nothing with that name, and it is not opened through a link.
+
 ## The part that repeats
 
-`queue/`, `crashes/`, `hangs/`, `splicefuzz/lineage/`, `splicefuzz/format` and `splicefuzz/seeds` are the **reproducible part**. They depend only on the files of the seeds, with their names, and on what the campaign decided. When the same version of splicefuzz stores the same inputs in the same order, these files are equal byte by byte, names included. The names of the seeds are in this part because they already decide the order of the queue.
+`queue/`, `crashes/`, `hangs/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters` are the **reproducible part**. They depend only on the files of the seeds, with their names, on the parameters, and on what the campaign decided. When the same version of splicefuzz stores the same inputs in the same order, these files are equal byte by byte, names included. The names of the seeds are in this part because they already decide the order of the queue.
 
-`splicefuzz/diagnostics/` is not in it: a report has process numbers and addresses, which change in each execution. Neither are temporary files.
+`splicefuzz/diagnostics/` is not in it: a report has process numbers and addresses, which change in each execution. Neither is `events.jsonl`, which has times, nor are temporary files.
 
 ## How it is written
 
@@ -54,7 +102,7 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 - Directories have the mode 0700 and files 0600, because an input can show a bug that is not fixed yet. An empty directory that already existed keeps its own permissions, so choose one in which other users cannot write.
 - A file is written under a temporary name and renamed without replacing. Whoever sees a final name sees all of the contents, also if the process was killed.
 - The files of a finding, and `format`, are also synced before they are renamed, and their directory after it. They are on the disk before the campaign goes on.
-- The other files of a new campaign, which are the seeds, their lineage and the list of their names, are not synced one by one. The whole file system is synced once when all of them are written, and `format` is created after that. If the power fails before, they can be lost or incomplete, and there is no `format`.
+- The other files of a new campaign, which are the seeds, their lineage, the list of their names and the parameters, are not synced one by one. The whole file system is synced once when all of them are written, and `format` is created after that. If the power fails before, they can be lost or incomplete, and there is no `format`.
 - An input is written after its lineage and its diagnostics. Whoever sees an input finds both. There can be a lineage without its input, if the process was killed between the two.
 - Before each file, its directory is opened again without following links, and compared with the one that the campaign created. If it is a link or another directory, nothing is written.
 
@@ -64,7 +112,7 @@ The file system has to support renaming without replacing (`RENAME_NOREPLACE`). 
 
 A directory can have been edited, or come from somebody else, so nothing in it is trusted. Only regular files are read, without following links and up to a limit. A lineage record is decoded strictly.
 
-The limits are not stored. A campaign with inputs longer than the default of 1 MiB has to be read with the limit that it was written with.
+The limits are not part of the format. The library reads inputs of up to 1 MiB by default, and a larger limit gives the same bytes: the limit only says when an operation is refused, and none of the recorded ones was. `splicefuzz lineage` reads with 256 MiB, which is the most that `--max-len` accepts.
 
 **Rebuilding** an input follows its parents to a seed, and performs the operations from there. After each step the result is compared with the stored file, and the first difference is an error that names the input. This shows that the record and the files agree. It does not show that the seed is the original one: whoever changes a seed and everything that was made from it is not noticed.
 

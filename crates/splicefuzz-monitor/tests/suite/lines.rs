@@ -1,0 +1,214 @@
+/*
+ * @file lines.rs
+ * @brief The line of each event, with every field.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The line of each event, with every field.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use serde_json::Value;
+use splicefuzz_core::lineage::EntryId;
+use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_engine::{
+    Budget, CampaignConfig, Event, EventSink as _, FindingCounts, FindingKind, Origin,
+    ProgressInterval, Reproducibility, StopReason, Summary,
+};
+use splicefuzz_monitor::{JsonLines, SCHEMA};
+
+/// @brief Writes an event.
+///
+/// @param event The event.
+///
+/// @return Its line, without the line feed.
+fn line(event: &Event) -> String {
+    let mut lines = JsonLines::new(Vec::new());
+    lines.emit(event);
+    let text = String::from_utf8(lines.finish().unwrap()).unwrap();
+    text.strip_suffix('\n').unwrap().to_owned()
+}
+
+/// @brief Puts the schema before the other fields of a line.
+///
+/// @param rest The other fields.
+///
+/// @return The line.
+fn expected(rest: &str) -> String {
+    format!("{{\"schema\":\"{SCHEMA}\",{rest}}}")
+}
+
+/// @brief Gives the kind of a crash.
+///
+/// @param signal The number of the signal.
+///
+/// @return The kind.
+fn crash(signal: u8) -> FindingKind {
+    FindingKind::Crashed {
+        signal: Signal::new(signal).unwrap(),
+    }
+}
+
+/// @brief Some findings of three kinds, and how they are written.
+///
+/// @return The counts and the JSON.
+fn findings() -> (BTreeMap<FindingKind, FindingCounts>, &'static str) {
+    let counts = |recorded, duplicates, over_limit| FindingCounts {
+        recorded,
+        duplicates,
+        over_limit,
+    };
+    let findings = BTreeMap::from([
+        (FindingKind::TimedOut, counts(1, 0, 0)),
+        (crash(40), counts(4, 5, 6)),
+        (crash(11), counts(8, 2, 30)),
+    ]);
+    (
+        findings,
+        concat!(
+            r#""findings":[{"kind":"crashed","signal":11,"signal_name":"SIGSEGV","#,
+            r#""saved":8,"duplicates":2,"over_limit":30},"#,
+            r#"{"kind":"crashed","signal":40,"signal_name":null,"#,
+            r#""saved":4,"duplicates":5,"over_limit":6},"#,
+            r#"{"kind":"timed_out","saved":1,"duplicates":0,"over_limit":0}]"#,
+        ),
+    )
+}
+
+#[test]
+fn the_first_event_has_the_seed_and_the_configuration() {
+    let mut config = CampaignConfig::new(u64::MAX, Budget::Executions(2000));
+    let started = |config| line(&Event::Started { config, entries: 3 });
+    assert_eq!(
+        started(config),
+        expected(concat!(
+            r#""event":"started","seed":"18446744073709551615","entries":3,"#,
+            r#""budget":{"executions":2000},"progress":{"executions":1000},"#,
+            r#""max_findings":8,"deterministic":true"#
+        ))
+    );
+    config.budget = Budget::Duration(Duration::from_secs(90));
+    config.progress = ProgressInterval::Duration(Duration::from_secs(1));
+    config.max_findings_per_kind = NonZeroUsize::MIN;
+    assert_eq!(
+        started(config),
+        expected(concat!(
+            r#""event":"started","seed":"18446744073709551615","entries":3,"#,
+            r#""budget":{"duration_us":90000000},"progress":{"duration_us":1000000},"#,
+            r#""max_findings":1,"deterministic":false"#
+        ))
+    );
+    config.budget = Budget::Executions(u64::MAX);
+    assert!(started(config).contains(r#""budget":null"#));
+}
+
+#[test]
+fn what_happens_to_an_input_has_its_verdict() {
+    let run = |verdict| {
+        line(&Event::SeedRun {
+            entry: EntryId::new(4),
+            verdict,
+        })
+    };
+    let signal = Signal::new(6).unwrap();
+    for (verdict, text) in [
+        (
+            Verdict::Completed { exit_code: 3 },
+            r#"{"kind":"completed","exit_code":3}"#,
+        ),
+        (
+            Verdict::Crashed { signal },
+            r#"{"kind":"crashed","signal":6,"signal_name":"SIGABRT"}"#,
+        ),
+        (Verdict::TimedOut, r#"{"kind":"timed_out"}"#),
+    ] {
+        let fields = format!(r#""event":"seed_run","entry":4,"verdict":{text}"#);
+        assert_eq!(run(verdict), expected(&fields));
+    }
+
+    let saved = |kind, origin| {
+        line(&Event::FindingRecorded {
+            kind,
+            execution: 12,
+            origin,
+        })
+    };
+    let entry = EntryId::new(2);
+    assert_eq!(
+        saved(crash(6), Origin::Seed { entry }),
+        expected(concat!(
+            r#""event":"finding_saved","verdict":{"kind":"crashed","signal":6,"#,
+            r#""signal_name":"SIGABRT"},"execution":12,"parent":2,"operations":0"#
+        ))
+    );
+    let origin = Origin::Derived {
+        parent: entry,
+        operations: 5,
+    };
+    assert_eq!(
+        saved(FindingKind::TimedOut, origin),
+        expected(concat!(
+            r#""event":"finding_saved","verdict":{"kind":"timed_out"},"#,
+            r#""execution":12,"parent":2,"operations":5"#
+        ))
+    );
+    assert_eq!(
+        line(&Event::ReproducibilityLost { execution: 9 }),
+        expected(r#""event":"reproducibility_lost","execution":9"#)
+    );
+}
+
+#[test]
+fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
+    let (findings, text) = findings();
+    assert_eq!(
+        line(&Event::Progress {
+            executions: 1000,
+            findings: findings.clone(),
+            elapsed: Duration::from_micros(1_234_567),
+        }),
+        expected(&format!(
+            r#""event":"progress","executions":1000,{text},"elapsed_us":1234567"#
+        ))
+    );
+    let mut summary = Summary {
+        executions: 2000,
+        findings,
+        stop: StopReason::BudgetSpent,
+        reproducibility: Reproducibility::Kept,
+        elapsed: Duration::MAX,
+    };
+    assert_eq!(
+        line(&Event::Finished(summary.clone())),
+        expected(&format!(
+            r#""event":"finished","executions":2000,{text},"stop":"budget_spent","first_timeout":null,"elapsed_us":18446744073709551615"#
+        ))
+    );
+    summary.stop = StopReason::StopRequested;
+    summary.reproducibility = Reproducibility::Lost { execution: 77 };
+    assert!(
+        line(&Event::Finished(summary)).contains(r#""stop":"stop_requested","first_timeout":77,"#)
+    );
+}
+
+#[test]
+fn a_name_cannot_control_whoever_prints_it() {
+    let mut lines = JsonLines::new(Vec::new());
+    let name = b"a\"\\\x1b[2J\r\n\xff\xe2\x80\xae\0b";
+    lines.seed_skipped(name, &"because \x1b[31m\u{202e}");
+    let bytes = lines.finish().unwrap();
+    let (last, text) = bytes.split_last().unwrap();
+    assert_eq!(*last, b'\n');
+    assert!(text.iter().all(|byte| (b' '..=b'~').contains(byte)));
+
+    // Also when a reader has undone the escapes of JSON.
+    let value: Value = serde_json::from_slice(text).unwrap();
+    assert_eq!(value["event"], "seed_skipped");
+    assert_eq!(value["name"], r#"a"\\\x1b[2J\x0d\x0a\xff\xe2\x80\xae\x00b"#);
+    assert_eq!(value["reason"], r"because \x1b[31m\xe2\x80\xae");
+}

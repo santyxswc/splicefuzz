@@ -1,8 +1,15 @@
 # The command line
 
-There are two commands. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host. There is no command that fuzzes yet.
+There are four commands. `splicefuzz fuzz` runs a target on random changes of some seeds and saves the inputs that make it crash or hang. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+
+**The fuzzer is blind for now.** It does not look at the coverage of the target, so it only finds bugs that are close to the seeds.
 
 ```text
+splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
+                [--deterministic] [--max-findings 8] [--quiet] [--timeout 1s]
+                [--max-len 1MiB] [--env NAME=VALUE]... [--format text|json]
+                -- <TARGET> [ARGUMENTS... @@]
+splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
                  -- <TARGET> [ARGUMENTS... @@]
@@ -15,15 +22,183 @@ splicefuzz doctor [--format text|json]
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command finished. For `repro`, the target ended by itself, with any exit code, and that is not a finding. It does not mean that the target has no bugs |
-| 1 | `repro` has a finding: the target crashed or did not end in time |
-| 2 | The arguments or the input were refused |
+| 0 | The command finished. For `repro` and `fuzz`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
+| 1 | `repro` or `fuzz` has a finding: the target crashed or did not end in time |
+| 2 | The arguments, the input, the seeds or the output directory were refused |
 | 3 | The target is missing or cannot be executed |
-| 4 | The system failed, the output could not be written, or the verdict cannot be trusted: the target completed and left a sanitizer report |
+| 4 | The system failed, or the output or a file of the campaign could not be written. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
+
+A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
 `doctor` ends with 0 whatever it finds. A reader that closes the pipe early, as in `splicefuzz doctor | head -1`, does not change the exit code.
 
 An error is one line on the standard error that starts with `splicefuzz: `, in both formats.
+
+## `splicefuzz fuzz`
+
+`-i`, or `--input`, is a directory with the seeds. It must not be a link itself: give the path that the link points to. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or time out is saved as a finding and not mutated. If all of them do, the command ends with the code 2, and they stay in the output directory.
+
+`-o`, or `--output`, is the directory for the results. It must not exist, or be empty. A link is refused. What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
+
+`TARGET`, `@@` and the standard input work as in [`repro`](#splicefuzz-repro).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--seed N` | from the system | The seed of every random decision: a number of 64 bits, in decimal, or in hexadecimal after `0x` |
+| `--budget BUDGET` | none | When the campaign ends by itself: after a number of executions, as `1000000x`, or after a time, as `90s`, `30m` or `2h`. The runs of the seeds count. Without it, the campaign runs until it is interrupted |
+| `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, and the progress is reported every 1000 executions |
+| `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout or a crash with a given signal. The others are counted |
+| `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
+| `--timeout TIME` | `1s` | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds |
+| `--max-len SIZE` | `1MiB` | No longer input is made, and no longer seed is used. A whole number followed by `KiB` or `MiB`, or alone for bytes, up to `256MiB` |
+| `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
+| `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
+
+**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution times out. The line `repeat` of the summary has the options for it, or says which execution timed out first.
+
+**Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
+
+**Processes.** After each execution, everything that the target left running is ended, also if it changed its session. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
+
+**Core dumps** are always suppressed, unlike in `repro`: a blind fuzzer can make a target crash thousands of times.
+
+**Names.** The reports that are saved have addresses and not names, because the symbolizer costs another process for each crash. `repro` on a saved input gives the names.
+
+**Environment.** As in `repro`, the target only gets the variables of `--env` and the options of the sanitizers. The variables are written in the output directory, in `splicefuzz/parameters`, so do not give a secret to the target that others may not find there.
+
+**What is printed.** The summary goes to the standard output. The progress, at most once per second without `--deterministic`, and the warnings go to the standard error. At most 10 seeds that are not used have a warning of their own, and the log names them all. Nothing that the target writes is printed. The names of files are escaped, as in `repro`.
+
+### Example
+
+The program is [`testing/programs/planted-overflow.c`](../testing/programs/planted-overflow.c), which copies a line of any length into a block of 16 bytes. In `target/seeds` there is a file `a` with the word `hello`, and a directory `old`.
+
+```sh
+./dev.sh clang -g -fsanitize=address testing/programs/planted-overflow.c -o target/planted-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- fuzz -i target/seeds -o target/campaign \
+    --seed 7 --budget 2000x --deterministic --max-findings 4 -- target/planted-overflow @@
+```
+
+The standard error:
+
+```text
+started    --seed 7, 1 seed in the queue
+progress   1000 executions in 10.7 s (92 per second), 4 findings saved, 311 more not saved
+progress   2000 executions in 21.1 s (94 per second), 4 findings saved, 626 more not saved
+splicefuzz: warning: the seed old is not used: it is not a regular file
+```
+
+The standard output, from a build without optimizations. The exit code is 1.
+
+```text
+seed       7
+ended      the budget is spent
+ran        2000 executions in 21.1 s (94 per second)
+findings   4 findings saved, 626 more not saved
+  SIGABRT (signal 6): 4 saved, 0 repeated, 626 over the limit
+repeat     --seed 7 --budget 2000x
+seeds      1 used, 1 skipped
+target     /work/target/planted-overflow
+output     target/campaign
+```
+
+"Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
+
+### Summary as JSON
+
+The same campaign with `--format json`, in another output directory:
+
+```json
+{
+  "schema": "splicefuzz.fuzz/1",
+  "seed": "7",
+  "deterministic": true,
+  "executions": 2000,
+  "elapsed_us": 20024344,
+  "stop": "budget_spent",
+  "first_timeout": null,
+  "findings": [
+    {
+      "kind": "crashed",
+      "signal": 6,
+      "signal_name": "SIGABRT",
+      "saved": 4,
+      "duplicates": 0,
+      "over_limit": 626
+    }
+  ],
+  "target": "/work/target/planted-overflow",
+  "output": "target/again",
+  "seeds": {
+    "used": 1,
+    "skipped": 1
+  },
+  "incomplete_sweeps": 0,
+  "cleanup_complete": true,
+  "log": {
+    "path": "target/again/events.jsonl",
+    "complete": true
+  },
+  "warnings": [
+    "the seed old is not used: it is not a regular file"
+  ]
+}
+```
+
+- `seed` is a string, because many readers of JSON round a number of 64 bits.
+- `stop` is `budget_spent` or `stop_requested`.
+- `first_timeout` is the number of the first execution that timed out, counted from 1, or `null`. From it on, the campaign may not repeat.
+- `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, and then `timed_out`, which has no `signal`. `signal_name` is `null` for a signal without a name.
+- `incomplete_sweeps` counts the executions after which some process of the target could not be ended at once. `cleanup_complete` is `false` if that was still so after the last one.
+- `log.complete` is `false` if the log could not be written up to the end. The exit code is then 4.
+- `warnings` has sentences for people. Programs should read the other fields.
+
+## `splicefuzz lineage`
+
+`INPUT` is an input that a campaign saved, at its place in the output directory: `target/campaign/crashes/id:000004,sig:06`, or one in `queue/` or `hangs/`. The command follows its lineage to a seed, performs the recorded operations again, and compares the result with the file. It runs nothing.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-o FILE`, `--output FILE` | none | Writes the rebuilt bytes to a new file. It is never overwritten, and a link is refused |
+| `--format FORMAT` | `text` | `text` or `json` |
+
+If the input, its record or something it comes from was changed or is missing, the exit code is 4, the message names it, and no file is written. A seed that was changed together with everything that was made from it is not noticed. A path that is not one of a saved input is refused with the code 2.
+
+This is an input that a campaign on [`testing/programs/planted-signal.c`](../testing/programs/planted-signal.c) saved:
+
+```text
+seed       queue/id:000000
+input      crashes/id:000004,sig:06, after 4 operations
+  add u16le 1 -3
+  set u16le 3 32768
+  set-byte 0 86
+  set-byte 4 ad
+rebuilt    5 bytes, equal to the stored file
+```
+
+Each operation has the text that it has in the record, whose grammar is in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. With `--format json`:
+
+```json
+{
+  "schema": "splicefuzz.lineage/1",
+  "input": "crashes/id:000004,sig:06",
+  "size": 5,
+  "steps": [
+    {
+      "input": "queue/id:000000",
+      "operations": []
+    },
+    {
+      "input": "crashes/id:000004,sig:06",
+      "operations": [
+        "add u16le 1 -3",
+        "set u16le 3 32768",
+        "set-byte 0 86",
+        "set-byte 4 ad"
+      ]
+    }
+  ]
+}
+```
 
 ## `splicefuzz repro`
 

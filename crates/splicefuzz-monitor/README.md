@@ -1,0 +1,23 @@
+# splicefuzz-monitor
+
+What a campaign of the [splicefuzz](https://github.com/santyxswc/splicefuzz) fuzzer reports while it runs, as [JSON Lines](https://jsonlines.org): one event on each line, each line an object with the name and version of its schema. Linux only.
+
+A line is given to the writer whole, in one call. A fuzzer that is killed leaves at most one line that is cut, and it is the last one: a reader ignores a last line without a line feed. If a line cannot be written, the campaign goes on, nothing more is written, and the first error is kept for the end.
+
+```rust
+use splicefuzz_engine::{Event, EventSink as _};
+use splicefuzz_monitor::JsonLines;
+
+fn main() -> std::io::Result<()> {
+    let mut lines = JsonLines::new(Vec::new());
+    lines.emit(&Event::ReproducibilityLost { execution: 7 });
+    let written = lines.finish()?;
+    assert_eq!(
+        String::from_utf8_lossy(&written),
+        "{\"schema\":\"splicefuzz.event/1\",\"event\":\"reproducibility_lost\",\"execution\":7}\n"
+    );
+    Ok(())
+}
+```
+
+Every string is printable ASCII, also after a JSON reader has undone its own escapes. The events are described in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md#the-log).

@@ -190,7 +190,10 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-exec",
+ "splicefuzz-monitor",
+ "splicefuzz-mutators",
  "splicefuzz-os",
+ "splicefuzz-store",
  "splicefuzz-triage",
  "thiserror",
 ]
@@ -202,6 +205,7 @@ dependencies = [
  "clap",
  "serde_json",
  "splicefuzz",
+ "splicefuzz-contract",
  "splicefuzz-e2e",
 ]
 
@@ -249,6 +253,19 @@ dependencies = [
  "splicefuzz-engine",
  "splicefuzz-os",
  "thiserror",
+]
+
+[[package]]
+name = "splicefuzz-monitor"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "splicefuzz-core",
+ "splicefuzz-engine",
+ "splicefuzz-mutators",
+ "splicefuzz-os",
+ "splicefuzz-synthetic",
 ]
 
 [[package]]

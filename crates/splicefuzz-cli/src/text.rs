@@ -23,6 +23,10 @@ use splicefuzz::{DoctorReport, Escaped, ReportOutcome, ReproReport, Verdict, sig
 
 use crate::output::{Style, Tone};
 
+mod campaign;
+
+pub use campaign::{fuzz, lineage, progress, started};
+
 /// @brief Most bytes of the standard error that are shown.
 const SHOWN_DIAGNOSTICS: usize = 16 << 10;
 
@@ -43,7 +47,7 @@ pub fn repro(report: &ReproReport, style: Style) -> String {
     let result = &report.result;
     let mut lines = vec![
         format!("verdict    {}", verdict(report, style)),
-        format!("elapsed    {} ms", milliseconds(result.elapsed.as_micros())),
+        format!("elapsed    {} ms", tenths(result.elapsed.as_micros())),
         format!(
             "input      {} ({})",
             path(&report.input),
@@ -283,16 +287,17 @@ fn bytes(count: impl Display + Copy) -> String {
     }
 }
 
-/// @brief Writes a time in milliseconds with one decimal.
+/// @brief Writes a number divided by 1000, with one decimal: a time in the unit
+/// above its own.
 ///
-/// @param microseconds The time in microseconds.
+/// @param thousandths The number.
 ///
-/// @return The number.
-fn milliseconds(microseconds: u128) -> String {
+/// @return The result, cut and not rounded.
+fn tenths(thousandths: u128) -> String {
     format!(
         "{}.{}",
-        microseconds.div_euclid(1000),
-        microseconds.rem_euclid(1000).div_euclid(100)
+        thousandths.div_euclid(1000),
+        thousandths.rem_euclid(1000).div_euclid(100)
     )
 }
 

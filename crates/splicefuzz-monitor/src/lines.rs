@@ -1,0 +1,276 @@
+/*
+ * @file lines.rs
+ * @brief Writes each event of a campaign as one line of JSON.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Writes each event of a campaign as one line of JSON.
+
+use std::fmt::Display;
+use std::io::{self, Write};
+
+use serde::Serialize;
+use splicefuzz_engine::{Event, EventSink, Origin};
+
+use crate::json::{self, Amount, Ending, Findings, escaped, microseconds};
+
+/// @brief Name and version of the format of a line.
+pub const SCHEMA: &str = "splicefuzz.event/1";
+
+/// @brief A whole line.
+#[derive(Serialize)]
+struct Line {
+    /// @brief Name and version of the format.
+    schema: &'static str,
+    /// @brief The event, whose fields are part of this object.
+    #[serde(flatten)]
+    event: Body,
+}
+
+/// @brief What a line says. The field `event` has the name of the variant.
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum Body {
+    /// @brief The campaign starts.
+    Started {
+        /// @brief The seed of the random decisions. It is text, because many
+        /// readers of JSON round a number of 64 bits.
+        seed: String,
+        /// @brief Entries of the corpus.
+        entries: u32,
+        /// @brief When it ends by itself.
+        budget: Option<Amount>,
+        /// @brief How often it reports its progress.
+        progress: Amount,
+        /// @brief Findings of each kind that are saved.
+        max_findings: usize,
+        /// @brief Whether no decision looks at the clock.
+        deterministic: bool,
+    },
+    /// @brief A file that was given as a seed is not used.
+    SeedSkipped {
+        /// @brief Its name.
+        name: String,
+        /// @brief Why.
+        reason: String,
+    },
+    /// @brief A seed was run.
+    SeedRun {
+        /// @brief The entry.
+        entry: u32,
+        /// @brief How it ended.
+        verdict: Ending,
+    },
+    /// @brief The first timeout.
+    ReproducibilityLost {
+        /// @brief The execution.
+        execution: u64,
+    },
+    /// @brief A finding was saved.
+    FindingSaved {
+        /// @brief How it ended.
+        verdict: Ending,
+        /// @brief The execution.
+        execution: u64,
+        /// @brief The entry it was made from.
+        parent: u32,
+        /// @brief How many operations were done to it. With none, it is the
+        /// entry itself.
+        operations: usize,
+    },
+    /// @brief How the campaign is going.
+    Progress {
+        /// @brief Executions so far.
+        executions: u64,
+        /// @brief The findings of each kind.
+        findings: Vec<Findings>,
+        /// @brief The time in microseconds.
+        elapsed_us: u64,
+    },
+    /// @brief The campaign ended without an error.
+    Finished {
+        /// @brief Executions in all.
+        executions: u64,
+        /// @brief The findings of each kind.
+        findings: Vec<Findings>,
+        /// @brief Why it ended.
+        stop: &'static str,
+        /// @brief The execution from which on it may not repeat.
+        first_timeout: Option<u64>,
+        /// @brief The time in microseconds.
+        elapsed_us: u64,
+    },
+}
+
+impl From<&Event> for Body {
+    /// @brief Describes an event.
+    ///
+    /// @param event The event.
+    ///
+    /// @return What its line says.
+    fn from(event: &Event) -> Self {
+        match event {
+            Event::Started { config, entries } => Self::Started {
+                seed: config.seed.to_string(),
+                entries: *entries,
+                budget: Amount::of_budget(config.budget),
+                progress: config.progress.into(),
+                max_findings: config.max_findings_per_kind.get(),
+                deterministic: config.is_deterministic(),
+            },
+            Event::SeedRun { entry, verdict } => Self::SeedRun {
+                entry: entry.number(),
+                verdict: (*verdict).into(),
+            },
+            Event::ReproducibilityLost { execution } => Self::ReproducibilityLost {
+                execution: *execution,
+            },
+            Event::FindingRecorded {
+                kind,
+                execution,
+                origin,
+            } => {
+                let (parent, operations) = match *origin {
+                    Origin::Seed { entry } => (entry, 0),
+                    Origin::Derived { parent, operations } => (parent, operations),
+                };
+                Self::FindingSaved {
+                    verdict: (*kind).into(),
+                    execution: *execution,
+                    parent: parent.number(),
+                    operations,
+                }
+            }
+            Event::Progress {
+                executions,
+                findings,
+                elapsed,
+            } => Self::Progress {
+                executions: *executions,
+                findings: json::findings(findings),
+                elapsed_us: microseconds(*elapsed),
+            },
+            Event::Finished(summary) => Self::Finished {
+                executions: summary.executions,
+                findings: json::findings(&summary.findings),
+                stop: json::stop(summary.stop),
+                first_timeout: json::first_timeout(summary.reproducibility),
+                elapsed_us: microseconds(summary.elapsed),
+            },
+        }
+    }
+}
+
+/// @brief Writes each event of a campaign as one line of JSON.
+///
+/// **A line is written in one call**, with its line feed, so a process that is
+/// killed leaves at most one line that is cut: the last one. A reader has to
+/// ignore a last line without a line feed.
+///
+/// **A failure does not end the campaign.** Watching it is no reason to lose it.
+/// The first error is kept, and nothing is written after it, because what came
+/// next would be joined to a line that may be cut. Whoever owns this value has
+/// to ask for the error at the end, with [`JsonLines::error`] or
+/// [`JsonLines::finish`].
+///
+/// @example
+///
+/// ```
+/// use splicefuzz_engine::{Event, EventSink as _};
+/// use splicefuzz_monitor::JsonLines;
+///
+/// let mut lines = JsonLines::new(Vec::new());
+/// lines.emit(&Event::ReproducibilityLost { execution: 7 });
+/// lines.seed_skipped(b"a\x1b[2J", &"it is not a regular file");
+/// let text = String::from_utf8(lines.finish()?)?;
+/// assert_eq!(text.lines().count(), 2);
+/// assert!(text.ends_with(r#""name":"a\\x1b[2J","reason":"it is not a regular file"}
+/// "#));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug)]
+pub struct JsonLines<W> {
+    /// @brief Where the lines go.
+    writer: W,
+    /// @brief The first error.
+    error: Option<io::Error>,
+}
+
+impl<W: Write> JsonLines<W> {
+    /// @brief Prepares the lines. Nothing is written yet.
+    ///
+    /// @param writer Where they go. It should not keep anything back: with a
+    /// buffer, a line would not be written when the event happens.
+    ///
+    /// @return The sink.
+    pub const fn new(writer: W) -> Self {
+        Self {
+            writer,
+            error: None,
+        }
+    }
+
+    /// @brief Writes that a file is not used as a seed.
+    ///
+    /// The engine never sees such a file, so it has no event for it.
+    ///
+    /// @param name Its name. It is escaped here.
+    ///
+    /// @param reason Why it is not used. It is escaped here.
+    pub fn seed_skipped(&mut self, name: &[u8], reason: &dyn Display) {
+        self.write(Body::SeedSkipped {
+            name: escaped(name),
+            reason: escaped(reason.to_string().as_bytes()),
+        });
+    }
+
+    /// @brief Gives the first error.
+    ///
+    /// @return `None` if every line so far was written.
+    #[must_use]
+    pub const fn error(&self) -> Option<&io::Error> {
+        self.error.as_ref()
+    }
+
+    /// @brief Ends the lines.
+    ///
+    /// @return The writer.
+    ///
+    /// @retval `Err(_)` The first error. The line that it was about and all the
+    /// ones after it are missing.
+    pub fn finish(self) -> io::Result<W> {
+        self.error.map_or(Ok(self.writer), Err)
+    }
+
+    /// @brief Writes a line, unless one failed before.
+    ///
+    /// @param event What it says.
+    fn write(&mut self, event: Body) {
+        if self.error.is_some() {
+            return;
+        }
+        let line = Line {
+            schema: SCHEMA,
+            event,
+        };
+        self.error = serde_json::to_vec(&line)
+            .map_err(io::Error::from)
+            .and_then(|mut line| {
+                line.push(b'\n');
+                self.writer.write_all(&line)
+            })
+            .err();
+    }
+}
+
+impl<W: Write> EventSink for JsonLines<W> {
+    /// @brief Writes the line of an event.
+    ///
+    /// @param event The event.
+    fn emit(&mut self, event: &Event) {
+        self.write(event.into());
+    }
+}

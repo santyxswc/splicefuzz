@@ -9,6 +9,7 @@
 
 //! @brief Reads an output directory, and rebuilds the inputs in it.
 
+use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
@@ -375,6 +376,19 @@ impl OutputDirectory {
             folder: folder.to_owned(),
             source,
         })
+    }
+
+    /// @brief Creates an empty file directly in this directory.
+    ///
+    /// @param file The file.
+    ///
+    /// @return The file, open for writing at its end.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` It exists or cannot be created.
+    pub(crate) fn create_log(&self, file: StoredFile) -> Result<File, StoreError> {
+        self.root
+            .create_log(&file.name())
+            .map_err(|source| StoreError::Write { file, source })
     }
 
     /// @brief Reads a file.

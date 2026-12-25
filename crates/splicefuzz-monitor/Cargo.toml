@@ -1,0 +1,27 @@
+[package]
+name = "splicefuzz-monitor"
+description = "What a campaign of the splicefuzz fuzzer reports while it runs, as JSON Lines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["fuzzing", "json", "monitoring", "linux"]
+categories = ["development-tools::testing"]
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
+splicefuzz-os = { path = "../splicefuzz-os", version = "0.1.0" }
+
+# A campaign without processes, whose events are written.
+[dev-dependencies]
+splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.1.0" }
+splicefuzz-synthetic = { path = "../../testing/synthetic" }
+
+[lints]
+workspace = true

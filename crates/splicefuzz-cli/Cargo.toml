@@ -1,6 +1,6 @@
 [package]
 name = "splicefuzz-cli"
-description = "Command line of splicefuzz: runs a target once and says how it ended, and describes the host"
+description = "Command line of splicefuzz, a fuzzer whose campaigns can be repeated exactly"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,6 +28,7 @@ splicefuzz = { path = "../splicefuzz", version = "0.1.0" }
 # binary is (`CARGO_BIN_EXE_splicefuzz`), and builds it before they run. The
 # compiled test programs come from testing/e2e.
 [dev-dependencies]
+splicefuzz-contract = { path = "../../testing/contract" }
 splicefuzz-e2e = { path = "../../testing/e2e" }
 
 [lints]

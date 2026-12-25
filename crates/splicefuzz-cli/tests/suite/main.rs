@@ -16,9 +16,15 @@
 //! Every crash is run with `--no-core`. A container shares the setting for core
 //! dumps with its host, and the host would store them.
 
+mod campaign;
 mod doctor;
+mod endings;
+mod fuzz;
+mod fuzz_hostile;
+mod fuzz_refusals;
 mod hostile;
 mod json;
+mod lineage;
 mod network;
 mod output;
 mod refusals;

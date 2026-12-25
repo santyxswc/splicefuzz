@@ -56,7 +56,7 @@
 //! ```
 //!
 //! What each operation does is documented in [`MutationOp`], whose variants have
-//! the same names.
+//! the same names. One that is displayed gives its line, without the end.
 //!
 //! **How it grows.** A new operation is a new word, and an older decoder refuses
 //! it by name. The meaning of a word never changes. The number of the version

@@ -11,9 +11,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 use splicefuzz_exec::Arg;
+use splicefuzz_monitor::json::escaped;
 use splicefuzz_os::file::find_program;
 
 use crate::Error;
@@ -62,6 +63,15 @@ pub(crate) fn arguments(words: &[OsString]) -> Result<Vec<Arg>, Error> {
         _ => Ok(Arg::Literal(word.clone())),
     };
     words.iter().map(argument).collect()
+}
+
+/// @brief Escapes a path for a JSON output.
+///
+/// @param path The path.
+///
+/// @return Printable ASCII.
+pub(crate) fn escaped_path(path: &Path) -> String {
+    escaped(path.as_os_str().as_bytes())
 }
 
 #[cfg(test)]

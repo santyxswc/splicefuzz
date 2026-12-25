@@ -43,57 +43,56 @@ impl fmt::Display for Record<'_> {
             Lineage::Seed => writeln!(f, "seed"),
             Lineage::Derived { parent, ops } => {
                 writeln!(f, "parent {}", parent.number())?;
-                ops.iter().try_for_each(|op| write_op(f, op))
+                ops.iter().try_for_each(|op| writeln!(f, "{op}"))
             }
         }
     }
 }
 
-/// @brief Writes the line of an operation.
-///
-/// @param f Destination.
-///
-/// @param op The operation.
-///
-/// @return Nothing.
-///
-/// @retval `Err(_)` The destination failed.
-fn write_op(f: &mut fmt::Formatter<'_>, op: &MutationOp) -> fmt::Result {
-    match *op {
-        MutationOp::FlipBit { offset, bit } => writeln!(f, "flip-bit {offset} {}", bit.number()),
-        MutationOp::XorByte { offset, mask } => writeln!(f, "xor-byte {offset} {mask:02x}"),
-        MutationOp::SetByte { offset, value } => writeln!(f, "set-byte {offset} {value:02x}"),
-        MutationOp::AddInteger {
-            offset,
-            layout,
-            delta,
-        } => writeln!(f, "add {} {offset} {delta:+}", layout_name(layout)),
-        MutationOp::SetInteger { offset, value } => {
-            let (layout, value) = match value {
-                IntegerValue::U8(value) => (IntegerLayout::U8, value.into()),
-                IntegerValue::U16Le(value) => (IntegerLayout::U16Le, value.into()),
-                IntegerValue::U16Be(value) => (IntegerLayout::U16Be, value.into()),
-                IntegerValue::U32Le(value) => (IntegerLayout::U32Le, value),
-                IntegerValue::U32Be(value) => (IntegerLayout::U32Be, value),
-            };
-            writeln!(f, "set {} {offset} {value}", layout_name(layout))
-        }
-        MutationOp::Delete { offset, len } => writeln!(f, "delete {offset} {len}"),
-        MutationOp::InsertCopy {
-            offset,
-            source,
-            len,
-        } => writeln!(f, "insert-copy {offset} {source} {len}"),
-        MutationOp::InsertRun { offset, len, value } => {
-            writeln!(f, "insert-run {offset} {len} {value:02x}")
-        }
-        MutationOp::OverwriteCopy {
-            offset,
-            source,
-            len,
-        } => writeln!(f, "overwrite-copy {offset} {source} {len}"),
-        MutationOp::OverwriteRun { offset, len, value } => {
-            writeln!(f, "overwrite-run {offset} {len} {value:02x}")
+impl fmt::Display for MutationOp {
+    /// @brief Writes the operation as in a record: its word and its parameters,
+    /// without the end of the line. It is printable ASCII.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            MutationOp::FlipBit { offset, bit } => write!(f, "flip-bit {offset} {}", bit.number()),
+            MutationOp::XorByte { offset, mask } => write!(f, "xor-byte {offset} {mask:02x}"),
+            MutationOp::SetByte { offset, value } => write!(f, "set-byte {offset} {value:02x}"),
+            MutationOp::AddInteger {
+                offset,
+                layout,
+                delta,
+            } => write!(f, "add {} {offset} {delta:+}", layout_name(layout)),
+            MutationOp::SetInteger { offset, value } => {
+                let (layout, value) = match value {
+                    IntegerValue::U8(value) => (IntegerLayout::U8, value.into()),
+                    IntegerValue::U16Le(value) => (IntegerLayout::U16Le, value.into()),
+                    IntegerValue::U16Be(value) => (IntegerLayout::U16Be, value.into()),
+                    IntegerValue::U32Le(value) => (IntegerLayout::U32Le, value),
+                    IntegerValue::U32Be(value) => (IntegerLayout::U32Be, value),
+                };
+                write!(f, "set {} {offset} {value}", layout_name(layout))
+            }
+            MutationOp::Delete { offset, len } => write!(f, "delete {offset} {len}"),
+            MutationOp::InsertCopy {
+                offset,
+                source,
+                len,
+            } => write!(f, "insert-copy {offset} {source} {len}"),
+            MutationOp::InsertRun { offset, len, value } => {
+                write!(f, "insert-run {offset} {len} {value:02x}")
+            }
+            MutationOp::OverwriteCopy {
+                offset,
+                source,
+                len,
+            } => write!(f, "overwrite-copy {offset} {source} {len}"),
+            MutationOp::OverwriteRun { offset, len, value } => {
+                write!(f, "overwrite-run {offset} {len} {value:02x}")
+            }
         }
     }
 }

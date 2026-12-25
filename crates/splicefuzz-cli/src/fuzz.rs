@@ -1,0 +1,91 @@
+/*
+ * @file fuzz.rs
+ * @brief The `fuzz` command.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The `fuzz` command.
+
+use splicefuzz::{Event, EventSink, FuzzOptions, StopOnSignal};
+
+use crate::args::{Format, FuzzArguments};
+use crate::exit::Exit;
+use crate::output::{self, Style};
+use crate::text;
+
+/// @brief Tells a person how the campaign is going, on the standard error.
+///
+/// The engine decides how often: once per second, or every 1000 executions in
+/// a deterministic campaign.
+#[derive(Debug)]
+struct Progress;
+
+impl EventSink for Progress {
+    /// @brief Writes a line for the start and for each report of progress.
+    ///
+    /// @param event The event.
+    fn emit(&mut self, event: &Event) {
+        match event {
+            Event::Started { config, entries } => {
+                output::print_error(&text::started(config.seed, *entries));
+            }
+            Event::Progress {
+                executions,
+                findings,
+                elapsed,
+            } => output::print_error(&text::progress(*executions, findings, *elapsed)),
+            // The log has the others.
+            _ => {}
+        }
+    }
+}
+
+/// @brief Fuzzes a target and writes the summary.
+///
+/// @param arguments The arguments of the command.
+///
+/// @return The exit code.
+pub fn run(arguments: FuzzArguments) -> Exit {
+    let mut words = arguments.target.into_iter();
+    // The argument parser requires at least one word. An empty name is refused
+    // like any other that does not exist.
+    let target = words.next().unwrap_or_default();
+    let options = FuzzOptions {
+        args: words.collect(),
+        env: arguments.env,
+        timeout: arguments.timeout,
+        max_len: arguments.max_len,
+        seed: arguments.seed,
+        budget: arguments.budget,
+        deterministic: arguments.deterministic,
+        max_findings: arguments.max_findings,
+        ..FuzzOptions::new(arguments.input, arguments.output, target)
+    };
+    // From here on a first Ctrl-C ends the campaign and not the program, also
+    // if it comes while the seeds are read.
+    let result = StopOnSignal::install().and_then(|stop| {
+        if arguments.quiet {
+            splicefuzz::fuzz(options, stop, ())
+        } else {
+            splicefuzz::fuzz(options, stop, Progress)
+        }
+    });
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => {
+            output::complain(&output::chain(&error));
+            return error.class().into();
+        }
+    };
+    for warning in report.warnings() {
+        output::complain(&format!("warning: {warning}"));
+    }
+    let written = match arguments.format {
+        Format::Text => output::print(&text::fuzz(&report, Style::detect())),
+        Format::Json => output::print_json(serde_json::to_string_pretty(&report)),
+    };
+    output::finish(written, Exit::from(&report))
+}

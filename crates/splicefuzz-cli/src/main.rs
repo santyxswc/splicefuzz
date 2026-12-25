@@ -35,6 +35,8 @@
 mod args;
 mod doctor;
 mod exit;
+mod fuzz;
+mod lineage;
 mod output;
 mod repro;
 mod text;
@@ -55,6 +57,8 @@ use crate::exit::Exit;
 fn main() -> ExitCode {
     let exit = match Arguments::try_parse() {
         Ok(arguments) => match arguments.command {
+            Command::Fuzz(options) => fuzz::run(options),
+            Command::Lineage(options) => lineage::run(&options),
             Command::Repro(options) => repro::run(options),
             Command::Doctor(options) => doctor::run(&options),
         },

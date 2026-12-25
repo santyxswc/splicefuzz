@@ -74,6 +74,9 @@ fn every_operation() {
         panic!("it has a parent");
     };
     assert_eq!((parent.number(), ops.len()), (17, 20));
+    // An operation alone is displayed as its line.
+    let lines = EVERY_OPERATION.lines().skip(2);
+    assert!(lines.eq(ops.iter().map(ToString::to_string)));
     // The meaning of the words, on operations with fields that differ.
     let text = format!("{ops:?}");
     for expected in [
