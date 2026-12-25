@@ -25,6 +25,27 @@ Code in every language uses the same tags. The full convention, with examples in
 - In C, the tags are those of Doxygen, with `@param[in]` and `@param[out]`.
 - Comments and documents are written in English. `README.es.md` is the only translation, and a change to `README.md` updates both.
 
+## Development environment
+
+Nothing is installed on your machine except Docker. The compilers and every tool run in containers built from pinned images, without network access. The reasons are in [ADR 0011](docs/adr/0011-development-tools-in-containers-without-network.md).
+
+```sh
+./dev.sh images                 # build the images once
+./dev.sh fetch                  # download dependencies: the only step with network
+./dev.sh cargo test             # any command runs offline, as your user
+./dev.sh clang ...              # the same container has clang and its sanitizers
+./dev.sh nightly cargo fuzz ... # the pinned nightly toolchain, also for cargo miri
+./dev.sh userns CMD...          # the same, where user namespaces are allowed
+./dev.sh disk                   # what the environment takes on disk
+./dev.sh clean                  # give the build volume back; --all removes everything
+```
+
+Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile of the container.
+
+Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
+
+Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
+
 ## Code from other fuzzers
 
 AFL++ is a design reference and not a source of code. Do not copy or translate code from it, whatever the license of the file, and say in the pull request when an idea comes from it or from another fuzzer. The reasons are in [ADR 0003](docs/adr/0003-aflpp-as-design-reference.md).

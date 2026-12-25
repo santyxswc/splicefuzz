@@ -14,6 +14,7 @@ Decisions that shape splicefuzz, written in the [MADR](https://adr.github.io/mad
 | [0008](0008-documentation-tags-inside-rustdoc.md) | Document code with explicit tags inside rustdoc comments |
 | [0009](0009-target-is-hostile.md) | Treat the target as hostile: separate privileges and judge a copy of the map |
 | [0010](0010-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
+| [0011](0011-development-tools-in-containers-without-network.md) | Run every development tool in a container without network access |
 
 A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
 
