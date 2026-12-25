@@ -1,0 +1,22 @@
+splicefuzz-lineage 1
+parent 17
+flip-bit 0 7
+xor-byte 1 0f
+set-byte 2 4a
+add u8 3 +1
+add u16le 4 -1
+add u16be 4 +127
+add u32le 8 -128
+add u32be 8 +32
+add u64le 0 -32
+add u64be 0 +5
+set u8 3 255
+set u16le 4 32767
+set u16be 4 32768
+set u32le 8 0
+set u32be 8 4294967295
+delete 10 2
+insert-copy 12 0 4
+insert-run 0 3 00
+overwrite-copy 1 5 6
+overwrite-run 4294967295 4294967295 ff

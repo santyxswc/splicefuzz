@@ -1,7 +1,7 @@
 #!/bin/sh
 # @file run.sh
-# @brief Runs the fuzz targets for a fixed time each, from the
-#        fixtures of the parsers. Run it in the nightly image:
+# @brief Runs the fuzz targets for a fixed time each. Those of the parsers
+#        start from the fixtures of their tests. Run it in the nightly image:
 #        ./dev.sh nightly sh fuzz/run.sh <seconds> [target...]
 # @author Santiago Caicedo
 # @date 2026-12-25
@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- asan_report
+[ $# -gt 0 ] || set -- asan_report lineage_record mutation_replay
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -42,6 +42,17 @@ for target in "$@"; do
             # The longest fixture has 30 KiB.
             max_len=40000
             ;;
+        lineage_record)
+            seeds=$fuzz/../crates/splicefuzz-core/tests/fixtures/lineage
+            dictionary=$fuzz/dictionaries/lineage.dict
+            max_len=2000
+            ;;
+        mutation_replay)
+            # Its input is binary and has no words, and any bytes are a case.
+            seeds=
+            dictionary=
+            max_len=1000
+            ;;
         *)
             echo "run.sh: unknown target $target" >&2
             exit 2
@@ -51,10 +62,10 @@ for target in "$@"; do
     # exists already.
     corpus=$fuzz/corpus/$target
     mkdir -p "$corpus"
-    cp "$seeds"/*.txt "$corpus"
+    [ -z "$seeds" ] || cp "$seeds"/*.txt "$corpus"
     echo "== $target: ${seconds}s"
     if cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$target" "$corpus" -- \
-        -max_total_time="$seconds" -max_len="$max_len" -dict="$dictionary" >"$log" 2>&1; then
+        -max_total_time="$seconds" -max_len="$max_len" ${dictionary:+-dict="$dictionary"} >"$log" 2>&1; then
         grep -E '^#[0-9]+.*cov:' "$log" | tail -n 1
         grep -E '^Done ' "$log"
     else

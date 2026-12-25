@@ -111,6 +111,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_xoshiro"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
+dependencies = [
+ "rand_core",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -193,6 +208,9 @@ dependencies = [
 [[package]]
 name = "splicefuzz-core"
 version = "0.1.0"
+dependencies = [
+ "rand_xoshiro",
+]
 
 [[package]]
 name = "splicefuzz-e2e"
@@ -220,6 +238,14 @@ dependencies = [
  "splicefuzz-engine",
  "splicefuzz-os",
  "thiserror",
+]
+
+[[package]]
+name = "splicefuzz-mutators"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-core",
+ "splicefuzz-engine",
 ]
 
 [[package]]

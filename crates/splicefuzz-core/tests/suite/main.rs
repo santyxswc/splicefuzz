@@ -9,5 +9,9 @@
 
 //! @brief Tests of the public interface of the crate.
 
+mod generate;
+mod lineage;
+mod mutation;
+mod rng;
 mod untrusted;
 mod verdict;

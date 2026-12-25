@@ -86,11 +86,30 @@ name = "splicefuzz-core"
 version = "0.1.0"
 
 [[package]]
+name = "splicefuzz-engine"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-core",
+ "splicefuzz-triage",
+]
+
+[[package]]
 name = "splicefuzz-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "splicefuzz-core",
+ "splicefuzz-engine",
+ "splicefuzz-mutators",
  "splicefuzz-triage",
+]
+
+[[package]]
+name = "splicefuzz-mutators"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-core",
+ "splicefuzz-engine",
 ]
 
 [[package]]
