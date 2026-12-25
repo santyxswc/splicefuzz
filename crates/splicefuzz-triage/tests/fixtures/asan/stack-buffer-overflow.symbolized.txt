@@ -1,0 +1,48 @@
+=================================================================
+==336426==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7b8a1d6f0028 at pc 0x562fc11f8d75 bp 0x7ffc7ad14cd0 sp 0x7ffc7ad14cc8
+WRITE of size 1 at 0x7b8a1d6f0028 thread T0
+    #0 0x562fc11f8d74 in main /src/stack_write.c:5:10
+    #1 0x7f8a1fa27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #2 0x7f8a1fa278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #3 0x562fc11010e4 in _start (/build/stack_write+0x2d0e4) (BuildId: c93ef02d05da2d6da3798b24ca86907924745899)
+
+Address 0x7b8a1d6f0028 is located in stack of thread T0 at offset 40 in frame
+    #0 0x562fc11f8c6f in main /src/stack_write.c:2
+
+  This frame has 1 object(s):
+    [32, 40) 'b' (line 3) <== Memory access at offset 40 overflows this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: stack-buffer-overflow /src/stack_write.c:5:10 in main
+Shadow bytes around the buggy address:
+  0x7b8a1d6efd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6efe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6efe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6eff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6eff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7b8a1d6f0000: f1 f1 f1 f1 00[f3]f3 f3 00 00 00 00 00 00 00 00
+  0x7b8a1d6f0080: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6f0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6f0180: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6f0200: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b8a1d6f0280: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==336426==ABORTING

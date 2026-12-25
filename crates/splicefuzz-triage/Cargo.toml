@@ -1,0 +1,17 @@
+[package]
+name = "splicefuzz-triage"
+description = "What can be said about a crash without executing anything: parser of AddressSanitizer reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["fuzzing", "asan", "sanitizer", "parser", "no-std"]
+categories = ["no-std", "parser-implementations", "development-tools::testing"]
+
+[dependencies]
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
+
+[lints]
+workspace = true

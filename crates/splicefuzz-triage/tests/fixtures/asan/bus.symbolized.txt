@@ -1,0 +1,18 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==136==ERROR: AddressSanitizer: BUS on unknown address (pc 0x559268694736 bp 0x7ffcb5bacb40 sp 0x7ffcb5bacb20 T0)
+==136==The signal is caused by a READ memory access.
+==136==HINT: this fault was caused by a dereference of a high value address (see register values below).  Disassemble the provided pc to learn which register was used.
+    #0 0x559268694736 in main /src/bus_error.c:4:109
+    #1 0x7f79e9040ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f79e9040d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5592685a1360 in _start (/build/bus_error+0x2d360) (BuildId: af71e30e2706a2a4d5d841944617c38373771cb0)
+
+==136==Register values:
+rax = 0x00007f79e8b30000  rbx = 0x00007ffcb5bacc58  rcx = 0x0000559268775118  rdx = 0x00000fefbd15e180
+rdi = 0x00000fefbd15e180  rsi = 0x0000000000000000  rbp = 0x00007ffcb5bacb40  rsp = 0x00007ffcb5bacb20
+ r8 = 0x00005592686e2bb0   r9 = 0x00007fffffffff01  r10 = 0x00007fffffffff01  r11 = 0x0000000000000201
+r12 = 0x0000000000000000  r13 = 0x00007ffcb5bacc68  r14 = 0x00007f79e937c000  r15 = 0x00005592686ce590
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: BUS /src/bus_error.c:4:109 in main
+==136==ABORTING

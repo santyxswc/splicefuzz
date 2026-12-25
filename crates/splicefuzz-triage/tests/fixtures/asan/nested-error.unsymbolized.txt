@@ -1,0 +1,48 @@
+=================================================================
+==38==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7b943ede0018 at pc 0x55dea87ef7a2 bp 0x7fff71ac3930 sp 0x7fff71ac3928
+WRITE of size 1 at 0x7b943ede0018 thread T0
+    #0 0x55dea87ef7a1  (/build/nested_error+0x1207a1) (BuildId: 80d7f1beed53a6bea92b1a48c8c41abda605afca)
+    #1 0x7f743faf7ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f743faf7d64  (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55dea86fc350  (/build/nested_error+0x2d350) (BuildId: 80d7f1beed53a6bea92b1a48c8c41abda605afca)
+
+0x7b943ede0018 is located 0 bytes after 8-byte region [0x7b943ede0010,0x7b943ede0018)
+allocated by thread T0 here:
+    #0 0x55dea87ac4d8  (/build/nested_error+0xdd4d8) (BuildId: 80d7f1beed53a6bea92b1a48c8c41abda605afca)
+    #1 0x55dea87ef768  (/build/nested_error+0x120768) (BuildId: 80d7f1beed53a6bea92b1a48c8c41abda605afca)
+    #2 0x7f743faf7ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow (/build/nested_error+0x1207a1) (BuildId: 80d7f1beed53a6bea92b1a48c8c41abda605afca)
+Shadow bytes around the buggy address:
+  0x7b943eddfd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b943eddfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b943eddfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b943eddff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b943eddff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7b943ede0000: fa fa 00[fa]fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b943ede0080: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b943ede0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b943ede0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b943ede0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b943ede0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+AddressSanitizer:DEADLYSIGNAL
+AddressSanitizer: nested bug in the same thread, aborting.

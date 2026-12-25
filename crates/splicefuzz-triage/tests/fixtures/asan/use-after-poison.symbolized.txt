@@ -1,0 +1,50 @@
+=================================================================
+==165==ERROR: AddressSanitizer: use-after-poison on address 0x7bfa24fe0088 at pc 0x55ca3943e710 bp 0x7ffc121bf9c0 sp 0x7ffc121bf9b8
+READ of size 1 at 0x7bfa24fe0088 thread T0
+    #0 0x55ca3943e70f in main /src/poisoned.c:3:83
+    #1 0x7f9a25f1cca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f9a25f1cd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55ca3934b350 in _start (/build/poisoned+0x2d350) (BuildId: 552a1cd25b93688bbc538d74652894ef03e49cdc)
+
+0x7bfa24fe0088 is located 8 bytes inside of 64-byte region [0x7bfa24fe0080,0x7bfa24fe00c0)
+allocated by thread T0 here:
+    #0 0x55ca393fb4d8 in malloc (/build/poisoned+0xdd4d8) (BuildId: 552a1cd25b93688bbc538d74652894ef03e49cdc)
+    #1 0x55ca3943e6c8 in main /src/poisoned.c:3:28
+    #2 0x7f9a25f1cca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+SUMMARY: AddressSanitizer: use-after-poison /src/poisoned.c:3:83 in main
+Shadow bytes around the buggy address:
+  0x7bfa24fdfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7bfa24fdfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7bfa24fdff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7bfa24fdff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7bfa24fe0000: fa fa fa fa 00 00 00 00 00 00 05 fa fa fa fa fa
+=>0x7bfa24fe0080: f7[f7]f7 f7 f7 f7 f7 f7 fa fa fa fa fa fa fa fa
+  0x7bfa24fe0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7bfa24fe0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7bfa24fe0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7bfa24fe0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7bfa24fe0300: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+
+NOTE: the stack trace above identifies the code that *accessed* the poisoned memory.
+HINT: To identify the code that *poisoned* the memory, try the experimental setting ASAN_OPTIONS=poison_history_size=<size>.
+==165==ABORTING

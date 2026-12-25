@@ -1,0 +1,17 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==159==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x000000000000 bp 0x7ffdc3440900 sp 0x7ffdc34408e8 T0)
+==159==HINT: pc points to the zero page.
+==159==The signal is caused by a READ memory access.
+==159==HINT: address points to the zero page.
+    #0 0x000000000000  (<unknown module>)
+    #1 0x7f418bdeaca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+==159==Register values:
+rax = 0x0000000000000000  rbx = 0x00007ffdc3440a18  rcx = 0x000056159cf21598  rdx = 0x00007ffdc3440a28
+rdi = 0x0000000000000001  rsi = 0x00007ffdc3440a18  rbp = 0x00007ffdc3440900  rsp = 0x00007ffdc34408e8
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x4000000000000000
+r12 = 0x0000000000000000  r13 = 0x00007ffdc3440a28  r14 = 0x00007f418c126000  r15 = 0x000056159cf21598
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (<unknown module>)
+==159==ABORTING

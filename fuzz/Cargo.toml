@@ -1,0 +1,35 @@
+# Fuzz targets of the parsers that read hostile input. A workspace of its own,
+# because it needs the nightly toolchain and links libFuzzer.
+[package]
+name = "splicefuzz-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+splicefuzz-triage = { path = "../crates/splicefuzz-triage" }
+
+[[bin]]
+name = "asan_report"
+path = "fuzz_targets/asan_report.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = "line-tables-only"
+
+[lints.rust]
+missing_docs = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# The documentation convention writes `@param name` without backticks.
+doc_markdown = "allow"
+
+[workspace]

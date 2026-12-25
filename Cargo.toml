@@ -42,6 +42,11 @@ layer = "pure"
 depends-on = []
 external = []
 
+[workspace.metadata.layers.splicefuzz-triage]
+layer = "pure"
+depends-on = ["splicefuzz-core"]
+external = []
+
 [workspace.metadata.layers.splicefuzz-engine]
 layer = "pure"
 depends-on = ["splicefuzz-core"]

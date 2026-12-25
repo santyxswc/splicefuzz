@@ -1,0 +1,82 @@
+# Tokens of the reports of AddressSanitizer, from the runtime of clang 23.
+
+# Beginning and end of a report
+header="==1==ERROR: AddressSanitizer: "
+new_header="\x0a==2==ERROR: AddressSanitizer: "
+other_tool="==1==ERROR: LeakSanitizer: "
+summary="SUMMARY: AddressSanitizer: "
+other_summary="SUMMARY: UndefinedBehaviorSanitizer: "
+aborting="==1==ABORTING"
+runtime_error=": runtime error: "
+deadly_signal="AddressSanitizer:DEADLYSIGNAL"
+
+# Values of the header
+on=" on "
+on_address=" on address "
+on_unknown_address=" on unknown address "
+at_pc=" at pc "
+paren_pc=" (pc "
+bp=" bp "
+sp=" sp "
+thread=" T0"
+in_thread=" in thread T0"
+paren_thread="(thread T0"
+unknown_thread="T-1"
+
+# Kinds of error
+heap_overflow="heap-buffer-overflow"
+use_after_free="heap-use-after-free"
+double_free="attempting double-free"
+bad_free="attempting free on address which was not malloc()-ed: "
+allocation_size="requested allocation size "
+calloc="calloc parameters overflow: "
+out_of_memory="out of memory: "
+mismatch="alloc-dealloc-mismatch (malloc vs operator delete)"
+overlap="memcpy-param-overlap: "
+odr="odr-violation ("
+segv="SEGV"
+
+# Lines before the first stack
+read="READ of size "
+write="WRITE of size "
+access="ACCESS of size "
+at=" at "
+signal_read="==1==The signal is caused by a READ memory access."
+signal_write="==1==The signal is caused by a WRITE memory access."
+zero_page="==1==HINT: address points to the zero page."
+pc_zero_page="==1==HINT: pc points to the zero page."
+high_address="==1==HINT: this fault was caused by a dereference of a high value address"
+
+# Lines that announce a stack
+freed_by="freed by thread T0 here:"
+allocated_by="allocated by thread T0 here:"
+previously="previously "
+created_by="Thread T1 created by T0 here:"
+in_stack_of=" is located in stack of thread T0"
+globals="These globals were registered at these points:"
+poisoned_by="Memory was manually poisoned by thread T0:"
+empty_stack="    <empty stack>"
+
+# Frames
+frame_zero="    #0 0x1"
+frame_one="    #1 0x1"
+function=" in "
+module=" (/"
+offset="+0x"
+build_id=" (BuildId: "
+unknown_module="(<unknown module>)"
+path=" /"
+line_column=":1:1"
+
+# Numbers at which a check changes its answer
+largest_hex="0xffffffffffffffff"
+too_long_hex="0x10000000000000000"
+largest_u32="4294967295"
+above_u32="4294967296"
+above_u64="18446744073709551616"
+
+# What a terminal obeys
+escape="\x1b[2J"
+nul="\x00"
+crlf="\x0d\x0a"
+bidirectional="\xe2\x80\xae"

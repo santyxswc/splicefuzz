@@ -1,0 +1,42 @@
+=================================================================
+==144==ERROR: AddressSanitizer: global-buffer-overflow on address 0x55bdc8f8dc70 at pc 0x55bdc85fc70e bp 0x7ffd537ec930 sp 0x7ffd537ec928
+READ of size 4 at 0x55bdc8f8dc70 thread T0
+    #0 0x55bdc85fc70d in main /src/global_overflow.c:3:54
+    #1 0x7f59fdb16ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f59fdb16d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55bdc8509350 in _start (/build/global_overflow+0x2d350) (BuildId: e53d2894f499bcd991851bf4246e1b41da18828b)
+
+0x55bdc8f8dc70 is located 0 bytes after global variable 'table' defined in '/src/global_overflow.c:2' (0x55bdc8f8dc60) of size 16
+SUMMARY: AddressSanitizer: global-buffer-overflow /src/global_overflow.c:3:54 in main
+Shadow bytes around the buggy address:
+  0x55bdc8f8d980: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8da00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8da80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8db00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8db80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x55bdc8f8dc00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00[f9]f9
+  0x55bdc8f8dc80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8dd00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8dd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8de00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x55bdc8f8de80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==144==ABORTING

@@ -1,0 +1,49 @@
+=================================================================
+==336766==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7b37399e0020 at pc 0x562090146caf bp 0x7ffd21ae9650 sp 0x7ffd21ae9648
+READ of size 1 at 0x7b37399e0020 thread T0
+    #0 0x562090146cae  (/build/heap_read+0x124cae) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+    #1 0x7f173a827780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #2 0x7f173a8278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x56209004f0c4  (/build/heap_read+0x2d0c4) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+
+0x7b37399e0020 is located 0 bytes after 16-byte region [0x7b37399e0010,0x7b37399e0020)
+allocated by thread T0 here:
+    #0 0x56209010268e  (/build/heap_read+0xe068e) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+    #1 0x562090146c64  (/build/heap_read+0x124c64) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+    #2 0x7f173a827780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f173a8278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x56209004f0c4  (/build/heap_read+0x2d0c4) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow (/build/heap_read+0x124cae) (BuildId: 4b99e9685880b520c4cf21c70f0d94732f641411)
+Shadow bytes around the buggy address:
+  0x7b37399dfd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b37399dfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b37399dfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b37399dff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b37399dff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7b37399e0000: fa fa 00 00[fa]fa fa fa fa fa fa fa fa fa fa fa
+  0x7b37399e0080: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b37399e0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b37399e0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b37399e0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b37399e0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==336766==ABORTING

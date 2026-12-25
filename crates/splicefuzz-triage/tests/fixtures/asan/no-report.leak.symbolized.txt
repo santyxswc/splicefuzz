@@ -1,0 +1,12 @@
+
+=================================================================
+==341861==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 100 byte(s) in 1 object(s) allocated from:
+    #0 0x55d4b6293494 in malloc (/build/leak+0xe0494) (BuildId: d57a8462593bed1779479bed03b61d16c9fe17d5)
+    #1 0x55d4b62d7c58 in main /src/leak.c:4:24
+    #2 0x7f0fc9c27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #3 0x7f0fc9c278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #4 0x55d4b61e00c4 in _start (/build/leak+0x2d0c4) (BuildId: d57a8462593bed1779479bed03b61d16c9fe17d5)
+
+SUMMARY: AddressSanitizer: 100 byte(s) leaked in 1 allocation(s).

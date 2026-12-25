@@ -1,0 +1,12 @@
+
+=================================================================
+==341979==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 100 byte(s) in 1 object(s) allocated from:
+    #0 0x55cc7613e494  (/build/leak+0xe0494) (BuildId: d57a8462593bed1779479bed03b61d16c9fe17d5)
+    #1 0x55cc76182c58  (/build/leak+0x124c58) (BuildId: d57a8462593bed1779479bed03b61d16c9fe17d5)
+    #2 0x7f5292227780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f52922278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55cc7608b0c4  (/build/leak+0x2d0c4) (BuildId: d57a8462593bed1779479bed03b61d16c9fe17d5)
+
+SUMMARY: AddressSanitizer: 100 byte(s) leaked in 1 allocation(s).

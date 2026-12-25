@@ -1,0 +1,18 @@
+=================================================================
+==153==ERROR: AddressSanitizer: negative-size-param: (size=-1)
+    #0 0x560151680fcd in __asan_memmove (/build/negative_size+0xdafcd) (BuildId: 3f286a583405443c5ac2ec353a7de792f544bb89)
+    #1 0x5601516c67d0 in main /src/negative_size.c:2:76
+    #2 0x7f2a07629ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f2a07629d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x5601515d3350 in _start (/build/negative_size+0x2d350) (BuildId: 3f286a583405443c5ac2ec353a7de792f544bb89)
+
+Address 0x7b2a055f0040 is located in stack of thread T0 at offset 64 in frame
+    #0 0x5601516c66bf in main /src/negative_size.c:2
+
+  This frame has 2 object(s):
+    [32, 40) 'a' (line 2)
+    [64, 72) 'b' (line 2) <== Memory access at offset 64 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: negative-size-param (/build/negative_size+0xdafcd) (BuildId: 3f286a583405443c5ac2ec353a7de792f544bb89) in __asan_memmove
+==153==ABORTING

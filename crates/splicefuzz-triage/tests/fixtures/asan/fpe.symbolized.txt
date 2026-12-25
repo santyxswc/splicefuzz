@@ -1,0 +1,16 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==337498==ERROR: AddressSanitizer: FPE on unknown address 0x5572f37a1c64 (pc 0x5572f37a1c64 bp 0x7ffd44267f10 sp 0x7ffd44267f10 T0)
+    #0 0x5572f37a1c64 in main /src/divide_by_zero.c:5:15
+    #1 0x7f2028c27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #2 0x7f2028c278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #3 0x5572f36aa0c4 in _start (/build/divide_by_zero+0x2d0c4) (BuildId: 8d73b39afbca0ae3a911084655ab66ea7c0ccd36)
+
+==337498==Register values:
+rax = 0x000000000000000a  rbx = 0x0000000000000000  rcx = 0x0000000000000000  rdx = 0x0000000000000000
+rdi = 0x0000000000000001  rsi = 0x00007ffd44268048  rbp = 0x00007ffd44267f10  rsp = 0x00007ffd44267f10
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x00007f2029116a90
+r12 = 0x00007ffd44268048  r13 = 0x0000000000000001  r14 = 0x00007f2029117000  r15 = 0x00005572f37dd4b8
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: FPE /src/divide_by_zero.c:5:15 in main
+==337498==ABORTING

@@ -1,0 +1,56 @@
+=================================================================
+==342394==ERROR: AddressSanitizer: heap-use-after-free on address 0x7b57943e0010 at pc 0x55573ccd4ccf bp 0x7ffc1ab4cae0 sp 0x7ffc1ab4cad8
+READ of size 1 at 0x7b57943e0010 thread T0
+    #0 0x55573ccd4cce in main /src/use_after_free.c:7:12
+    #1 0x7f3795227780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #2 0x7f37952278b8 in __libc_start_main (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x55573cbdd0c4 in _start (/build/use_after_free+0x2d0c4) (BuildId: 49892b700e88c57ef2e981c670baa5281ce19ea4)
+
+0x7b57943e0010 is located 0 bytes inside of 16-byte region [0x7b57943e0010,0x7b57943e0020)
+freed by thread T0 here:
+    #0 0x55573cc8fe79 in free (/build/use_after_free+0xdfe79) (BuildId: 49892b700e88c57ef2e981c670baa5281ce19ea4)
+    #1 0x55573ccd4c9d in main /src/use_after_free.c:6:5
+    #2 0x7f3795227780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f37952278b8 in __libc_start_main (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55573cbdd0c4 in _start (/build/use_after_free+0x2d0c4) (BuildId: 49892b700e88c57ef2e981c670baa5281ce19ea4)
+
+previously allocated by thread T0 here:
+    #0 0x55573cc90494 in malloc (/build/use_after_free+0xe0494) (BuildId: 49892b700e88c57ef2e981c670baa5281ce19ea4)
+    #1 0x55573ccd4c58 in main /src/use_after_free.c:4:24
+    #2 0x7f3795227780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f37952278b8 in __libc_start_main (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55573cbdd0c4 in _start (/build/use_after_free+0x2d0c4) (BuildId: 49892b700e88c57ef2e981c670baa5281ce19ea4)
+
+SUMMARY: AddressSanitizer: heap-use-after-free /src/use_after_free.c:7:12 in main
+Shadow bytes around the buggy address:
+  0x7b57943dfd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b57943dfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b57943dfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b57943dff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b57943dff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7b57943e0000: fa fa[fd]fd fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b57943e0080: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b57943e0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b57943e0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b57943e0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b57943e0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==342394==ABORTING

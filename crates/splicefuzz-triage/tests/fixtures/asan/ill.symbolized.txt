@@ -1,0 +1,16 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==147==ERROR: AddressSanitizer: ILL on unknown address 0x5576bec866b9 (pc 0x5576bec866b9 bp 0x7fff3feee340 sp 0x7fff3feee340 T0)
+    #0 0x5576bec866b9 in main /src/illegal_instruction.c:1:18
+    #1 0x7ff3f1329ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7ff3f1329d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5576beb93350 in _start (/build/illegal_instruction+0x2d350) (BuildId: cba047662723a2634386c50a98e0a77b17e167d0)
+
+==147==Register values:
+rax = 0x00007ff3f0f3d000  rbx = 0x00007fff3feee458  rcx = 0x0000000000000000  rdx = 0x00007ff3f0f2d000
+rdi = 0x00007bf3eeee7000  rsi = 0x0000000000000001  rbp = 0x00007fff3feee340  rsp = 0x00007fff3feee340
+ r8 = 0x00005576becd4b70   r9 = 0x00007fffffffff01  r10 = 0x00007fffffffff01  r11 = 0x0000000000000201
+r12 = 0x0000000000000000  r13 = 0x00007fff3feee468  r14 = 0x00007ff3f1665000  r15 = 0x00005576becc0598
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: ILL /src/illegal_instruction.c:1:18 in main
+==147==ABORTING

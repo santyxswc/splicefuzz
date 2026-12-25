@@ -1,0 +1,18 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==337474==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x559bdee5fc90 bp 0x7fffb1a64b20 sp 0x7fffb1a64b00 T0)
+==337474==The signal is caused by a WRITE memory access.
+==337474==HINT: address points to the zero page.
+    #0 0x559bdee5fc90  (/build/null_write+0x124c90) (BuildId: 05ad231a396ab80b65443f4dcc7cd5eb67596a36)
+    #1 0x7feecc427780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #2 0x7feecc4278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x559bded680c4  (/build/null_write+0x2d0c4) (BuildId: 05ad231a396ab80b65443f4dcc7cd5eb67596a36)
+
+==337474==Register values:
+rax = 0x0000000000000000  rbx = 0x0000000000000000  rcx = 0x0000559bdee9b4b8  rdx = 0x00007fffb1a64c68
+rdi = 0x0000000000000001  rsi = 0x00007fffb1a64c58  rbp = 0x00007fffb1a64b20  rsp = 0x00007fffb1a64b00
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x00007feecc854a90
+r12 = 0x00007fffb1a64c58  r13 = 0x0000000000000001  r14 = 0x00007feecc855000  r15 = 0x0000559bdee9b4b8
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/build/null_write+0x124c90) (BuildId: 05ad231a396ab80b65443f4dcc7cd5eb67596a36)
+==337474==ABORTING

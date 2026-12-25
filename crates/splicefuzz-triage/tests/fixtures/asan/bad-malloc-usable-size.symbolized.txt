@@ -1,0 +1,18 @@
+=================================================================
+==181==ERROR: AddressSanitizer: attempting to call malloc_usable_size() for pointer which is not owned: 0x7b0cc22f0020
+    #0 0x562dfab16ec1 in malloc_usable_size (/build/usable_size+0xddec1) (BuildId: 64932a47202a4121ec50537842b01c1df30f4d2b)
+    #1 0x562dfaa69805 in __asan::asan_malloc_usable_size(void const*, unsigned long, unsigned long) (/build/usable_size+0x30805) (BuildId: 64932a47202a4121ec50537842b01c1df30f4d2b)
+    #2 0x562dfab59775 in main /src/usable_size.c:2:59
+    #3 0x7f0cc43fbca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x7f0cc43fbd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #5 0x562dfaa66350 in _start (/build/usable_size+0x2d350) (BuildId: 64932a47202a4121ec50537842b01c1df30f4d2b)
+
+Address 0x7b0cc22f0020 is located in stack of thread T0 at offset 32 in frame
+    #0 0x562dfab596bf in main /src/usable_size.c:2
+
+  This frame has 1 object(s):
+    [32, 36) 'argc.addr' <== Memory access at offset 32 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: bad-malloc_usable_size (/build/usable_size+0xddec1) (BuildId: 64932a47202a4121ec50537842b01c1df30f4d2b) in malloc_usable_size
+==181==ABORTING
