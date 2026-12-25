@@ -8,13 +8,13 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 ## Status
 
-**There is no fuzzer here yet.** Nothing has been released. What works today, from source:
+**There is no fuzzer here yet.** Version 0.1.0 is the first release, and it only runs a program once. What works today:
 
 - `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the AddressSanitizer report it left.
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
 
-The target is not confined yet: run only programs you trust, or do it in a disposable machine. Docker is the only requirement to try it:
+The target is not confined yet: run only programs you trust, or do it in a disposable machine. Docker is the only requirement to try it from source:
 
 ```sh
 ./dev.sh images stable
@@ -26,11 +26,11 @@ The target is not confined yet: run only programs you trust, or do it in a dispo
 
 `repro` exits with 0 if the run is not a finding, 1 if the target crashed or timed out, 2 if the arguments or the input were refused, 3 if the target cannot be executed, and 4 if the system failed or the verdict cannot be trusted. [`docs/cli.md`](docs/cli.md) has every option and an example of each output.
 
-The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Everything below describes the design and the plan.
+The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Everything beyond 0.1.0 is a design and a plan, described below.
 
-| Version | What it is planned to add |
+| Version | What it adds |
 | --- | --- |
-| v0.1.0 | `repro`, which runs a target once and gives a typed verdict; a parser for AddressSanitizer reports; a first `doctor`; and the release pipeline, with a bill of materials and signed provenance |
+| v0.1.0 | `repro`, which runs a target once and gives a typed verdict; a parser for AddressSanitizer reports; a first `doctor`; and the release pipeline: reproducible build, bill of materials and signed provenance |
 | v0.2.0 | A blind fuzzer that is reproducible: own random generator, mutations stored as data, and the lineage of every input |
 | v0.3.0 | Coverage: the runtime in C, `splicefuzz cc`, and `showmap` with file and line |
 | v0.4.0 | The forkserver and the persistent mode, with a specified protocol and the first hostile targets |
@@ -39,7 +39,22 @@ The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), a
 | v0.7.0 | Triage: crash groups, severity and CWE, minimization that keeps the same bug, and reports in Markdown, JSON and SARIF |
 | v0.8.0 | Confinement of the target and of the engine, resource limits, and campaigns that survive being killed |
 | v0.9.0 | The evaluation against AFL++ and libFuzzer, with its raw data, and the table of what stops the fuzzer |
-| v1.0.0 | A mode for CI with a GitHub action, a reproducible build, and a campaign on real projects |
+| v1.0.0 | A mode for CI with a GitHub action, and a campaign on real projects |
+
+## Install and verify
+
+Each [release](https://github.com/santyxswc/splicefuzz/releases) has a static binary for Linux on x86-64. It needs no installation and no libraries. With the [GitHub CLI](https://cli.github.com), logged in:
+
+```sh
+archive=splicefuzz-0.1.0-x86_64-unknown-linux-musl.tar.gz
+gh release download v0.1.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$archive" --repo santyxswc/splicefuzz \
+  --signer-workflow santyxswc/splicefuzz/.github/workflows/build-release.yml
+tar -xzf "$archive"
+```
+
+`gh attestation verify` fails unless the archive was built by the release workflow of this repository. Next to the binary, `licenses/` has the license files of the third-party crates it is built with. [`docs/supply-chain.md`](docs/supply-chain.md) explains how to verify without a connection, how to check the bill of materials, how to build the same archive yourself, and what these checks do not cover.
 
 ## How it is designed
 
@@ -80,7 +95,7 @@ The confinement of the target will be defense in depth, not a proven boundary. T
 
 ## Contributing and security
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md) describes how changes are made. Vulnerabilities are reported in private, as described in [`SECURITY.md`](SECURITY.md).
+[`CONTRIBUTING.md`](CONTRIBUTING.md) describes how changes are made. Vulnerabilities are reported in private, as described in [`SECURITY.md`](SECURITY.md). Changes between versions are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Responsible use
 

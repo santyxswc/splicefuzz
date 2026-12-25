@@ -12,7 +12,7 @@
 use std::os::unix::fs::symlink;
 use std::process::Command;
 
-use crate::support::{complaint, input, repro, run, splicefuzz, stdout, vacant};
+use crate::support::{binary, complaint, input, repro, run, splicefuzz, stdout, vacant};
 
 /// @brief Runs a program that exits with 0 on an input that is refused.
 ///
@@ -185,7 +185,7 @@ fn a_process_that_cannot_be_created_is_a_failure_of_the_system() {
     // The user of the tests already has more than one process.
     let output = Command::new("/bin/bash")
         .args(["-c", "ulimit -u 1; exec \"$0\" \"$@\""])
-        .arg(env!("CARGO_BIN_EXE_splicefuzz"))
+        .arg(binary())
         .args(["repro", "--no-core"])
         .arg(input("no-process", b""))
         .arg("--")
