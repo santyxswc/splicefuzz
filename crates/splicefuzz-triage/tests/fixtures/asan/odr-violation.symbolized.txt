@@ -1,0 +1,18 @@
+=================================================================
+==162==ERROR: AddressSanitizer: odr-violation (0x55aa73b2fc60):
+  [1] size=16 'shared' /src/odr_a.c:1 in /build/odr
+  [2] size=32 'shared' /src/odr_b.c:1 in /build/libodr_b.so
+These globals were registered at these points:
+  [1]:
+    #0 0x55aa730c20b9 in __asan_register_globals (/build/odr+0x440b9) (BuildId: 294ca0268f01d73984b52ef8e39b0d10746dd223)
+    #1 0x55aa730c31ed in __asan_register_elf_globals (/build/odr+0x451ed) (BuildId: 294ca0268f01d73984b52ef8e39b0d10746dd223)
+    #2 0x7f7ec2417dd5 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29dd5) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+  [2]:
+    #0 0x55aa730c20b9 in __asan_register_globals (/build/odr+0x440b9) (BuildId: 294ca0268f01d73984b52ef8e39b0d10746dd223)
+    #1 0x55aa730c31ed in __asan_register_elf_globals (/build/odr+0x451ed) (BuildId: 294ca0268f01d73984b52ef8e39b0d10746dd223)
+    #2 0x7f7ec272be0d  (/lib64/ld-linux-x86-64.so.2+0x5e0d) (BuildId: 4af79292ba6e05ebce521d7983337a8de5894ead)
+
+==162==HINT: if you don't care about these errors you may set ASAN_OPTIONS=detect_odr_violation=0
+SUMMARY: AddressSanitizer: odr-violation: global 'shared' at /src/odr_a.c:1 in /build/odr
+==162==ABORTING

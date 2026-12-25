@@ -1,0 +1,18 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==190==ERROR: AddressSanitizer: SEGV on unknown address (pc 0x55c6c0bec6cd bp 0x7fff09a5e770 sp 0x7fff09a5e760 T0)
+==190==The signal is caused by a READ memory access.
+==190==HINT: this fault was caused by a dereference of a high value address (see register values below).  Disassemble the provided pc to learn which register was used.
+    #0 0x55c6c0bec6cd in main /src/wild_read.c:1:25
+    #1 0x7f15b223eca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f15b223ed64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55c6c0af9350 in _start (/build/wild_read+0x2d350) (BuildId: e6607f271ecd7e82cc68cf1c7407083022d84392)
+
+==190==Register values:
+rax = 0x0828282828282828  rbx = 0x00007fff09a5e888  rcx = 0x000055c6c0c26598  rdx = 0x00007fff09a5e898
+rdi = 0x0000000000000001  rsi = 0x00007fff09a5e888  rbp = 0x00007fff09a5e770  rsp = 0x00007fff09a5e760
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x4000000000000000
+r12 = 0x0000000000000000  r13 = 0x00007fff09a5e898  r14 = 0x00007f15b257a000  r15 = 0x000055c6c0c26598
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV /src/wild_read.c:1:25 in main
+==190==ABORTING

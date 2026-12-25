@@ -1,0 +1,24 @@
+=================================================================
+==168==ERROR: AddressSanitizer: strcpy-param-overlap: memory ranges [0x7b40c88f0021,0x7b40c88f0028) and [0x7b40c88f0020, 0x7b40c88f0027) overlap
+    #0 0x55762da1c0f3 in strcpy (/build/strcpy_overlap+0xc20f3) (BuildId: 8ce994e6384aa6560c47f236e0d487186396c59a)
+    #1 0x55762da7a79b in main /src/strcpy_overlap.c:2:70
+    #2 0x7f40cab05ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f40cab05d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55762d987350 in _start (/build/strcpy_overlap+0x2d350) (BuildId: 8ce994e6384aa6560c47f236e0d487186396c59a)
+
+Address 0x7b40c88f0021 is located in stack of thread T0 at offset 33 in frame
+    #0 0x55762da7a6bf in main /src/strcpy_overlap.c:2
+
+  This frame has 1 object(s):
+    [32, 48) 'a' (line 2) <== Memory access at offset 33 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+Address 0x7b40c88f0020 is located in stack of thread T0 at offset 32 in frame
+    #0 0x55762da7a6bf in main /src/strcpy_overlap.c:2
+
+  This frame has 1 object(s):
+    [32, 48) 'a' (line 2) <== Memory access at offset 32 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: strcpy-param-overlap (/build/strcpy_overlap+0xc20f3) (BuildId: 8ce994e6384aa6560c47f236e0d487186396c59a) in strcpy
+==168==ABORTING

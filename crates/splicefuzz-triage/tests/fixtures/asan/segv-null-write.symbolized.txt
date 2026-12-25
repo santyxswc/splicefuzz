@@ -1,0 +1,18 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==337341==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x5601da4e7c90 bp 0x7ffebf1e56b0 sp 0x7ffebf1e5690 T0)
+==337341==The signal is caused by a WRITE memory access.
+==337341==HINT: address points to the zero page.
+    #0 0x5601da4e7c90 in main /src/null_write.c:4:8
+    #1 0x7fed5ac27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #2 0x7fed5ac278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #3 0x5601da3f00c4 in _start (/build/null_write+0x2d0c4) (BuildId: 05ad231a396ab80b65443f4dcc7cd5eb67596a36)
+
+==337341==Register values:
+rax = 0x0000000000000000  rbx = 0x0000000000000000  rcx = 0x00005601da5234b8  rdx = 0x00007ffebf1e57f8
+rdi = 0x0000000000000001  rsi = 0x00007ffebf1e57e8  rbp = 0x00007ffebf1e56b0  rsp = 0x00007ffebf1e5690
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x00007fed5b039a90
+r12 = 0x00007ffebf1e57e8  r13 = 0x0000000000000001  r14 = 0x00007fed5b03a000  r15 = 0x00005601da5234b8
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV /src/null_write.c:4:8 in main
+==337341==ABORTING

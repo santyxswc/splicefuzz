@@ -1,0 +1,11 @@
+=================================================================
+==338301==ERROR: AddressSanitizer: requested allocation size 0x40000000000 (0x40000001000 after adjustments for alignment, red zones etc.) exceeds maximum supported size of 0x10000000000 (thread T0)
+    #0 0x5640eb20d494  (/build/huge_malloc+0xe0494) (BuildId: 8e6e6d50f1b56b27b4015e28456542350e4eefeb)
+    #1 0x5640eb251c65  (/build/huge_malloc+0x124c65) (BuildId: 8e6e6d50f1b56b27b4015e28456542350e4eefeb)
+    #2 0x7fddd6227780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7fddd62278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x5640eb15a0c4  (/build/huge_malloc+0x2d0c4) (BuildId: 8e6e6d50f1b56b27b4015e28456542350e4eefeb)
+
+==338301==HINT: if you don't care about these errors you may set allocator_may_return_null=1
+SUMMARY: AddressSanitizer: allocation-size-too-big (/build/huge_malloc+0xe0494) (BuildId: 8e6e6d50f1b56b27b4015e28456542350e4eefeb)
+==338301==ABORTING

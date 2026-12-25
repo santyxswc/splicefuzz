@@ -1,0 +1,16 @@
+=================================================================
+==133==ERROR: AddressSanitizer: attempting free on address which was not malloc()-ed: 0x7c1765de0014 in thread T0
+    #0 0x557283af5f0a in free (/build/bad_free+0xdcf0a) (BuildId: 76f95672584acdde07e8051c6dd0727e7437e84e)
+    #1 0x557283b396d9 in main /src/bad_free.c:2:44
+    #2 0x7ff766d56ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7ff766d56d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x557283a46350 in _start (/build/bad_free+0x2d350) (BuildId: 76f95672584acdde07e8051c6dd0727e7437e84e)
+
+0x7c1765de0014 is located 4 bytes inside of 16-byte region [0x7c1765de0010,0x7c1765de0020)
+allocated by thread T0 here:
+    #0 0x557283af64d8 in malloc (/build/bad_free+0xdd4d8) (BuildId: 76f95672584acdde07e8051c6dd0727e7437e84e)
+    #1 0x557283b396c8 in main /src/bad_free.c:2:32
+    #2 0x7ff766d56ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+SUMMARY: AddressSanitizer: bad-free (/build/bad_free+0xdcf0a) (BuildId: 76f95672584acdde07e8051c6dd0727e7437e84e) in free
+==133==ABORTING

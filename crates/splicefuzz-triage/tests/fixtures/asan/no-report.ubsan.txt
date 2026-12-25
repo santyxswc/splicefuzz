@@ -1,0 +1,3 @@
+src/signed_overflow.c:7:11: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior src/signed_overflow.c:7:11
+program: still running after the error

@@ -1,0 +1,19 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==124==ERROR: AddressSanitizer: ABRT on unknown address 0x03e90000007c (pc 0x7f85be80351c bp 0x7ffd442dfc00 sp 0x7ffd442dfae0 T0)
+    #0 0x7f85be80351c  (/lib/x86_64-linux-gnu/libc.so.6+0x9451c) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #1 0x7f85be7aec41 in raise (/lib/x86_64-linux-gnu/libc.so.6+0x3fc41) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f85be7974ab in abort (/lib/x86_64-linux-gnu/libc.so.6+0x284ab) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55af5ab076c8 in main /src/abort_signal.c:2:18
+    #4 0x7f85be798ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #5 0x7f85be798d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #6 0x55af5aa14350 in _start (/build/abort_signal+0x2d350) (BuildId: 74f3667eb5c6d0ae5bc5acf290b0e4e23dc4b923)
+
+==124==Register values:
+rax = 0x0000000000000000  rbx = 0x000000000000007c  rcx = 0x00007f85be80351c  rdx = 0x0000000000000006
+rdi = 0x000000000000007c  rsi = 0x000000000000007c  rbp = 0x00007ffd442dfc00  rsp = 0x00007ffd442dfae0
+ r8 = 0x000055af5ab55b70   r9 = 0x00007fffffffff01  r10 = 0x0000000000000006  r11 = 0x0000000000000246
+r12 = 0x0000000000000000  r13 = 0x0000000000000006  r14 = 0x00007f85bead4000  r15 = 0x000055af5ab41598
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: ABRT (/lib/x86_64-linux-gnu/libc.so.6+0x9451c) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+==124==ABORTING

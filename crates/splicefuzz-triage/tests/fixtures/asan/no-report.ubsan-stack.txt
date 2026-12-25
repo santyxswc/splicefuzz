@@ -1,0 +1,8 @@
+src/shift_exponent.c:6:24: runtime error: shift exponent 33 is too large for 32-bit type 'int'
+    #0 0x55832872c529 in main /src/shift_exponent.c:6:24
+    #1 0x7f1f97c27780 in __libc_start_call_main /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h:59:16
+    #2 0x7f1f97c278b8 in __libc_start_main /usr/src/debug/glibc/glibc/csu/../csu/libc-start.c:372:3
+    #3 0x5583286fe104 in _start (/build/shift_exponent+0x5104) (BuildId: a57ae167ad07417f79f2d05b96719720f38193d9)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior src/shift_exponent.c:6:24
+program: still running after the error

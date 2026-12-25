@@ -1,0 +1,24 @@
+=================================================================
+==150==ERROR: AddressSanitizer: memcpy-param-overlap: memory ranges [0x7b0ab82f0021,0x7b0ab82f0029) and [0x7b0ab82f0020, 0x7b0ab82f0028) overlap
+    #0 0x556c2d5c1962 in __asan_memcpy (/build/memcpy_overlap+0xda962) (BuildId: fde8d781de3dc6209f2ff1db1c1e9384d81afaa4)
+    #1 0x556c2d60779b in main /src/memcpy_overlap.c:2:65
+    #2 0x7f0aba4a3ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f0aba4a3d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x556c2d514350 in _start (/build/memcpy_overlap+0x2d350) (BuildId: fde8d781de3dc6209f2ff1db1c1e9384d81afaa4)
+
+Address 0x7b0ab82f0021 is located in stack of thread T0 at offset 33 in frame
+    #0 0x556c2d6076bf in main /src/memcpy_overlap.c:2
+
+  This frame has 1 object(s):
+    [32, 48) 'a' (line 2) <== Memory access at offset 33 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+Address 0x7b0ab82f0020 is located in stack of thread T0 at offset 32 in frame
+    #0 0x556c2d6076bf in main /src/memcpy_overlap.c:2
+
+  This frame has 1 object(s):
+    [32, 48) 'a' (line 2) <== Memory access at offset 32 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: memcpy-param-overlap (/build/memcpy_overlap+0xda962) (BuildId: fde8d781de3dc6209f2ff1db1c1e9384d81afaa4) in __asan_memcpy
+==150==ABORTING

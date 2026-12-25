@@ -1,0 +1,53 @@
+=================================================================
+==16==ERROR: AddressSanitizer: container-overflow on address 0x7c4c7f7e0090 at pc 0x563a87f4c723 bp 0x7ffccac53190 sp 0x7ffccac53188
+READ of size 1 at 0x7c4c7f7e0090 thread T0
+    #0 0x563a87f4c722 in main /src/container_overflow.c:3:116
+    #1 0x7fec806dcca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fec806dcd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x563a87e59350 in _start (/build/container_overflow+0x2d350) (BuildId: 9805b21cf79d1681287505d5ba0881887481c057)
+
+0x7c4c7f7e0090 is located 16 bytes inside of 64-byte region [0x7c4c7f7e0080,0x7c4c7f7e00c0)
+allocated by thread T0 here:
+    #0 0x563a87f094d8 in malloc (/build/container_overflow+0xdd4d8) (BuildId: 9805b21cf79d1681287505d5ba0881887481c057)
+    #1 0x563a87f4c6c8 in main /src/container_overflow.c:3:28
+    #2 0x7fec806dcca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+HINT: if you don't care about these errors you may set ASAN_OPTIONS=detect_container_overflow=0.
+Or if supported by the container library, pass -D__SANITIZER_DISABLE_CONTAINER_OVERFLOW__ to the compiler to disable  instrumentation.
+If you suspect a false positive see also: https://github.com/google/sanitizers/wiki/AddressSanitizerContainerOverflow.
+SUMMARY: AddressSanitizer: container-overflow /src/container_overflow.c:3:116 in main
+Shadow bytes around the buggy address:
+  0x7c4c7f7dfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7c4c7f7dfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7c4c7f7dff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7c4c7f7dff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7c4c7f7e0000: fa fa fa fa 00 00 00 00 00 00 06 fa fa fa fa fa
+=>0x7c4c7f7e0080: 00 fc[fc]fc fc fc fc fc fa fa fa fa fa fa fa fa
+  0x7c4c7f7e0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7c4c7f7e0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7c4c7f7e0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7c4c7f7e0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7c4c7f7e0300: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+
+NOTE: the stack trace above identifies the code that *accessed* the poisoned memory.
+HINT: To identify the code that *poisoned* the memory, try the experimental setting ASAN_OPTIONS=poison_history_size=<size>.
+==16==ABORTING

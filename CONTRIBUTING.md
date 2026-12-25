@@ -89,6 +89,26 @@ The pure crates take no third-party dependency without a decision record.
 ./dev.sh fetch --exempt                 # record an exemption for what no audit covers
 ```
 
+## Fuzzing
+
+The code that reads what the target writes is fuzzed with libFuzzer. The targets are in `fuzz/fuzz_targets/`, and each one asserts properties of the result, not only that there is no crash. Run them for a number of seconds each:
+
+```sh
+./dev.sh fetch fuzz
+./dev.sh nightly sh fuzz/run.sh 60
+```
+
+`fuzz/run.sh` copies the fixtures of the parser into `fuzz/corpus/` as seeds. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the parser, and longer once a week; it attaches the reproducers to a failed run.
+
+To turn a reproducer into a regression test, replay it and make it smaller:
+
+```sh
+./dev.sh nightly cargo fuzz run --target x86_64-unknown-linux-gnu <target> fuzz/artifacts/<target>/<file>
+./dev.sh nightly cargo fuzz tmin --target x86_64-unknown-linux-gnu <target> fuzz/artifacts/<target>/<file>
+```
+
+Then write a test in the suite of the crate with the same bytes that asserts the property that failed, see it fail, fix the parser and see it pass.
+
 ## Code from other fuzzers
 
 AFL++ is a design reference and not a source of code. Do not copy or translate code from it, whatever the license of the file, and say in the pull request when an idea comes from it or from another fuzzer. The reasons are in [ADR 0003](docs/adr/0003-aflpp-as-design-reference.md).

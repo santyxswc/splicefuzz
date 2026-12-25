@@ -1,0 +1,48 @@
+=================================================================
+==187==ERROR: AddressSanitizer: stack-use-after-scope on address 0x7ba37bcf0020 at pc 0x56097206a7b8 bp 0x7fff73440db0 sp 0x7fff73440da8
+READ of size 4 at 0x7ba37bcf0020 thread T0
+    #0 0x56097206a7b7 in main /src/use_after_scope.c:2:59
+    #1 0x7fa37dfa2ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fa37dfa2d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x560971f77350 in _start (/build/use_after_scope+0x2d350) (BuildId: 0fb93ebcea2a10fb5aa0aa4d5812a53e69d86c14)
+
+Address 0x7ba37bcf0020 is located in stack of thread T0 at offset 32 in frame
+    #0 0x56097206a6bf in main /src/use_after_scope.c:2
+
+  This frame has 1 object(s):
+    [32, 36) 'local' (line 2) <== Memory access at offset 32 is inside this variable
+HINT: this may be a false positive if your program uses some custom stack unwind mechanism, swapcontext or vfork
+      (longjmp and C++ exceptions *are* supported)
+SUMMARY: AddressSanitizer: stack-use-after-scope /src/use_after_scope.c:2:59 in main
+Shadow bytes around the buggy address:
+  0x7ba37bcefd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcefe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcefe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bceff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bceff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7ba37bcf0000: f1 f1 f1 f1[f8]f3 f3 f3 00 00 00 00 00 00 00 00
+  0x7ba37bcf0080: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcf0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcf0180: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcf0200: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7ba37bcf0280: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==187==ABORTING

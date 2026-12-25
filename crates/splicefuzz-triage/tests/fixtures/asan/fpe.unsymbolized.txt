@@ -1,0 +1,16 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==337690==ERROR: AddressSanitizer: FPE on unknown address 0x558b20de2c64 (pc 0x558b20de2c64 bp 0x7ffd678e3fc0 sp 0x7ffd678e3fc0 T0)
+    #0 0x558b20de2c64  (/build/divide_by_zero+0x124c64) (BuildId: 8d73b39afbca0ae3a911084655ab66ea7c0ccd36)
+    #1 0x7feb7b827780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #2 0x7feb7b8278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x558b20ceb0c4  (/build/divide_by_zero+0x2d0c4) (BuildId: 8d73b39afbca0ae3a911084655ab66ea7c0ccd36)
+
+==337690==Register values:
+rax = 0x000000000000000a  rbx = 0x0000000000000000  rcx = 0x0000000000000000  rdx = 0x0000000000000000
+rdi = 0x0000000000000001  rsi = 0x00007ffd678e40f8  rbp = 0x00007ffd678e3fc0  rsp = 0x00007ffd678e3fc0
+ r8 = 0xffffff0000000000   r9 = 0x0000000000000000  r10 = 0xafffff00000fffff  r11 = 0x00007feb7bd4aa90
+r12 = 0x00007ffd678e40f8  r13 = 0x0000000000000001  r14 = 0x00007feb7bd4b000  r15 = 0x0000558b20e1e4b8
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: FPE (/build/divide_by_zero+0x124c64) (BuildId: 8d73b39afbca0ae3a911084655ab66ea7c0ccd36)
+==337690==ABORTING

@@ -11,6 +11,7 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-sys`](../crates/splicefuzz-sys) | `system` | Sealed memory files, starting and ending processes, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor |
+| [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
 There is no command yet: only the tests run a target.
@@ -50,7 +51,6 @@ None of these exists yet. The version is the one of the plan in the [README](../
 
 | Crate | Layer | Planned for |
 | --- | --- | --- |
-| `splicefuzz-triage` | `pure` | v0.1.0 (phase 0), with the parser of sanitizer reports |
 | `splicefuzz` | `app` | v0.1.0 (phase 0) |
 | `splicefuzz-cli` | `app` | v0.1.0 (phase 0) |
 | `splicefuzz-mutators` | `pure` | v0.2.0 (phase 1) |

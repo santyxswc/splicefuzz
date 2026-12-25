@@ -1,0 +1,9 @@
+=================================================================
+==139==ERROR: AddressSanitizer: calloc parameters overflow: count * size (-1 * 2) cannot be represented in type size_t (thread T0)
+    #0 0x55622a3fb6b6 in calloc (/build/calloc_overflow+0xdd6b6) (BuildId: 74980e3f18fb87dd30806995c0791c3224e287af)
+    #1 0x55622a43e6d9 in main /src/calloc_overflow.c:2:54
+    #2 0x7fb201dd2ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+==139==HINT: if you don't care about these errors you may set allocator_may_return_null=1
+SUMMARY: AddressSanitizer: calloc-overflow (/build/calloc_overflow+0xdd6b6) (BuildId: 74980e3f18fb87dd30806995c0791c3224e287af) in calloc
+==139==ABORTING

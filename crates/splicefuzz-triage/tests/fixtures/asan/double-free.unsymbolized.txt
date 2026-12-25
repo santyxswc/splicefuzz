@@ -1,0 +1,25 @@
+=================================================================
+==337318==ERROR: AddressSanitizer: attempting double-free on 0x7b4ac27e0010 in thread T0:
+    #0 0x55db30ca6e79  (/build/double_free+0xdfe79) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #1 0x55db30cebc6e  (/build/double_free+0x124c6e) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #2 0x7f2ac3627780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f2ac36278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55db30bf40c4  (/build/double_free+0x2d0c4) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+
+0x7b4ac27e0010 is located 0 bytes inside of 16-byte region [0x7b4ac27e0010,0x7b4ac27e0020)
+freed by thread T0 here:
+    #0 0x55db30ca6e79  (/build/double_free+0xdfe79) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #1 0x55db30cebc65  (/build/double_free+0x124c65) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #2 0x7f2ac3627780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f2ac36278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55db30bf40c4  (/build/double_free+0x2d0c4) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+
+previously allocated by thread T0 here:
+    #0 0x55db30ca7494  (/build/double_free+0xe0494) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #1 0x55db30cebc58  (/build/double_free+0x124c58) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+    #2 0x7f2ac3627780  (/usr/lib/libc.so.6+0x27780) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #3 0x7f2ac36278b8  (/usr/lib/libc.so.6+0x278b8) (BuildId: 122fad6925810f7f91e388199f13e000112db609)
+    #4 0x55db30bf40c4  (/build/double_free+0x2d0c4) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+
+SUMMARY: AddressSanitizer: double-free (/build/double_free+0xdfe79) (BuildId: 4d510ef60e937a4c2f91e2ab6867a321eec60cfb)
+==337318==ABORTING

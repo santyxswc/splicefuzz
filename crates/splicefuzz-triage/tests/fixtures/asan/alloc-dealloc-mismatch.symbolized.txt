@@ -1,0 +1,17 @@
+=================================================================
+==127==ERROR: AddressSanitizer: alloc-dealloc-mismatch (operator new vs free) on 0x7c19209e0010
+    #0 0x55bed6f6af2a in free (/build/alloc_dealloc+0xddf2a) (BuildId: efd3fa9e0eda052feed949e4805421eeb8649a57)
+    #1 0x55bed6fafbbe in main /src/alloc_dealloc.cc:2:32
+    #2 0x7ff921731ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7ff921731d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55bed6ebb370 in _start (/build/alloc_dealloc+0x2e370) (BuildId: efd3fa9e0eda052feed949e4805421eeb8649a57)
+
+0x7c19209e0010 is located 0 bytes inside of 4-byte region [0x7c19209e0010,0x7c19209e0014)
+allocated by thread T0 here:
+    #0 0x55bed6fae751 in operator new(unsigned long) (/build/alloc_dealloc+0x121751) (BuildId: efd3fa9e0eda052feed949e4805421eeb8649a57)
+    #1 0x55bed6fafbb1 in main /src/alloc_dealloc.cc:2:23
+    #2 0x7ff921731ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+SUMMARY: AddressSanitizer: alloc-dealloc-mismatch (/build/alloc_dealloc+0xddf2a) (BuildId: efd3fa9e0eda052feed949e4805421eeb8649a57) in free
+==127==HINT: if you don't care about these errors you may set ASAN_OPTIONS=alloc_dealloc_mismatch=0
+==127==ABORTING
