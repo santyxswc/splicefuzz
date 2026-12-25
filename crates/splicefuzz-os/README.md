@@ -1,0 +1,38 @@
+# splicefuzz-os
+
+What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any other operating system the crate is empty.
+
+* `memfd`: an input that the target can read and not change, and a file of limited size that receives its standard error.
+* `spawn`: starting a target, waiting for it with a deadline, and ending what it left behind.
+* `probe`: what the kernel and the host offer.
+* `file`: reading a file that can be a trap, and finding a program.
+
+```rust
+use std::time::Duration;
+
+use splicefuzz_os::memfd::CappedCapture;
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Supervisor};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let capture = CappedCapture::new(4096)?;
+    let supervisor = Supervisor::install()?;
+    let running = supervisor.spawn(Launch {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "echo hello >&2; exit 3".into()],
+        env: Vec::new(),
+        stdin: None,
+        stdout: None,
+        stderr: capture.writer()?,
+        inherit: Vec::new(),
+        core_dumps: CoreDumps::Suppress,
+    })?;
+    assert_eq!(running.wait(Duration::from_secs(60))?, Exit::Code(3));
+    assert_eq!(capture.contents()?, b"hello\n");
+    assert!(supervisor.reap_orphans()?.complete);
+    Ok(())
+}
+```
+
+`Supervisor` makes the process adopt the orphans of its descendants, and kills the children that it did not start itself. Do not start other processes from the same one. It does not confine the target.
+
+This is the only crate of the project where `unsafe` code is allowed. Its interface is safe, and [every unsafe piece is listed](https://github.com/santyxswc/splicefuzz/blob/main/docs/unsafe.md) with the reason why it is correct.
