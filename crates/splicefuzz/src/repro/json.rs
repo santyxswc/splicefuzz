@@ -18,7 +18,7 @@ use std::path::Path;
 use serde::{Serialize, Serializer};
 use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::ReportOutcome;
-use splicefuzz_sys::probe::signal_name;
+use splicefuzz_os::probe::signal_name;
 use splicefuzz_triage::{AccessKind, AsanReport, Frame, Stack, StackRole, Text};
 
 use super::{ReproReport, Symbolizer};

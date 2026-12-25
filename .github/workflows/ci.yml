@@ -93,11 +93,11 @@ jobs:
       # In the threads of one process, where the tests share the list of
       # children. nextest gives each test a process of its own.
       - name: Run the tests that start processes in one process
-        run: ./dev.sh cargo test --locked --package splicefuzz-sys --package splicefuzz-e2e --package splicefuzz --package splicefuzz-cli --tests
+        run: ./dev.sh cargo test --locked --package splicefuzz-os --package splicefuzz-e2e --package splicefuzz --package splicefuzz-cli --tests
       # The steps above run where namespaces are denied. This one runs where
       # they are allowed, and the same tests expect the other answer.
       - name: Run the tests about namespaces where they are allowed
-        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo nextest run --locked --profile ci --package splicefuzz-sys --package splicefuzz-cli namespaces
+        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo nextest run --locked --profile ci --package splicefuzz-os --package splicefuzz-cli namespaces
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
       # they do is running other programs. The code in testing does not ship.

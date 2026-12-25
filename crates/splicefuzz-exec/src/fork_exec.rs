@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::{Execution, Executor};
-use splicefuzz_sys::memfd::{CappedCapture, SealedInput};
-use splicefuzz_sys::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
+use splicefuzz_os::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
 use thiserror::Error;
 
 use crate::sanitizer_options::{self, ASAN_OPTIONS, OptionsError, Symbolize, UBSAN_OPTIONS};

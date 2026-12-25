@@ -8,7 +8,7 @@ This document describes the code that exists and the rules it is checked against
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print |
 | [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. The loop of the fuzzer is planned |
-| [`splicefuzz-sys`](../crates/splicefuzz-sys) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, and facts about the host |
+| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |

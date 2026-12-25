@@ -59,6 +59,6 @@ pub use repro::{ReproOptions, ReproReport, repro};
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{ReportOutcome, Reproduction};
 pub use splicefuzz_exec::{CoreDumps, ExecError};
-pub use splicefuzz_sys::file::ReadError;
-pub use splicefuzz_sys::probe::signal_name;
+pub use splicefuzz_os::file::ReadError;
+pub use splicefuzz_os::probe::signal_name;
 pub use splicefuzz_triage as triage;

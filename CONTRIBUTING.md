@@ -9,7 +9,7 @@ Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](doc
 ## Commits and pull requests
 
 - Work on a branch and open a pull request against `main`. Nothing is pushed to `main` directly.
-- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, ...), with the part of the project as scope when there is one: `core`, `proto`, `engine`, `mutators`, `sys`, `exec`, `triage`, `store`, `monitor`, `runtime`, `cli`, `bench` or `ci`. For example, `feat(core): derive one random stream per component`.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, ...), with the part of the project as scope when there is one: `core`, `proto`, `engine`, `mutators`, `os`, `exec`, `triage`, `store`, `monitor`, `runtime`, `cli`, `bench` or `ci`. For example, `feat(core): derive one random stream per component`.
 - Pull requests are merged by squash, so the title of the pull request becomes the commit in `main` and follows the same format. Write it in the imperative, saying what the change does.
 - Sign your commits.
 - CI must be green before merging.
@@ -59,7 +59,7 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 ./dev.sh cargo test --workspace --locked            # unit, integration and doc tests
 ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available \
-    cargo nextest run --locked -p splicefuzz-sys -p splicefuzz-cli namespaces
+    cargo nextest run --locked -p splicefuzz-os -p splicefuzz-cli namespaces
 ./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags

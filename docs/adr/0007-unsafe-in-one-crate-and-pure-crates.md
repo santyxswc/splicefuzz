@@ -37,7 +37,7 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 | `splicefuzz-triage` | Sanitizer reports, signatures, severity, report models | No | Forbidden |
 | `splicefuzz-engine` | Ports and use cases: campaign, calibration, minimization | No | Forbidden |
 | `splicefuzz-mutators` | Havoc, splice, dictionary, comparisons, deterministic stages | No | Forbidden |
-| `splicefuzz-sys` | memfd, the shared map, pipes, processes, limits, namespaces, Landlock | Yes | Allowed, with a ledger |
+| `splicefuzz-os` | memfd, the shared map, pipes, processes, limits, namespaces, Landlock | Yes | Allowed, with a ledger |
 | `splicefuzz-exec` | Executors, the auxiliary process, the symbolizer process | Yes | Forbidden |
 | `splicefuzz-store` | Corpus, crashes and checkpoints on disk | Yes | Forbidden |
 | `splicefuzz-monitor` | JSON Lines and the statistics files of AFL | Yes | Forbidden |
@@ -48,7 +48,7 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 
 **The dependency rule.** Dependencies point towards `splicefuzz-core` and never back. The engine defines the traits it needs, the outer crates implement them, and only the facade puts them together. `splicefuzz-core` and `splicefuzz-proto` have no third-party dependency.
 
-**The ledger.** In `splicefuzz-sys` every `unsafe` block holds one operation and has a `SAFETY` comment. `docs/unsafe.md` will list each block with its file, its operation and its invariant. The file will be generated, so a new block will always appear in the diff of a pull request.
+**The ledger.** In `splicefuzz-os` every `unsafe` block holds one operation and has a `SAFETY` comment. `docs/unsafe.md` will list each block with its file, its operation and its invariant. The file will be generated, so a new block will always appear in the diff of a pull request.
 
 ### Consequences
 
@@ -64,7 +64,7 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 
 ### Confirmation
 
-`cargo xtask layers` will read the dependency graph and fail on a forbidden edge. A CI job will build the pure crates for `x86_64-unknown-none`, a target without a standard library. In `splicefuzz-sys`, the lints `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block` and `unsafe_op_in_unsafe_fn` will be denied. The crates that parse will also deny `unwrap`, `expect`, `panic`, unchecked indexing and unchecked arithmetic. CI will regenerate the ledger and fail if it differs. Miri will run on the type that wraps the shared map. It cannot run the code that handles processes, which will be tested with ASan instead.
+`cargo xtask layers` will read the dependency graph and fail on a forbidden edge. A CI job will build the pure crates for `x86_64-unknown-none`, a target without a standard library. In `splicefuzz-os`, the lints `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block` and `unsafe_op_in_unsafe_fn` will be denied. The crates that parse will also deny `unwrap`, `expect`, `panic`, unchecked indexing and unchecked arithmetic. CI will regenerate the ledger and fail if it differs. Miri will run on the type that wraps the shared map. It cannot run the code that handles processes, which will be tested with ASan instead.
 
 ## Pros and Cons of the Options
 

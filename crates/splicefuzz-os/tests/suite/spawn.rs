@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::process::{Pid, PidfdFlags};
 use splicefuzz_core::Signal;
-use splicefuzz_sys::memfd::{CappedCapture, SealedInput};
-use splicefuzz_sys::spawn::{CoreDumps, Exit, SpawnError};
+use splicefuzz_os::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::spawn::{CoreDumps, Exit, SpawnError};
 
 use crate::support::{LONG, alone, script, supervisor, text};
 

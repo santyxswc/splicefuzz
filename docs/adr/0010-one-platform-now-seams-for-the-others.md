@@ -32,7 +32,7 @@ Chosen option: "One platform, with a few seams that 1.0 uses and CI checks".
 | Seam | Decision | What checks it |
 | --- | --- | --- |
 | The engine knows no processes and no systems | The pure crates do not name `fork`, signals, descriptors or paths | `cargo xtask layers` and the `no_std` build |
-| What depends on the system lives in one crate | `splicefuzz-sys` is the only crate with `cfg(target_os)` and with `unsafe` | `cargo xtask layers`, and `unsafe_code = "forbid"` in the others |
+| What depends on the system lives in one crate | `splicefuzz-os` is the only crate with `cfg(target_os)` and with `unsafe` | `cargo xtask layers`, and `unsafe_code = "forbid"` in the others |
 | The executor is a port | Three implementations in 1.0, and a synthetic target in the tests | One contract test suite for all of them |
 | The carrier of the map is a detail of the executor | A sealed memfd is the only one in 1.0 | The contract test suite |
 | Reports and statistics are neutral | Their schemas have fields for the system, the architecture and the kind of instrumentation from the first version | A schema test |
@@ -54,7 +54,7 @@ Windows is the most expensive step, and is not expected before a second major ve
 
 ### Consequences
 
-* Good, because a new host is a new part of `splicefuzz-sys` and new executors, without changes to the engine.
+* Good, because a new host is a new part of `splicefuzz-os` and new executors, without changes to the engine.
 * Good, because the separation also helps 1.0: the engine is tested with a synthetic target, without processes.
 * Good, because files written by early versions will already say where they come from.
 * Bad, because the seams are designed without a second host to test them. Some of them will turn out to be in the wrong place.

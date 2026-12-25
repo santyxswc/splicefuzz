@@ -175,7 +175,7 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-exec",
- "splicefuzz-sys",
+ "splicefuzz-os",
  "splicefuzz-triage",
  "thiserror",
 ]
@@ -218,12 +218,12 @@ version = "0.1.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
- "splicefuzz-sys",
+ "splicefuzz-os",
  "thiserror",
 ]
 
 [[package]]
-name = "splicefuzz-sys"
+name = "splicefuzz-os"
 version = "0.1.0"
 dependencies = [
  "libc",
