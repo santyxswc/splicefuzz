@@ -1,0 +1,18 @@
+[package]
+name = "splicefuzz-e2e"
+description = "End-to-end tests of splicefuzz against small C programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+splicefuzz-core = { path = "../../crates/splicefuzz-core" }
+splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
+splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
+
+[lints]
+workspace = true

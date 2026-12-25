@@ -1,0 +1,31 @@
+/*
+ * @file lib.rs
+ * @brief What the fuzzer asks of Linux: sealed files, processes and host facts.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What the fuzzer asks of Linux: sealed files, processes and host facts.
+//!
+//! This is the only crate of the workspace where unsafe code is allowed. Its
+//! interface is safe, and `docs/unsafe.md` lists every unsafe piece with the
+//! reason why it is correct.
+//!
+//! * [`memfd`]: the input that the target can read and not change, and the
+//!   file of limited size that receives its standard error.
+//! * [`spawn`]: starting a target, waiting for it with a deadline, and ending
+//!   everything that it left behind.
+//! * [`probe`]: what the kernel and the host offer.
+//!
+//! The target is hostile (ADR 0009). Everything that comes back from it is
+//! data without trust: its exit status, and the bytes of the capture.
+//!
+//! On any other operating system the crate is empty (ADR 0010).
+
+#![cfg(target_os = "linux")]
+
+pub mod memfd;
+pub mod probe;
+pub mod spawn;

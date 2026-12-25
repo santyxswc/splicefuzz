@@ -1,0 +1,20 @@
+[package]
+name = "splicefuzz-exec"
+description = "Executors that run the target of the splicefuzz fuzzer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["fuzzing", "sanitizer"]
+categories = ["development-tools::testing"]
+
+[dependencies]
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
+splicefuzz-sys = { path = "../splicefuzz-sys", version = "0.1.0" }
+thiserror = "2"
+
+[lints]
+workspace = true

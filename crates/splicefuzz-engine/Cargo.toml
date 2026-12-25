@@ -1,0 +1,17 @@
+[package]
+name = "splicefuzz-engine"
+description = "Ports and use cases of the splicefuzz fuzzer, without operating system or I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["fuzzing", "no-std"]
+categories = ["no-std", "development-tools::testing"]
+
+[dependencies]
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
+
+[lints]
+workspace = true

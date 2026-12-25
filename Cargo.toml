@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "testing/e2e", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -40,6 +40,26 @@ doc_markdown = "allow"
 [workspace.metadata.layers.splicefuzz-core]
 layer = "pure"
 depends-on = []
+external = []
+
+[workspace.metadata.layers.splicefuzz-engine]
+layer = "pure"
+depends-on = ["splicefuzz-core"]
+external = []
+
+[workspace.metadata.layers.splicefuzz-sys]
+layer = "system"
+depends-on = ["splicefuzz-core"]
+external = ["libc", "rustix"]
+
+[workspace.metadata.layers.splicefuzz-exec]
+layer = "adapter"
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-sys"]
+external = ["thiserror"]
+
+[workspace.metadata.layers.splicefuzz-e2e]
+layer = "tool"
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec"]
 external = []
 
 [workspace.metadata.layers.xtask]
