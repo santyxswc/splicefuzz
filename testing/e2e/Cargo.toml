@@ -13,6 +13,7 @@ publish = false
 splicefuzz-core = { path = "../../crates/splicefuzz-core" }
 splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
 splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
+splicefuzz-store = { path = "../../crates/splicefuzz-store" }
 
 [dev-dependencies]
 splicefuzz = { path = "../../crates/splicefuzz" }

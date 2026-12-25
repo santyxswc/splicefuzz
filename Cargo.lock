@@ -230,6 +230,7 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-exec",
+ "splicefuzz-store",
 ]
 
 [[package]]
@@ -268,9 +269,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "splicefuzz-store"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-contract",
+ "splicefuzz-core",
+ "splicefuzz-engine",
+ "splicefuzz-mutators",
+ "splicefuzz-os",
+ "splicefuzz-synthetic",
+ "thiserror",
+]
+
+[[package]]
 name = "splicefuzz-synthetic"
 version = "0.1.0"
 dependencies = [
+ "splicefuzz-contract",
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-mutators",

@@ -1,13 +1,15 @@
 /*
  * @file lib.rs
- * @brief Where the compiled test programs are.
+ * @brief What the tests share with the programs that they start.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.1.0
  * @copyright Apache-2.0
  */
 
-//! @brief Where the compiled test programs are.
+//! @brief What the tests share with the programs that they start.
+
+pub mod store;
 
 use std::path::{Path, PathBuf};
 

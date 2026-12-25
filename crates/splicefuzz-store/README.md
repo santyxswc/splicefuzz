@@ -1,0 +1,39 @@
+# splicefuzz-store
+
+The files of the [splicefuzz](https://github.com/santyxswc/splicefuzz) fuzzer: it reads a directory of seeds as hostile input, and keeps the output directory of a campaign, with the inputs, where each one comes from, and what the target said. Linux only.
+
+A file gets its name when all of its contents are on the disk, so a fuzzer that is killed leaves no half-written input. Nothing is overwritten, and no link is followed. A saved input can be rebuilt from its seed and compared with the stored file.
+
+```rust,no_run
+use std::path::Path;
+
+use splicefuzz_core::Signal;
+use splicefuzz_core::lineage::{EntryId, Lineage};
+use splicefuzz_core::mutation::MutationOp;
+use splicefuzz_engine::{Finding, FindingKind};
+use splicefuzz_store::{Campaign, SeedLimits, StoreLimits, load_seeds};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let corpus = load_seeds(Path::new("seeds"), &SeedLimits::default())?;
+    let mut campaign = Campaign::create(Path::new("out"), corpus.seeds, StoreLimits::default())?;
+
+    // An input made from the first seed ended the target with SIGABRT.
+    let saved = campaign.save(&Finding {
+        kind: FindingKind::Crashed {
+            signal: Signal::new(6).ok_or("no such signal")?,
+        },
+        execution: 1,
+        input: b"Jello",
+        lineage: &Lineage::Derived {
+            parent: EntryId::new(0),
+            ops: vec![MutationOp::SetByte { offset: 0, value: b'J' }],
+        },
+        diagnostics: b"what the target wrote on standard error",
+    })?;
+    assert_eq!(saved.to_string(), "crashes/id:000000,sig:06");
+    assert_eq!(campaign.output().rebuild(saved)?.bytes, b"Jello");
+    Ok(())
+}
+```
+
+The layout of the directory is specified in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md).
