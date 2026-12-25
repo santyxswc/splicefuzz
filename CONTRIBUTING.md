@@ -71,6 +71,24 @@ A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.t
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
 
+## Dependencies
+
+A third-party crate is admitted, not just added. CI refuses a change unless:
+
+- its license is on the allow-list in `deny.toml`, it comes from crates.io, and no advisory is open against it (`cargo deny check`);
+- it has an audit, imported from one of the organizations listed in `supply-chain/config.toml` or written here, or an exemption recorded with the change (`cargo vet`);
+- the version is at least a week old, which `.cargo/config.toml` makes cargo enforce when it resolves versions.
+
+The pure crates take no third-party dependency without a decision record.
+
+```sh
+./dev.sh fetch                          # also downloads the advisory database
+./dev.sh cargo deny --frozen check      # the admission rules, offline
+./dev.sh cargo vet --locked             # every dependency is vetted
+./dev.sh fetch --audits                 # refresh the imported audit sets
+./dev.sh fetch --exempt                 # record an exemption for what no audit covers
+```
+
 ## Code from other fuzzers
 
 AFL++ is a design reference and not a source of code. Do not copy or translate code from it, whatever the license of the file, and say in the pull request when an idea comes from it or from another fuzzer. The reasons are in [ADR 0003](docs/adr/0003-aflpp-as-design-reference.md).
