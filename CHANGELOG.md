@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 splicefuzz can fuzz now. It is a blind fuzzer: nothing guides it by coverage yet, so it only finds bugs that are close to the seeds. Its campaigns can be repeated from their seed. The target is still not confined.
 
 ### Added
@@ -38,5 +40,6 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.2.0
 [0.1.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.1.0

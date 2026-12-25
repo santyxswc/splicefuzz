@@ -21,7 +21,7 @@ doc = false
 [dependencies]
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
-splicefuzz = { path = "../splicefuzz", version = "0.1.0" }
+splicefuzz = { path = "../splicefuzz", version = "0.2.0" }
 
 # The end-to-end tests of the command are in this package and not in
 # testing/e2e, because cargo tells only the tests of the same package where a

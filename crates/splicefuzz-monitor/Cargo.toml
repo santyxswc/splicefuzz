@@ -14,13 +14,13 @@ categories = ["development-tools::testing"]
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
-splicefuzz-core = { path = "../splicefuzz-core", version = "0.1.0" }
-splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.1.0" }
-splicefuzz-os = { path = "../splicefuzz-os", version = "0.1.0" }
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
+splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.2.0" }
+splicefuzz-os = { path = "../splicefuzz-os", version = "0.2.0" }
 
 # A campaign without processes, whose events are written.
 [dev-dependencies]
-splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.1.0" }
+splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.2.0" }
 splicefuzz-synthetic = { path = "../../testing/synthetic" }
 
 [lints]

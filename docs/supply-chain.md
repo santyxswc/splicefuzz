@@ -7,8 +7,8 @@ splicefuzz runs programs with memory errors and reads what they write. The tool 
 Each release has four files: an archive with the binary for Linux on x86-64, its bill of materials (`.cdx.json`), its signature (`.sigstore.json`), and `SHA256SUMS`, which covers the archive and the bill of materials. The commands need the [GitHub CLI](https://cli.github.com), logged in to any account.
 
 ```sh
-tag=v0.1.0
-archive=splicefuzz-0.1.0-x86_64-unknown-linux-musl.tar.gz
+tag=v0.2.0
+archive=splicefuzz-0.2.0-x86_64-unknown-linux-musl.tar.gz
 gh release download "$tag" --repo santyxswc/splicefuzz
 sha256sum --check SHA256SUMS
 ```
@@ -57,7 +57,7 @@ The release workflow makes these checks on the published files after every relea
 Signatures say who built a binary. Building it again says whether it matches the source, without trusting the builder. With Docker:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/santyxswc/splicefuzz && cd splicefuzz
+git clone --branch v0.2.0 https://github.com/santyxswc/splicefuzz && cd splicefuzz
 ./dev.sh images stable && ./dev.sh fetch
 ./dev.sh builder/release.sh build x86_64-unknown-linux-musl dist
 sha256sum dist/*.tar.gz
