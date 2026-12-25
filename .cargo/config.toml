@@ -3,3 +3,7 @@
 # when cargo resolves versions; what Cargo.lock already names is kept.
 [registry]
 global-min-publish-age = "7 days"
+
+# The project's own checks and development tasks, implemented in xtask/.
+[alias]
+xtask = "run --quiet --package xtask --"

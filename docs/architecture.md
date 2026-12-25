@@ -1,0 +1,62 @@
+# Architecture
+
+This document describes the code that exists and the rules it is checked against. What is planned is marked as planned.
+
+## What exists
+
+| Crate | Layer | Contents |
+| --- | --- | --- |
+| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print |
+| [`xtask`](../xtask) | `tool` | The checks described below |
+
+Nothing runs a target yet.
+
+## Layers
+
+Every crate of the workspace belongs to one layer. The layer says what the crate may do, and so what it may depend on. The reasons are in [ADR 0007](adr/0007-unsafe-in-one-crate-and-pure-crates.md) and [ADR 0010](adr/0010-one-platform-now-seams-for-the-others.md).
+
+| Layer | Meaning | What is checked |
+| --- | --- | --- |
+| `pure` | Domain and logic: no operating system and no I/O | It has `#![no_std]`, inherits the lints of the workspace, has no build script, and depends only on `pure` crates, in its tests too |
+| `system` | The only place where `unsafe` is allowed | At most one crate has this layer. Its lints are those of the workspace, except for `unsafe_code`, plus three that make every unsafe operation stand alone with its reason |
+| `adapter` | Implements ports on top of `system` and the standard library | It inherits the lints of the workspace |
+| `app` | The facade and the command line | It inherits the lints of the workspace |
+| `tool` | Not shipped: `xtask` and crates for tests | It sets `publish = false` |
+
+Inheriting the lints of the workspace means `unsafe_code = "forbid"`, which the compiler enforces.
+
+**The dependency rule.** The root `Cargo.toml` has an entry for each crate, `[workspace.metadata.layers.<crate>]`, with its layer, the members it may depend on (`depends-on`) and the third-party crates it may use directly (`external`). A dependency that is not listed is an error, so a new one always shows in the diff of that file. Whatever the lists say, a `pure` crate never depends on another layer, and only `adapter` and `app` crates depend on the `system` crate.
+
+## Planned crates
+
+None of these exists yet. The version is the one of the plan in the [README](../README.md#status) that first needs the crate.
+
+| Crate | Layer | Planned for |
+| --- | --- | --- |
+| `splicefuzz-sys` | `system` | v0.1.0 (phase 0) |
+| `splicefuzz-engine` | `pure` | v0.1.0 (phase 0), with the port that an executor implements |
+| `splicefuzz-exec` | `adapter` | v0.1.0 (phase 0) |
+| `splicefuzz-triage` | `pure` | v0.1.0 (phase 0), with the parser of sanitizer reports |
+| `splicefuzz` | `app` | v0.1.0 (phase 0) |
+| `splicefuzz-cli` | `app` | v0.1.0 (phase 0) |
+| `splicefuzz-mutators` | `pure` | v0.2.0 (phase 1) |
+| `splicefuzz-store` | `adapter` | v0.2.0 (phase 1) |
+| `splicefuzz-monitor` | `adapter` | v0.2.0 (phase 1) |
+| `splicefuzz-proto` | `pure` | v0.4.0 (phase 3) |
+
+The runtime that is linked into the target is C and is not part of the workspace. It is planned for v0.3.0 ([ADR 0006](adr/0006-target-runtime-in-c.md)).
+
+## Checks
+
+They are subcommands of `xtask`, and CI runs them on every change.
+
+**`cargo xtask layers`** reads the description of the workspace from `cargo metadata`, and the lints and attributes from the files, and applies the rules above. `cargo xtask layers --list <layer>` prints the crates of a layer. CI uses it to build every `pure` crate for `x86_64-unknown-none`, a target without a standard library, and to type-check them for Windows and macOS.
+
+**`cargo xtask doc-style`** checks the convention of [ADR 0008](adr/0008-documentation-tags-inside-rustdoc.md): the header of every Rust, C, shell, Python and Docker file and of every workflow, and the tags in the documentation of Rust items. It does not check the comments of C functions.
+
+**`cargo xtask unsafe-ledger`** writes [`docs/unsafe.md`](unsafe.md), the list of all `unsafe` code of the `system` crate with the reason why each piece is correct. With `--check` it fails if the file is out of date. In both modes it fails if a piece has no reason:
+
+- An unsafe block, `impl`, `extern` block or attribute needs a `// SAFETY:` comment directly above it, or above the statement it is in. One comment justifies one piece.
+- An `unsafe fn` needs a `# Safety` section or `@pre` tags in its documentation. An `unsafe trait` can have either form.
+- A reason has at least 20 characters. That refuses "ok" and "see above", and nothing more: whether the reason is true is decided in review.
+- `unsafe` inside a macro is refused, because the parser cannot see what it belongs to.

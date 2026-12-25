@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/santyxswc/splicefuzz"
+authors = ["Santiago Caicedo"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Error cases are documented with `@retval` tags instead of an `# Errors`
+# heading. See docs/adr/0008-documentation-tags-inside-rustdoc.md.
+missing_errors_doc = "allow"
+# It asks for backticks around every parameter name with an underscore, and the
+# same convention writes `@param name` without them.
+doc_markdown = "allow"
+
+# The dependency rule of docs/adr/0007 and 0010, checked by `cargo xtask layers`.
+# Every member of the workspace has an entry:
+#   layer       "pure": domain and logic, without operating system or I/O.
+#               "system": the only crate where unsafe code is allowed.
+#               "adapter": implements ports on top of "system" and std.
+#               "app": the facade and the command line.
+#               "tool": not shipped.
+#   depends-on  members it may depend on.
+#   external    third-party crates it may depend on directly.
+# Both lists are about normal and build dependencies.
+[workspace.metadata.layers.splicefuzz-core]
+layer = "pure"
+depends-on = []
+external = []
+
+[workspace.metadata.layers.xtask]
+layer = "tool"
+depends-on = []
+external = ["proc-macro2", "serde_json", "syn"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+overflow-checks = true
+strip = true

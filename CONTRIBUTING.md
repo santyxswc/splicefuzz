@@ -1,6 +1,6 @@
 # Contributing
 
-The project is at its start: the repository holds decisions and no code yet. This file grows with it: how to build and test is added together with the code it describes.
+The project is at its start: there is no fuzzer to run yet. This file grows with it: how to build and test is added together with the code it describes.
 
 ## Before writing code
 
@@ -20,7 +20,7 @@ Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](doc
 
 Code in every language uses the same tags. The full convention, with examples in Rust and in C, is in [ADR 0008](docs/adr/0008-documentation-tags-inside-rustdoc.md). In short:
 
-- Every code file starts with a block comment that has `@file`, `@brief`, `@author`, `@date`, `@since` and `@copyright`, and `@details` when there is something to add. Markdown, configuration and data files do not carry it.
+- Every code file starts with a block comment that has `@file`, `@brief`, `@author`, `@date`, `@since` and `@copyright`, and `@details` when there is something to add. GitHub workflows count as code. Markdown, configuration and data files do not carry it.
 - In Rust, items are documented in `///` comments that begin with `@brief`. Each tag is its own paragraph. There is one `@param` per parameter, without a direction in brackets, a `@return` when something is returned, and a `@retval` for each error a function can return.
 - In C, the tags are those of Doxygen, with `@param[in]` and `@param[out]`.
 - Comments and documents are written in English. `README.es.md` is the only translation, and a change to `README.md` updates both.
@@ -45,6 +45,31 @@ Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile o
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
+
+## Checks before a pull request
+
+CI runs these, and a pull request is merged only when they pass. Run them first:
+
+```sh
+./dev.sh fetch                                      # after a change in Cargo.lock
+./dev.sh cargo fmt --all --check
+./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
+./dev.sh cargo test --workspace --locked            # unit, integration and doc tests
+./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
+./dev.sh cargo xtask layers                         # which crate may depend on which
+./dev.sh cargo xtask doc-style                      # file headers and documentation tags
+./dev.sh cargo xtask unsafe-ledger --check          # docs/unsafe.md is up to date
+```
+
+The last three are the project's own, and [`docs/architecture.md`](docs/architecture.md) explains what they check. When unsafe code changes, `./dev.sh cargo xtask unsafe-ledger` writes `docs/unsafe.md` again; commit it with the change.
+
+A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.toml`. If its layer is `pure`, build it for a target without a standard library too:
+
+```sh
+./dev.sh cargo build --locked --target x86_64-unknown-none -p splicefuzz-core
+```
+
+CI also fails when the tests cover less than 95% of the lines of the crates that ship.
 
 ## Code from other fuzzers
 

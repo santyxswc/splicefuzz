@@ -1,0 +1,14 @@
+[package]
+name = "splicefuzz-core"
+description = "Domain types of the splicefuzz fuzzer, without operating system or I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["fuzzing", "no-std"]
+categories = ["no-std", "development-tools::testing"]
+
+[lints]
+workspace = true
