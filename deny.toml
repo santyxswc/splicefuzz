@@ -29,7 +29,14 @@ allow = [
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
-exceptions = []
+# The workspace of fuzz/ is checked with this file too, and only it has the
+# crate of the exception. An exception that nothing uses admits nothing.
+unused-license-exception = "allow"
+exceptions = [
+    # libFuzzer, a part of LLVM, is under the NCSA license. It is linked into
+    # the fuzz targets of fuzz/ and into nothing that is shipped.
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+]
 
 [bans]
 multiple-versions = "deny"

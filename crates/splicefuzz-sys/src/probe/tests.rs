@@ -45,3 +45,15 @@ fn a_kernel_without_landlock_is_told_from_a_refusal() {
     assert_eq!(answer(Errno::OPNOTSUPP).unwrap(), None);
     assert!(answer(Errno::PERM).is_err());
 }
+
+#[test]
+fn a_container_is_guessed_from_the_files_of_its_engine() {
+    let root = std::env::temp_dir().join(format!("container-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("run")).unwrap();
+    assert_eq!(container_sign_below(&root), None);
+    std::fs::write(root.join("run/.containerenv"), "").unwrap();
+    assert_eq!(container_sign_below(&root), Some("/run/.containerenv"));
+    std::fs::write(root.join(".dockerenv"), "").unwrap();
+    assert_eq!(container_sign_below(&root), Some("/.dockerenv"));
+    std::fs::remove_dir_all(root).unwrap();
+}

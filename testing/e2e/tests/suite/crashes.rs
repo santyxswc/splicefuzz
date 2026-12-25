@@ -111,11 +111,21 @@ fn the_results_of_one_run_do_not_reach_the_next() {
     let mut executor = ForkExec::new(command("echo-input", &[]), patient()).unwrap();
     assert_eq!(executor.diagnostics(), b"");
     assert_eq!(executor.last_sweep(), None);
+    assert_eq!(executor.last_pid(), None);
     assert_eq!(executor.run(b"first").unwrap().verdict, completed(5));
     assert_eq!(executor.diagnostics(), b"first");
     assert!(executor.last_sweep().unwrap().complete);
+    let first = executor.last_pid().unwrap();
     assert_eq!(executor.run(b"").unwrap().verdict, completed(0));
     assert_eq!(executor.diagnostics(), b"");
+    assert_ne!(executor.last_pid(), Some(first));
+}
+
+#[test]
+fn the_process_of_a_report_is_the_one_that_was_run() {
+    let (_, executor) = run(command("heap-overflow", &[]), patient(), b"");
+    let header = format!("=={}==ERROR:", executor.last_pid().unwrap());
+    assert!(text(&executor).contains(&header), "{header}");
 }
 
 #[test]

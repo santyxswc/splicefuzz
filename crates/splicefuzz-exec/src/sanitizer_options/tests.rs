@@ -12,7 +12,7 @@
 use super::*;
 
 const REQUIRED_ASAN: &str =
-    "abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=0";
+    "abort_on_error=1:halt_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=0";
 
 /// @brief Builds the options of AddressSanitizer without a symbolizer.
 fn asan_off(user: &str) -> Result<String, OptionsError> {
@@ -51,6 +51,7 @@ fn an_option_that_agrees_is_accepted_in_every_spelling() {
 fn an_option_that_contradicts_names_the_key_and_both_values() {
     for (user, key, given, required) in [
         ("abort_on_error=0", "abort_on_error", "0", "1"),
+        ("halt_on_error=0", "halt_on_error", "0", "1"),
         ("x=1 detect_leaks=\"1\"", "detect_leaks", "1", "0"),
         ("symbolize=1:symbolize=0", "symbolize", "1", "0"),
         ("symbolize=0:symbolize=1", "symbolize", "1", "0"),

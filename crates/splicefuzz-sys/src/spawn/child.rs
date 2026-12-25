@@ -201,8 +201,8 @@ impl Child {
             environment.push(CString::new(variable)?);
         }
         // A hard limit of 0 cannot be raised, and lowering is not needed.
-        let hard = rustix::process::getrlimit(Resource::Core).maximum;
-        let suppress = launch.core_dumps == CoreDumps::Suppress && hard != Some(0);
+        let suppress =
+            launch.core_dumps == CoreDumps::Suppress && !crate::probe::core_limit_is_zero();
         Ok(Self {
             parent,
             core_limit: suppress.then_some(NO_CORE_DUMP),
@@ -347,6 +347,7 @@ mod tests {
             args: vec!["a".into()],
             env: vec![("A".into(), "b".into())],
             stdin: None,
+            stdout: None,
             stderr: File::open("/dev/null").unwrap().into(),
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,

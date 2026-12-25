@@ -31,7 +31,7 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 19] = [
+const PROGRAMS: [(&str, &str, &[&str]); 23] = [
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -51,6 +51,20 @@ const PROGRAMS: [(&str, &str, &[&str]); 19] = [
     ("environment", "environment", &[]),
     ("limits", "limits", &[]),
     ("connect", "connect", &[]),
+    ("hostile-report", "hostile-report", &[]),
+    ("forged-report", "forged-report", &[]),
+    ("forged-report-asan", "forged-report", ASAN),
+    ("child-report", "child-report", &[]),
+];
+
+/// @brief Programs called `clang` for the tests of `doctor`: the directory of
+/// each one, and its text.
+const COMPILERS: [(&str, &str); 2] = [
+    (
+        "clang-hostile",
+        "printf '\\033[31mclang\\r\\342\\200\\256 99\\n'",
+    ),
+    ("clang-broken", "echo not this line; exit 7"),
 ];
 
 fn main() {
@@ -72,13 +86,20 @@ fn main() {
         assert!(status.success(), "{} failed on {source}.c", clang.display());
     }
 
-    // Two files that are not programs. They are written here and not by the
+    // Two files that are not programs, and two scripts. They are written here and not by the
     // tests, because a file that a process has open for writing cannot be
     // executed, and the tests of one process start others all the time.
     for (name, mode) in [("not-a-program", 0o755), ("not-executable", 0o644)] {
         let path = output.join(name);
         fs::write(&path, "exit 0\n").expect("OUT_DIR is writable");
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("the file is ours");
+    }
+    for (directory, text) in COMPILERS {
+        let directory = output.join(directory);
+        fs::create_dir_all(&directory).expect("OUT_DIR is writable");
+        let path = directory.join("clang");
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).expect("OUT_DIR is writable");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("the file is ours");
     }
 
     println!("cargo::rustc-env=SPLICEFUZZ_PROGRAMS={}", output.display());

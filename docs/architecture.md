@@ -7,14 +7,18 @@ This document describes the code that exists and the rules it is checked against
 | Crate | Layer | Contents |
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. The engine itself is planned |
-| [`splicefuzz-sys`](../crates/splicefuzz-sys) | `system` | Sealed memory files, starting and ending processes, and facts about the host |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. The loop of the fuzzer is planned |
+| [`splicefuzz-sys`](../crates/splicefuzz-sys) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
-| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor |
+| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
+| [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
+| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
-There is no command yet: only the tests run a target.
+The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill.
+
+There is no command that fuzzes yet.
 
 ## How a target is run
 
@@ -26,6 +30,8 @@ There is no command yet: only the tests run a target.
 4. The process executes the program itself, without `execvp`. That function gives a file that is not a program to a shell, whose exit code would look like a verdict.
 5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
 6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
+
+`repro` does this once. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
 A target that could not be started is an error and never a verdict. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
@@ -51,8 +57,6 @@ None of these exists yet. The version is the one of the plan in the [README](../
 
 | Crate | Layer | Planned for |
 | --- | --- | --- |
-| `splicefuzz` | `app` | v0.1.0 (phase 0) |
-| `splicefuzz-cli` | `app` | v0.1.0 (phase 0) |
 | `splicefuzz-mutators` | `pure` | v0.2.0 (phase 1) |
 | `splicefuzz-store` | `adapter` | v0.2.0 (phase 1) |
 | `splicefuzz-monitor` | `adapter` | v0.2.0 (phase 1) |

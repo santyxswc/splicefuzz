@@ -1,0 +1,142 @@
+/*
+ * @file doctor.rs
+ * @brief What `doctor` says here, and about a compiler that is not one.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What `doctor` says here, and about a compiler that is not one.
+
+use serde_json::Value;
+
+use crate::support::{parse, splicefuzz, stdout};
+
+/// @brief Runs `splicefuzz doctor --format json`.
+///
+/// @param path The variable `PATH`, or `None` for the one of the tests.
+///
+/// @return The object.
+fn doctor(path: Option<&str>) -> Value {
+    let mut command = splicefuzz();
+    command.args(["doctor", "--format", "json"]);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    parse(&stdout(&command.output().unwrap(), 0))
+}
+
+/// @brief Finds a check by its name.
+///
+/// @param report The output of `doctor`.
+///
+/// @param name The name.
+///
+/// @return The check.
+fn check<'a>(report: &'a Value, name: &str) -> &'a Value {
+    let checks = report["checks"].as_array().unwrap();
+    checks.iter().find(|check| check["name"] == name).unwrap()
+}
+
+#[test]
+fn every_check_has_a_known_status_and_says_what_it_means() {
+    let report = doctor(None);
+    assert_eq!(report["schema"], "splicefuzz.doctor/1");
+    let checks = report["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 17);
+    for check in checks {
+        let status = check["status"].as_str().unwrap();
+        assert!(["ok", "warning", "missing", "unknown"].contains(&status));
+        assert!(!check["value"].as_str().unwrap().is_empty(), "{check}");
+        assert!(check["note"].as_str().unwrap().ends_with('.'), "{check}");
+        assert_eq!(check.as_object().unwrap().len(), 4);
+    }
+    // The tests could not have run a target without these.
+    for name in ["kernel", "pidfd", "child_subreaper", "cpus"] {
+        assert_eq!(check(&report, name)["status"], "ok", "{name}");
+    }
+}
+
+#[test]
+fn the_compiler_of_the_tests_is_found_with_its_runtimes() {
+    // The build script of the test programs has used clang and both runtimes,
+    // but maybe not from PATH.
+    let path = std::env::var_os("PATH").unwrap();
+    if !std::env::split_paths(&path).any(|directory| directory.join("clang").is_file()) {
+        return;
+    }
+    let report = doctor(None);
+    let value = |name| check(&report, name)["value"].as_str().unwrap();
+    assert!(value("clang").contains("clang version"), "{report}");
+    assert!(
+        value("asan_runtime").contains("libclang_rt.asan"),
+        "{report}"
+    );
+    assert!(
+        value("ubsan_runtime").contains("libclang_rt.ubsan"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_host_without_tools_is_described_and_not_an_error() {
+    let report = doctor(Some("/nonexistent"));
+    for name in ["clang", "asan_runtime", "ubsan_runtime", "llvm_symbolizer"] {
+        assert_eq!(check(&report, name)["status"], "missing", "{name}");
+    }
+}
+
+#[test]
+fn what_a_compiler_prints_is_not_trusted() {
+    let directory = |name: &str| splicefuzz_e2e::program(name).to_str().unwrap().to_owned();
+    let hostile = directory("clang-hostile");
+    let report = doctor(Some(&hostile));
+    let clang = check(&report, "clang")["value"].as_str().unwrap();
+    assert!(
+        clang.starts_with(r"\x1b[31mclang\x0d\xe2\x80\xae 99 in /"),
+        "{clang}"
+    );
+    // Its answer is not the path of a file.
+    assert_eq!(check(&report, "asan_runtime")["status"], "missing");
+
+    let report = doctor(Some(&directory("clang-broken")));
+    for name in ["clang", "asan_runtime", "ubsan_runtime"] {
+        let check = check(&report, name);
+        assert_eq!(check["status"], "unknown");
+        let value = check["value"].as_str().unwrap();
+        assert!(value.ends_with(": it exited with 7"), "{value}");
+    }
+}
+
+#[test]
+fn namespaces_are_reported_as_the_environment_promises() {
+    // `./dev.sh` denies them and `./dev.sh userns` allows them. Whoever knows
+    // where the test runs says so in this variable, as CI does.
+    let expected = match std::env::var("SPLICEFUZZ_TEST_NAMESPACES").as_deref() {
+        Ok("available") => "ok",
+        Ok("denied") => "missing",
+        Ok(other) => panic!("SPLICEFUZZ_TEST_NAMESPACES is {other}"),
+        Err(_) => return,
+    };
+    let report = doctor(None);
+    for name in [
+        "namespace_user",
+        "namespace_user_pid",
+        "namespace_user_net",
+        "namespace_user_mount",
+    ] {
+        let check = check(&report, name);
+        assert_eq!(check["status"], expected, "{check}");
+        let note = check["note"].as_str().unwrap();
+        assert!(note.contains("the target is not confined yet"), "{note}");
+    }
+}
+
+#[test]
+fn the_text_has_two_lines_for_each_check() {
+    let output = splicefuzz().arg("doctor").output().unwrap();
+    let text = stdout(&output, 0);
+    assert_eq!(text.lines().count(), 34, "{text}");
+    assert!(text.starts_with("ok       kernel: "), "{text}");
+}

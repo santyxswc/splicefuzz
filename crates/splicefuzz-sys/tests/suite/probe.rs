@@ -27,6 +27,9 @@ fn every_fact_can_be_read() {
     probe::core_pattern().unwrap();
     probe::cpu_governor().unwrap();
     probe::memory_control().unwrap();
+    let release = probe::kernel_release().unwrap();
+    assert!(release.starts_with(|first: char| first.is_ascii_digit()));
+    assert!(!release.contains('\n'));
     assert_ne!(probe::landlock_abi().unwrap(), Some(0));
 }
 

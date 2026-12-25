@@ -8,7 +8,25 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 ## Estado
 
-**Aquí todavía no hay un fuzzer.** Hoy el repositorio contiene las decisiones de las que parte el proyecto, en [`docs/adr`](docs/adr/README.md), y las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md) (ambos en inglés). No hay nada que instalar ni que ejecutar. Todo lo que sigue describe el diseño y el plan.
+**Aquí todavía no hay un fuzzer.** No se ha publicado ninguna versión. Lo que funciona hoy, desde el código fuente:
+
+- `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer que haya dejado.
+- `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
+- El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
+
+El target todavía no se encierra: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Para probarlo solo hace falta Docker:
+
+```sh
+./dev.sh images stable
+./dev.sh fetch
+./dev.sh clang -g -fsanitize=address testing/programs/heap-overflow.c -o target/heap-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- repro --no-core README.md -- target/heap-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor
+```
+
+`repro` termina con 0 si la ejecución no es un hallazgo, 1 si el target falló o agotó el tiempo, 2 si se rechazaron los argumentos o la entrada, 3 si el target no se puede ejecutar, y 4 si falló el sistema o el veredicto no es de fiar. En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y un ejemplo de cada salida.
+
+Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md), y las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md) (ambos en inglés). Todo lo que sigue describe el diseño y el plan.
 
 | Versión | Qué está previsto que añada |
 | --- | --- |

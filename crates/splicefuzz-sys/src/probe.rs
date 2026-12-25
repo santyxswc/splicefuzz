@@ -16,9 +16,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStringExt as _;
+use std::path::Path;
 
 use rustix::io::Errno;
-use rustix::process::PidfdFlags;
+use rustix::process::{PidfdFlags, Resource};
 use splicefuzz_core::Signal;
 
 mod cgroup;
@@ -61,6 +62,57 @@ fn parse_core_pattern(bytes: &[u8]) -> CorePattern {
         [b'|', command @ ..] => CorePattern::Pipe(OsString::from_vec(command.to_vec())),
         pattern => CorePattern::File(OsString::from_vec(pattern.to_vec())),
     }
+}
+
+/// @brief Tells whether the hard limit of this process for core dumps is zero.
+///
+/// It cannot be raised then, not even to the 1 that the kernel takes as an order
+/// not to start the program that receives core dumps.
+///
+/// @return Whether it is.
+#[must_use]
+pub fn core_limit_is_zero() -> bool {
+    rustix::process::getrlimit(Resource::Core).maximum == Some(0)
+}
+
+/// @brief Reads the release of the kernel, such as `6.12.3-1-generic`.
+///
+/// @return The release.
+///
+/// @retval `Err(_)` `/proc` is not mounted or hides it.
+pub fn kernel_release() -> io::Result<String> {
+    fs::read_to_string("/proc/sys/kernel/osrelease").map(|text| text.trim_end().to_owned())
+}
+
+/// @brief Looks for a sign that this process runs in a container.
+///
+/// @return The sign, or `None` if there is none. Both are a guess: the kernel
+/// has no notion of a container, and anybody can create or remove the signs.
+#[must_use]
+pub fn container_sign() -> Option<&'static str> {
+    container_sign_below(Path::new("/"))
+}
+
+/// @brief Looks for the files that container engines leave.
+///
+/// @param root Root of the file system.
+///
+/// @return The first sign.
+fn container_sign_below(root: &Path) -> Option<&'static str> {
+    [
+        // Docker, and then Podman.
+        ("/.dockerenv", ".dockerenv"),
+        ("/run/.containerenv", "run/.containerenv"),
+        // systemd copies here what the engine told it.
+        ("/run/systemd/container", "run/systemd/container"),
+        // Kubernetes, whatever the engine is.
+        (
+            "/var/run/secrets/kubernetes.io",
+            "var/run/secrets/kubernetes.io",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(sign, path)| root.join(path).exists().then_some(sign))
 }
 
 /// @brief Reads how the frequency of the first processor is chosen.

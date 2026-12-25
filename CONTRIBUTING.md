@@ -44,6 +44,8 @@ Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile o
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
 
+A test that makes a target crash passes `--no-core`, or leaves the default of `ForkExec`. A container shares the setting for core dumps with its host, and the host would store the dump.
+
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
 ## Checks before a pull request
@@ -55,6 +57,8 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh cargo fmt --all --check
 ./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 ./dev.sh cargo test --workspace --locked            # unit, integration and doc tests
+./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available \
+    cargo nextest run --locked -p splicefuzz-sys -p splicefuzz-cli namespaces
 ./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags
@@ -87,7 +91,10 @@ The pure crates take no third-party dependency without a decision record.
 ./dev.sh cargo vet --locked             # every dependency is vetted
 ./dev.sh fetch --audits                 # refresh the imported audit sets
 ./dev.sh fetch --exempt                 # record an exemption for what no audit covers
+./dev.sh cargo deny --frozen --manifest-path fuzz/Cargo.toml check advisories licenses sources
 ```
+
+The last one is for the fuzz targets, a workspace of their own. It needs `./dev.sh fetch fuzz` first.
 
 ## Fuzzing
 

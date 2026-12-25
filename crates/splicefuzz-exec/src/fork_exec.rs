@@ -218,6 +218,8 @@ pub struct ForkExec {
     diagnostics: Vec<u8>,
     /// @brief What the last execution left behind.
     sweep: Option<Sweep>,
+    /// @brief The process of the last execution.
+    pid: Option<u32>,
 }
 
 impl ForkExec {
@@ -246,6 +248,7 @@ impl ForkExec {
             supervisor: Supervisor::install().map_err(during(Step::Supervise))?,
             diagnostics: Vec::new(),
             sweep: None,
+            pid: None,
         })
     }
 
@@ -257,6 +260,16 @@ impl ForkExec {
     #[must_use]
     pub fn last_sweep(&self) -> Option<Sweep> {
         self.sweep
+    }
+
+    /// @brief Tells which process the last execution was.
+    ///
+    /// @return Its PID, to compare with the one that a report claims. The
+    /// process has ended, so by now the number can belong to another one. `None`
+    /// if there was no run or the last one failed.
+    #[must_use]
+    pub fn last_pid(&self) -> Option<u32> {
+        self.pid
     }
 
     /// @brief Describes the start of the target on an input.
@@ -285,6 +298,7 @@ impl ForkExec {
             args: args.collect(),
             env: self.env.clone(),
             stdin,
+            stdout: None,
             stderr: capture.writer().map_err(during(Step::Capture))?,
             inherit,
             core_dumps: self.core_dumps,
@@ -304,20 +318,22 @@ impl Executor for ForkExec {
     fn run(&mut self, input: &[u8]) -> Result<Execution, ExecError> {
         self.diagnostics.clear();
         self.sweep = None;
+        self.pid = None;
 
         let sealed = SealedInput::new(input).map_err(during(Step::Input))?;
         let capture = CappedCapture::new(self.capture_capacity).map_err(during(Step::Capture))?;
         let launch = self.launch(&sealed, &capture)?;
 
         let start = Instant::now();
-        let ended = self
+        let running = self
             .supervisor
             .spawn(launch)
             .map_err(|source| ExecError::Start {
                 program: self.command.program.clone(),
                 source,
-            })?
-            .wait(self.timeout);
+            })?;
+        let pid = running.id();
+        let ended = running.wait(self.timeout);
         let elapsed = start.elapsed();
 
         // The sweep comes before any error is returned, and before the capture
@@ -331,6 +347,7 @@ impl Executor for ForkExec {
         let sweep = sweep.map_err(during(Step::Sweep))?;
         self.diagnostics = capture.contents().map_err(during(Step::Capture))?;
         self.sweep = Some(sweep);
+        self.pid = Some(pid);
         Ok(Execution { verdict, elapsed })
     }
 

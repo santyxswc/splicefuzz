@@ -22,6 +22,7 @@ fn sleeper() -> Running {
             args: vec!["1000".into()],
             env: Vec::new(),
             stdin: None,
+            stdout: None,
             stderr: File::create("/dev/null").unwrap().into(),
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,

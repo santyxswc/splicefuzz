@@ -18,6 +18,7 @@
 //! * [`spawn`]: starting a target, waiting for it with a deadline, and ending
 //!   everything that it left behind.
 //! * [`probe`]: what the kernel and the host offer.
+//! * [`file`](mod@file): reading a file that can be a trap, and finding a program.
 //!
 //! The target is hostile (ADR 0009). Everything that comes back from it is
 //! data without trust: its exit status, and the bytes of the capture.
@@ -26,6 +27,7 @@
 
 #![cfg(target_os = "linux")]
 
+pub mod file;
 pub mod memfd;
 pub mod probe;
 pub mod spawn;

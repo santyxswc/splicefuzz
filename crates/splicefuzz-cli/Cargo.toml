@@ -1,0 +1,33 @@
+[package]
+name = "splicefuzz-cli"
+description = "Command line of splicefuzz: runs a target once and says how it ended, and describes the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["fuzzing", "asan", "sanitizer", "linux"]
+categories = ["command-line-utilities", "development-tools::testing"]
+
+[[bin]]
+name = "splicefuzz"
+path = "src/main.rs"
+# The library is called splicefuzz too, and its documentation is the one that
+# belongs at that path.
+doc = false
+
+[dependencies]
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+splicefuzz = { path = "../splicefuzz", version = "0.1.0" }
+
+# The end-to-end tests of the command are in this package and not in
+# testing/e2e, because cargo tells only the tests of the same package where a
+# binary is (`CARGO_BIN_EXE_splicefuzz`), and builds it before they run. The
+# compiled test programs come from testing/e2e.
+[dev-dependencies]
+splicefuzz-e2e = { path = "../../testing/e2e" }
+
+[lints]
+workspace = true

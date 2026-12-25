@@ -15,12 +15,14 @@ on:
       - "crates/splicefuzz-triage/**"
       - "crates/splicefuzz-core/**"
       - "fuzz/**"
+      - "deny.toml"
       - ".github/workflows/fuzz.yml"
   pull_request:
     paths:
       - "crates/splicefuzz-triage/**"
       - "crates/splicefuzz-core/**"
       - "fuzz/**"
+      - "deny.toml"
       - ".github/workflows/fuzz.yml"
   schedule:
     - cron: "23 4 * * 1" # Mondays
@@ -71,6 +73,10 @@ jobs:
           ./dev.sh nightly sh -c 'cd fuzz && unset RUSTUP_TOOLCHAIN &&
           cargo fmt --check &&
           cargo clippy --target x86_64-unknown-linux-gnu --all-targets --locked -- -D warnings'
+      # Advisories, licenses and sources. The ban on C code does not apply
+      # here: libFuzzer is C++, and nothing of this workspace is shipped.
+      - name: Check the dependencies of the fuzz targets
+        run: ./dev.sh cargo deny --frozen --manifest-path fuzz/Cargo.toml check advisories licenses sources
       - name: Run the fuzz targets
         env:
           EVENT: ${{ github.event_name }}
