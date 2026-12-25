@@ -95,7 +95,7 @@ El encierro del target será defensa en profundidad, no una frontera demostrada.
 
 ## Contribuir y seguridad
 
-En [`CONTRIBUTING.md`](CONTRIBUTING.md) se explica cómo se hacen los cambios. Las vulnerabilidades se reportan en privado, como indica [`SECURITY.md`](SECURITY.md). Los cambios entre versiones están en [`CHANGELOG.md`](CHANGELOG.md). Los tres documentos están en inglés.
+Los errores, las preguntas y las propuestas van al [gestor de incidencias](https://github.com/santyxswc/splicefuzz/issues). En [`CONTRIBUTING.md`](CONTRIBUTING.md#reporting-bugs) se explica qué incluir en un reporte y cómo se hacen los cambios. Las vulnerabilidades se reportan en privado, como indica [`SECURITY.md`](SECURITY.md). Los cambios entre versiones están en [`CHANGELOG.md`](CHANGELOG.md). Los tres documentos están en inglés.
 
 ## Uso responsable
 
