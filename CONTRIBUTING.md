@@ -1,0 +1,38 @@
+# Contributing
+
+The project is at its start: the repository holds decisions and no code yet. This file grows with it: how to build and test is added together with the code it describes.
+
+## Before writing code
+
+Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](docs/adr/0001-scope-of-1-0.md), and the [threat model](docs/threat-model.md). A change that contradicts a decision starts with a new record, and it is better to open an issue first.
+
+## Commits and pull requests
+
+- Work on a branch and open a pull request against `main`. Nothing is pushed to `main` directly.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, ...), with the part of the project as scope when there is one: `core`, `proto`, `engine`, `mutators`, `sys`, `exec`, `triage`, `store`, `monitor`, `runtime`, `cli`, `bench` or `ci`. For example, `feat(core): derive one random stream per component`.
+- Pull requests are merged by squash, so the title of the pull request becomes the commit in `main` and follows the same format. Write it in the imperative, saying what the change does.
+- Sign your commits.
+- CI must be green before merging.
+- Keep a pull request focused on one change and include tests for it.
+- A design decision that changes gets a new [decision record](docs/adr/README.md) that supersedes the old one.
+
+## Documentation in the code
+
+Code in every language uses the same tags. The full convention, with examples in Rust and in C, is in [ADR 0008](docs/adr/0008-documentation-tags-inside-rustdoc.md). In short:
+
+- Every code file starts with a block comment that has `@file`, `@brief`, `@author`, `@date`, `@since` and `@copyright`, and `@details` when there is something to add. Markdown, configuration and data files do not carry it.
+- In Rust, items are documented in `///` comments that begin with `@brief`. Each tag is its own paragraph. There is one `@param` per parameter, without a direction in brackets, a `@return` when something is returned, and a `@retval` for each error a function can return.
+- In C, the tags are those of Doxygen, with `@param[in]` and `@param[out]`.
+- Comments and documents are written in English. `README.es.md` is the only translation, and a change to `README.md` updates both.
+
+## Code from other fuzzers
+
+AFL++ is a design reference and not a source of code. Do not copy or translate code from it, whatever the license of the file, and say in the pull request when an idea comes from it or from another fuzzer. The reasons are in [ADR 0003](docs/adr/0003-aflpp-as-design-reference.md).
+
+## Targets, crashes and binaries
+
+- No compiled binary is committed. Test targets are kept as source and built when they are needed.
+- No source code of third-party targets is committed either.
+- An input that crashes third-party software does not enter this repository, an issue or a pull request before its maintainers have published a fix or agreed to disclose it. Report it to them first.
+
+Report security problems in splicefuzz privately, as described in [`SECURITY.md`](SECURITY.md).

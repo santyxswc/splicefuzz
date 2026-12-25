@@ -1,0 +1,103 @@
+# Threat model
+
+splicefuzz runs a program with memory errors, on purpose, millions of times, with random inputs, and reads what that program writes. The target is treated as compromised in every execution, because that is the condition the fuzzer looks for. This document says what is protected, from whom, and with which controls.
+
+**Nothing described here is implemented yet.** The repository holds decisions and no fuzzer. Every control and every test in this document is planned, and the last column of the table says when each one arrives.
+
+## What is protected
+
+* **The host:** its files, its network, its processes, its memory and its disk.
+* **The secrets of the user:** keys in the home directory, tokens in the environment, and local services that trust whoever can connect to them.
+* **The campaign:** the fuzzer keeps running, and its corpus, its findings and its checkpoints stay intact, whatever the target does.
+* **The honesty of the result:** a verdict comes from what happened, and a failure of the infrastructure is never presented as a result of the target.
+* **The terminal and the tools that read the reports:** text from the target is shown as text and never interpreted.
+* **Findings that are not fixed yet:** a reproducer for a bug in someone's software is not published by accident.
+* **The released artifacts:** what a user downloads is what the source produces.
+
+## Who the attacker is
+
+The target, after an input has corrupted it. It can execute any instruction with the permissions of its process: call the kernel, create processes, send signals, write to every descriptor and every shared page it has, and print anything. It is assumed to know the source code of splicefuzz. Most of the time there is no intention behind it, and the controls do not depend on that.
+
+A second attacker supplies files: a seed corpus, a dictionary, or a corpus restored from a cache.
+
+A third one, considered only in the last row of the table, controls a dependency of the project or alters a release.
+
+The user is trusted, and so are the command line arguments, the build of the target, the compiler, the host kernel and the hardware. Compiling a target executes its build scripts with the permissions of the user, and splicefuzz does not protect against that.
+
+## Trust boundaries
+
+The fuzzer is divided into three processes with different permissions. [ADR 0009](adr/0009-target-is-hostile.md) gives the reasons.
+
+| Process | What it may do | What it reads |
+| --- | --- | --- |
+| Auxiliary process | Create launchers, with their namespaces and mounts | Requests from the engine, and nothing from the target |
+| Engine | Write in its own directories. It confines itself with Landlock after opening them | Everything the target produces |
+| Target, under a launcher that is process 1 of its namespace | As little as the host allows to enforce | The input |
+
+| Boundary | What crosses it | Rule |
+| --- | --- | --- |
+| Target to engine, through the control channel | Messages of the runtime | Fixed size, checked against the state of the session, with a deadline. A violation is a typed error |
+| Target to engine, through the shared map | Coverage counts | Bytes without trust. They are copied, and the engine judges the copy |
+| Target to engine, through its output | Text, including sanitizer reports | Goes to a file with a maximum size, and is parsed by code without access to the host |
+| Engine to target | The input | The target can only read it. What is stored comes from the private copy of the engine |
+| Engine to auxiliary process | Requests for a new forkserver | A small set of requests. No text or path from the target travels in them |
+| Files to engine | Seeds, dictionaries, cached corpus | Regular files only, with a maximum size, without following links |
+| Engine to terminal and reports | Strings from the target | Escaped for the terminal and for Markdown, serialized for JSON and SARIF |
+| Target to host kernel | System calls | Reduced by the layers of confinement that the host offers |
+
+## Threats and controls
+
+The project advances in phases, and each phase ends in a release: phase 0 in v0.1.0, phase 1 in v0.2.0, and so on until phase 8 in v0.9.0. Phase 9 ends in v1.0.0. When a row names several phases, the control arrives in parts. Until the phase in the last column is released, the threat has no control.
+
+| # | Threat | Control | How it will be tested | Planned |
+| --- | --- | --- | --- | --- |
+| 1 | The target writes or deletes files outside its directory, like an extractor that follows a `../` | Its own working directory in a tmpfs with a maximum size; Landlock without permission to write outside it | A target that writes to `../canary` and to the home directory: the canary is intact and the target gets the error | control and test: phase 7 |
+| 2 | The target opens network connections | A network namespace without interfaces. Where it cannot be created, Landlock denies TCP and UDP, and raw sockets remain as a declared gap | A target that connects to a local port of the host and to an external address, over TCP and UDP: every attempt fails | control and test: phase 7 |
+| 3 | The target talks to a local service through a Unix socket, such as `docker.sock` or D-Bus | `/run` hidden in the mount namespace; Landlock without Unix sockets by path, where its ABI supports it; abstract sockets are cut by the network namespace | A target that connects to a witness socket in `/run` and to an abstract one: both fail | control and test: phase 7 |
+| 4 | The target reads secrets: keys in the home directory, or tokens in the environment, such as `GITHUB_TOKEN` in a CI runner | An empty environment, except for what the user passes; the home directory hidden in the mount namespace; Landlock with a list of what can be read | A target that looks for a key in `~/.ssh` and a token in the environment, and copies them to its output: it finds neither, and neither the output nor the corpus contains them | control: phase 0 (environment), phase 7 (files); test: phase 7 |
+| 5 | The target leaves processes alive: grandchildren, daemons, new sessions | A PID namespace whose process 1 is an own launcher. Killing the launcher ends everything the target created, and that is done after each timeout and after a number of executions. Without the namespace: a process group and a subreaper, with the gap documented | A target that forks twice and calls `setsid`: after the timeout no process with its mark is left | control: phase 0 (process group and subreaper), phase 7 (namespace); test: phase 1, and again in phase 7 |
+| 6 | The fuzzer dies and the target stays alive | The auxiliary process ends when its socket with the engine closes. The launcher dies with the auxiliary process (`PR_SET_PDEATHSIG`), and its whole namespace dies with it | Chaos tests: after each SIGKILL to the fuzzer no process with the mark of the target is left | control and test: phase 7 |
+| 7 | The target sends signals to the fuzzer or to the whole session, such as `kill(-1)` with a corrupted argument | Inside the PID namespace the target sees no process from outside; Landlock limits signals to its own domain. If it kills the forkserver, the input is stored as suspicious and confirmed in a clean process | A target that calls `kill(-1)` and one that kills its parent, the forkserver: the fuzzer and a witness process outside stay alive, the input is stored and the campaign continues | control: phase 3 (death of the forkserver), phase 7 (signals); test: phases 3 and 7 |
+| 8 | The target exhausts memory, disk or processes | Limits on file size and core dumps; a maximum for a single allocation in the sanitizer; a cgroup for resident memory when one is delegated, and otherwise supervision from the launcher, with the gap declared; a tmpfs with a maximum size; a maximum number of processes in the namespace | A target that allocates a terabyte, one that writes 10 GB and a fork bomb: typed result, with the memory and the disk of the host below the limit | control: phase 1 (file size and core limits), phase 7 (the rest); test: phase 7 |
+| 9 | The target attacks the channel: it truncates the map, lies about its size, sends partial messages, repeats an old answer or does not answer | The map is a sealed memfd; the fuzzer fixes its size after a greeting with a maximum; messages have a fixed size and carry the iteration and the generation; every wait has a deadline | One hostile target for each violation: typed error, without a panic, a hang or a SIGBUS | control: phase 2 (sealed map), phase 3 (protocol); test: phase 3 |
+| 10 | A process of the target writes to the map while the engine judges it | The shared map is not exposed as a reference. It is copied, and the engine judges the copy. Its content is bytes without trust | A target with a thread that keeps writing to the map after it answers: the campaign continues without a panic. Miri checks the type that wraps the map on a simulated one | control: phase 2; test: phase 2 (Miri), phase 3 (hostile target) |
+| 11 | The target floods its output | Standard error goes to a file with a maximum size, later inside the tmpfs. Nothing from the target is read through a pipe that has to be drained | A target that writes to its standard error without end: the maximum stops it, and the verdict is not a timeout | control: phase 0 (file with a maximum), phase 7 (tmpfs); test: phase 1 |
+| 12 | A sanitizer report or an output with hostile content: escape sequences, enormous size, false frames, Markdown or HTML | A strict parser with limits; signatures use only parsed frames; escaping at each destination (terminal and Markdown); JSON and SARIF through a serializer | A target that prints a forged ASan report: it appears escaped in the terminal and in the report, and the SARIF validates against its schema | control: phase 0 (ASan parser and terminal), phase 6 (other parsers and reports); test: phase 0 (mutated reports), phase 6 (forged report) |
+| 13 | The tool sends data to the network without being asked: the symbolizer queries a debuginfod server | The symbolizer runs with `DEBUGINFOD_URLS` empty and without network. splicefuzz opens no connection of its own | Triage with a witness server in `DEBUGINFOD_URLS`: it receives no request | control: phase 6 (empty variable), phase 7 (no network); test: phase 6 |
+| 14 | Seeds, dictionaries or a restored corpus with traps: symbolic links, FIFOs, enormous files, names with `../` | Opening with `O_NOFOLLOW` and `O_NONBLOCK`, a check that the file is regular, maximum sizes; the fuzzer generates the names of its output files | A corpus with a link to `/etc/passwd`, a FIFO and a sparse file of 10 GB: they are rejected with a reason and the campaign continues | control and test: phase 1 (seeds and corpus), phase 4 (dictionaries) |
+| 15 | The output directory already exists, or a path in it is a link | Creation with `O_EXCL` and `O_NOFOLLOW`, mode 0600; crash files are not executable | Checks of the mode, of an existing destination and of a symbolic link | control and test: phase 1 |
+| 16 | An error in the fuzzer itself that the output of the target exploits | `unsafe` only in `splicefuzz-sys`, with a ledger; parsers without the standard library and fuzzed; the engine confines itself with Landlock after opening its directories, and another process starts the target | With the engine confined, a test tries to write outside the output directory, to connect over TCP and to mount, and the kernel denies it. Another one restarts the forkserver a thousand times with the engine confined | control: phase 0 (`unsafe` rule and fuzzed report parser), phase 3 (fuzzed protocol decoder), phase 7 (confinement of the engine); test: phase 7 |
+| 17 | A pipeline publishes the reproducer of a bug that is not fixed | In the GitHub action, uploading reproducers is off by default; findings in third-party software live outside the repository | A test of the action with its default configuration: it uploads no artifact. A CI job that fails if a file that looks like a reproducer appears outside `targets/` | control and test: phase 3 (repository check), phase 9 (action) |
+| 18 | A compromised dependency or release | Admission rules for dependencies; releases with signed provenance; the action verifies the binary before using it | Checks of advisories, licenses, sources and audits in CI; verification of each release after it is published; a test of the action with an altered binary, which has to fail | control and test: phase 0 (dependencies and releases), phase 9 (action) |
+
+The confinement arrives late in this list. Versions before v0.8.0 will rely on process groups, deadlines and limits. Until then, targets should only be fuzzed in a disposable virtual machine or container, without network access and without credentials.
+
+## What each host offers
+
+The layers depend on the kernel and on where the fuzzer runs. On the development machine, unprivileged user, network, PID and mount namespaces are available, and so is Landlock with ABI 11. The default seccomp profile of Docker allows Landlock since version 20.10.18 and does not allow unprivileged namespaces. What a container and a hosted CI runner allow in practice has not been tested, and will be in phase 0.
+
+`splicefuzz doctor` will list the layers that work on a host. The report of a campaign will record the ones that were active. With `--sandbox require` the fuzzer will refuse to run if one is missing.
+
+## What is not promised
+
+* **The confinement is defense in depth and not a proven boundary.** An error in the kernel crosses it.
+* **A target can use all the processor time it is given.** The limits bound memory, disk, processes and the time of each execution.
+* **A target can lie about its coverage.** It writes the map, so it can hide edges or invent them. The campaign then wastes time, and nothing else is at risk.
+* **Severity is a heuristic.** The class of a crash orders the work of triage. It does not prove that the crash can be exploited, or that it cannot.
+* **With `--sandbox off` no row about confinement applies.** The command line will say so when it starts.
+* **Without the PID namespace, a fast fork bomb can outrun the fuzzer.** Without a cgroup, resident memory is supervised and not enforced by the kernel.
+
+These are out of scope: side channels and hardware attacks, a malicious build of the target, a hostile local user with the same account, and attacks that need root.
+
+## What counts as a vulnerability
+
+A target, or any other hostile input, that breaks a row of the table in a released version whose controls for that row are in place:
+
+* writing outside the working directory, or reading what it was denied;
+* reaching the network or a local service;
+* leaving processes alive;
+* crashing, hanging or corrupting the fuzzer;
+* injecting control sequences into the terminal, or structure into a report;
+* escaping from the confinement in any other way.
+
+How to report one is described in [`SECURITY.md`](../SECURITY.md). The scope of 1.0 is in [ADR 0001](adr/0001-scope-of-1-0.md).
