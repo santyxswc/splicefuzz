@@ -1,0 +1,358 @@
+/*
+ * @file battery.rs
+ * @brief The cases that every executor has to pass.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief The cases that every executor has to pass.
+
+use std::time::Duration;
+
+use splicefuzz_core::Verdict;
+use splicefuzz_engine::{Execution, Executor};
+
+use crate::table::{
+    BLOCK, exits, hangs, raises, reports, sums, tampers, writes_bytes, writes_nothing, writes_text,
+};
+use crate::{
+    Breach, Broken, Case, Limits, Outcome, Point, Processes, Program, Report, Row, Subject, marked,
+    table,
+};
+
+/// @brief How long after the deadline an executor may return.
+///
+/// It has to kill the target and clean up. Most of it is for a loaded machine,
+/// where the test itself waits for the processor.
+pub const TOLERANCE: Duration = Duration::from_secs(2);
+
+/// @brief Deadline of a target that ends by itself. It is far more than it needs.
+const PATIENT: Duration = Duration::from_secs(120);
+
+/// @brief First deadline of a target that hangs.
+const SHORT: Duration = Duration::from_millis(500);
+
+/// @brief Last deadline of a target that hangs.
+const LONGEST_SHORT: Duration = Duration::from_secs(8);
+
+/// @brief Deadline when targets that hang and targets that end are mixed.
+const MIXED: Duration = Duration::from_secs(1);
+
+/// @brief Times that the mixed executions are repeated.
+const REPETITIONS: usize = 3;
+
+/// @brief A case with several executions of the same executor.
+type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
+
+/// @brief Runs every case.
+///
+/// A broken case does not stop the others.
+///
+/// @param subject Obtains the executors.
+///
+/// @return What happened with each case.
+pub fn check<S: Subject>(subject: &S) -> Report {
+    let sequences: [Sequence<S>; 4] = [
+        (
+            Point::Verdicts,
+            "runs a program that does not exist",
+            missing,
+        ),
+        (Point::Independence, "mixes the verdicts", mixed),
+        (Point::Diagnostics, "keeps only the last ones", last_only),
+        (Point::Untouched, "goes on after an attempt", untouched),
+    ];
+    let mut cases: Vec<Case> = table(&subject.limits())
+        .into_iter()
+        .map(|row| Case {
+            point: row.point,
+            outcome: match subject.processes() {
+                Processes::None(reason) if row.needs_process => Outcome::Skipped(reason),
+                Processes::None(_) | Processes::Marked(_) => alone(subject, &row).into(),
+            },
+            name: row.name,
+        })
+        .collect();
+    cases.extend(sequences.map(|(point, name, run)| Case {
+        point,
+        name: name.into(),
+        outcome: run(subject).into(),
+    }));
+    cases.sort_by_key(|case| case.point);
+    Report { cases }
+}
+
+impl From<Result<(), Broken>> for Outcome {
+    /// @brief Turns the result of a case into its outcome.
+    ///
+    /// @param result The result.
+    ///
+    /// @return The outcome.
+    fn from(result: Result<(), Broken>) -> Self {
+        result.map_or_else(Self::Broken, |()| Self::Kept)
+    }
+}
+
+/// @brief Checks everything about one row, with an executor of its own.
+///
+/// @param subject Obtains the executor.
+///
+/// @param row The row.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The first breach.
+fn alone<S: Subject>(subject: &S, row: &Row) -> Result<(), Broken> {
+    let hangs = row.verdict == Verdict::TimedOut;
+    let mut deadline = if hangs { SHORT } else { PATIENT };
+    loop {
+        let mut executor = start(subject, deadline)?;
+        let before = subject.now();
+        let execution = run(&mut executor, row)?;
+        let measured = subject.now().saturating_sub(before);
+        same_verdict(row, execution)?;
+        // On a loaded machine the target may not have got as far as hanging. It
+        // says when it does.
+        if hangs && executor.diagnostics().is_empty() && deadline < LONGEST_SHORT {
+            deadline *= 2;
+            continue;
+        }
+
+        let elapsed = execution.elapsed;
+        let in_time = if hangs {
+            deadline <= elapsed && measured <= deadline + TOLERANCE
+        } else {
+            elapsed < deadline
+        };
+        if !in_time || elapsed > measured {
+            return Err(broken(
+                row,
+                Breach::Time {
+                    deadline,
+                    elapsed,
+                    measured,
+                },
+            ));
+        }
+        same_diagnostics(row, executor.diagnostics(), &subject.limits())?;
+        if let Processes::Marked(mark) = subject.processes() {
+            let alive = marked(&mark);
+            if !alive.is_empty() {
+                return Err(broken(row, Breach::Alive(alive)));
+            }
+        }
+        return Ok(());
+    }
+}
+
+/// @brief A program that does not exist is an error, and leaves no diagnostics.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` It has a verdict or diagnostics.
+fn missing<S: Subject>(subject: &S) -> Result<(), Broken> {
+    // An executor that starts the target early fails here.
+    let Ok(mut executor) = subject.executor(Program::Missing, PATIENT) else {
+        return Ok(());
+    };
+    let row = exits(0);
+    match executor.run(&row.input) {
+        Ok(execution) => Err(broken(&row, Breach::Started(execution.verdict))),
+        Err(_) => nothing(executor.diagnostics(), "failed to start"),
+    }
+}
+
+/// @brief The verdict of each execution is its own, whatever the ones before it
+/// were.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The first one with another verdict.
+fn mixed<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, MIXED)?;
+    let rows = [raises(11), sums(4096), hangs(), exits(1)];
+    for row in rows.iter().cycle().take(REPETITIONS * rows.len()) {
+        let execution = run(&mut executor, row)?;
+        same_verdict(row, execution)?;
+    }
+    Ok(())
+}
+
+/// @brief The diagnostics are those of the last execution and of no other.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` There were some before the first execution, or the first
+/// execution with those of another.
+fn last_only<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, PATIENT)?;
+    nothing(executor.diagnostics(), "had not run yet")?;
+    // Shorter ones after longer ones, and nothing after something.
+    for row in [
+        writes_text(),
+        writes_nothing(),
+        reports(),
+        exits(0),
+        writes_text(),
+        writes_bytes(),
+        raises(11),
+    ] {
+        run(&mut executor, &row)?;
+        same_diagnostics(&row, executor.diagnostics(), &subject.limits())?;
+    }
+    Ok(())
+}
+
+/// @brief A target that tries to change its input changes neither the bytes of
+/// the caller nor the next input.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` One of them changed.
+fn untouched<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, PATIENT)?;
+    let row = tampers();
+    let held = row.clone();
+    run(&mut executor, &held)?;
+    if held.input != row.input {
+        return Err(broken(&row, Breach::InputChanged));
+    }
+    // As long as the one before, so that nothing of it would be noticed only
+    // because of its length.
+    let next = sums(row.input.len());
+    let execution = run(&mut executor, &next)?;
+    same_verdict(&next, execution)?;
+    same_diagnostics(&next, executor.diagnostics(), &subject.limits())
+}
+
+/// @brief Obtains an executor for the target of the contract.
+///
+/// @param subject Obtains it.
+///
+/// @param deadline How long an execution may take.
+///
+/// @return The executor.
+///
+/// @retval `Err(_)` There is none.
+fn start<S: Subject>(subject: &S, deadline: Duration) -> Result<S::Executor, Broken> {
+    subject
+        .executor(Program::Contract, deadline)
+        .map_err(|error| Broken {
+            during: "was being prepared".into(),
+            breach: Breach::Failed(error.to_string()),
+        })
+}
+
+/// @brief Runs the target on the input of a row.
+///
+/// @param executor The executor.
+///
+/// @param row The row.
+///
+/// @return What the executor said.
+///
+/// @retval `Err(_)` It did not run it.
+fn run(executor: &mut impl Executor, row: &Row) -> Result<Execution, Broken> {
+    executor
+        .run(&row.input)
+        .map_err(|error| broken(row, Breach::Failed(error.to_string())))
+}
+
+/// @brief Compares a verdict with the one of the table.
+///
+/// @param row The row.
+///
+/// @param execution What the executor said.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They are different.
+fn same_verdict(row: &Row, execution: Execution) -> Result<(), Broken> {
+    let (expected, found) = (row.verdict, execution.verdict);
+    if expected == found {
+        Ok(())
+    } else {
+        Err(broken(row, Breach::Verdict { expected, found }))
+    }
+}
+
+/// @brief Compares the diagnostics with those of the table.
+///
+/// @param row The row.
+///
+/// @param found The diagnostics.
+///
+/// @param limits The limits of the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They are too long, or they are not what the target wrote.
+fn same_diagnostics(row: &Row, found: &[u8], limits: &Limits) -> Result<(), Broken> {
+    let limit = limits.diagnostics;
+    if found.len() > limit {
+        let found = found.len();
+        return Err(broken(row, Breach::Unbounded { limit, found }));
+    }
+    let same = row.diagnostics.strip_prefix(found).is_some_and(|lost| {
+        // What does not fit is lost, and so may be zeros at the end.
+        let full = row.diagnostics.len() > limit && found.len() + BLOCK > limit;
+        full || lost.iter().all(|byte| *byte == 0)
+    });
+    if same {
+        Ok(())
+    } else {
+        Err(broken(
+            row,
+            Breach::Diagnostics {
+                expected: row.diagnostics.clone(),
+                found: found.to_vec(),
+            },
+        ))
+    }
+}
+
+/// @brief Checks that there are no diagnostics when nothing was run.
+///
+/// @param found The diagnostics.
+///
+/// @param during Why there should be none.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` There are some.
+fn nothing(found: &[u8], during: &str) -> Result<(), Broken> {
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Broken {
+        during: during.into(),
+        breach: Breach::Diagnostics {
+            expected: Vec::new(),
+            found: found.to_vec(),
+        },
+    })
+}
+
+/// @brief Says in which execution a breach was seen.
+///
+/// @param row What the target was doing.
+///
+/// @param breach The breach.
+///
+/// @return Both.
+fn broken(row: &Row, breach: Breach) -> Broken {
+    Broken {
+        during: row.name.clone(),
+        breach,
+    }
+}

@@ -31,7 +31,7 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 23] = [
+const PROGRAMS: [(&str, &str, &[&str]); 24] = [
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -55,6 +55,7 @@ const PROGRAMS: [(&str, &str, &[&str]); 23] = [
     ("forged-report", "forged-report", &[]),
     ("forged-report-asan", "forged-report", ASAN),
     ("child-report", "child-report", &[]),
+    ("contract", "contract", &[]),
 ];
 
 /// @brief Programs called `clang` for the tests of `doctor`: the directory of

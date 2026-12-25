@@ -206,6 +206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "splicefuzz-contract"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-core",
+ "splicefuzz-engine",
+ "splicefuzz-synthetic",
+]
+
+[[package]]
 name = "splicefuzz-core"
 version = "0.1.0"
 dependencies = [
@@ -217,6 +226,7 @@ name = "splicefuzz-e2e"
 version = "0.1.0"
 dependencies = [
  "splicefuzz",
+ "splicefuzz-contract",
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-exec",

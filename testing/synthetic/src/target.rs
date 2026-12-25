@@ -26,12 +26,26 @@ struct Rule {
     verdict: Verdict,
 }
 
+/// @brief What a [`SyntheticTarget`] does with one input.
+#[derive(Debug, Clone)]
+struct Answer {
+    /// @brief The input.
+    input: Vec<u8>,
+    /// @brief How the execution ends.
+    verdict: Verdict,
+    /// @brief What the target writes.
+    diagnostics: Vec<u8>,
+}
+
 /// @brief A target that is a table: the first condition that an input satisfies
 /// decides the verdict.
 ///
 /// An input that satisfies none completes with exit code 0. The diagnostics are
 /// a text that names the number of the call and the verdict, or nothing if the
 /// target completed.
+///
+/// [`SyntheticTarget::answers`] says what happens with one exact input, and its
+/// diagnostics. It comes before every condition.
 ///
 /// @example
 ///
@@ -53,12 +67,18 @@ struct Rule {
 pub struct SyntheticTarget {
     /// @brief The table.
     rules: Vec<Rule>,
+    /// @brief The inputs with an answer of their own.
+    answers: Vec<Answer>,
     /// @brief The calls so far.
     calls: Calls,
     /// @brief The clock that an execution advances, and by how much.
     time: Option<(ManualClock, Duration)>,
+    /// @brief The clock that a timeout advances, and by how much.
+    deadline: Option<(ManualClock, Duration)>,
+    /// @brief Most bytes of diagnostics that are kept, if there is a limit.
+    capacity: Option<usize>,
     /// @brief What the last execution left.
-    diagnostics: String,
+    diagnostics: Vec<u8>,
 }
 
 impl SyntheticTarget {
@@ -95,6 +115,66 @@ impl SyntheticTarget {
     #[must_use]
     pub fn times_out(self, condition: fn(&[u8]) -> bool) -> Self {
         self.rule(condition, Verdict::TimedOut)
+    }
+
+    /// @brief Adds a condition with which the target completes.
+    ///
+    /// @param exit_code The code.
+    ///
+    /// @param condition Tells whether an input makes it exit with it.
+    ///
+    /// @return The target with one more row.
+    #[must_use]
+    pub fn completes(self, exit_code: u8, condition: fn(&[u8]) -> bool) -> Self {
+        self.rule(condition, Verdict::Completed { exit_code })
+    }
+
+    /// @brief Says what the target does with one input.
+    ///
+    /// @param input The input.
+    ///
+    /// @param verdict How the execution ends.
+    ///
+    /// @param diagnostics What the target writes.
+    ///
+    /// @return The target with one more answer.
+    #[must_use]
+    pub fn answers(
+        mut self,
+        input: impl Into<Vec<u8>>,
+        verdict: Verdict,
+        diagnostics: impl Into<Vec<u8>>,
+    ) -> Self {
+        self.answers.push(Answer {
+            input: input.into(),
+            verdict,
+            diagnostics: diagnostics.into(),
+        });
+        self
+    }
+
+    /// @brief Limits the diagnostics, as an executor does.
+    ///
+    /// @param capacity Most bytes that are kept.
+    ///
+    /// @return The target.
+    #[must_use]
+    pub fn keeps(mut self, capacity: usize) -> Self {
+        self.capacity = Some(capacity);
+        self
+    }
+
+    /// @brief Makes each timeout take time.
+    ///
+    /// @param clock The clock that it advances.
+    ///
+    /// @param deadline How long an execution that times out takes.
+    ///
+    /// @return The target.
+    #[must_use]
+    pub fn waits(mut self, clock: &ManualClock, deadline: Duration) -> Self {
+        self.deadline = Some((clock.clone(), deadline));
+        self
     }
 
     /// @brief Makes one call fail, as if the target could not be started.
@@ -149,24 +229,41 @@ impl Executor for SyntheticTarget {
     ///
     /// @param input The input.
     ///
-    /// @return The verdict, and the time that was set for an execution.
+    /// @return The verdict, and the time that was set for an execution and for a
+    /// timeout.
     ///
     /// @retval `Err(Injected)` It is the call that has to fail.
     fn run(&mut self, input: &[u8]) -> Result<Execution, Injected> {
         self.diagnostics.clear();
         self.calls.next()?;
-        let verdict = self
-            .rules
-            .iter()
-            .find(|rule| (rule.condition)(input))
-            .map_or(Verdict::Completed { exit_code: 0 }, |rule| rule.verdict);
-        if verdict.is_finding() {
-            self.diagnostics = format!("call {}: {verdict:?}", self.calls.count);
+        let verdict = if let Some(answer) = self.answers.iter().find(|row| row.input == input) {
+            self.diagnostics.extend_from_slice(&answer.diagnostics);
+            answer.verdict
+        } else {
+            let verdict = self
+                .rules
+                .iter()
+                .find(|rule| (rule.condition)(input))
+                .map_or(Verdict::Completed { exit_code: 0 }, |rule| rule.verdict);
+            if verdict.is_finding() {
+                self.diagnostics = format!("call {}: {verdict:?}", self.calls.count).into_bytes();
+            }
+            verdict
+        };
+        if let Some(capacity) = self.capacity {
+            self.diagnostics.truncate(capacity);
         }
-        let elapsed = self.time.as_ref().map_or(Duration::ZERO, |(clock, each)| {
-            clock.advance(*each);
-            *each
-        });
+        let times = [
+            self.time.as_ref(),
+            self.deadline
+                .as_ref()
+                .filter(|_| verdict == Verdict::TimedOut),
+        ];
+        let mut elapsed = Duration::ZERO;
+        for (clock, time) in times.into_iter().flatten() {
+            clock.advance(*time);
+            elapsed += *time;
+        }
         Ok(Execution { verdict, elapsed })
     }
 
@@ -174,6 +271,6 @@ impl Executor for SyntheticTarget {
     ///
     /// @return The text.
     fn diagnostics(&self) -> &[u8] {
-        self.diagnostics.as_bytes()
+        &self.diagnostics
     }
 }

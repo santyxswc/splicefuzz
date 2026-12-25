@@ -16,6 +16,7 @@ splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
 
 [dev-dependencies]
 splicefuzz = { path = "../../crates/splicefuzz" }
+splicefuzz-contract = { path = "../contract" }
 
 [lints]
 workspace = true
