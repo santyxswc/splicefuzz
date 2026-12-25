@@ -1,5 +1,5 @@
 [package]
-name = "splicefuzz-sys"
+name = "splicefuzz-os"
 description = "Linux processes, sealed memory files and host facts for the splicefuzz fuzzer"
 version.workspace = true
 edition.workspace = true

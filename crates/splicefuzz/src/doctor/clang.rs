@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use splicefuzz_exec::{CoreDumps, SpawnError};
-use splicefuzz_sys::file::find_program;
-use splicefuzz_sys::memfd::CappedCapture;
-use splicefuzz_sys::spawn::{Exit, Launch, Supervisor};
+use splicefuzz_os::file::find_program;
+use splicefuzz_os::memfd::CappedCapture;
+use splicefuzz_os::spawn::{Exit, Launch, Supervisor};
 
 use super::{Check, Status};
 

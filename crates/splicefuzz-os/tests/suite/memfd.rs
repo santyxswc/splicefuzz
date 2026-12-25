@@ -13,7 +13,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::AsRawFd as _;
 
-use splicefuzz_sys::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 
 const EPERM: Option<i32> = Some(1);
 

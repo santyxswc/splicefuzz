@@ -50,7 +50,7 @@ The auxiliary process is created before the engine confines itself. The engine a
 
 `--sandbox auto`, the default, uses the layers the host has and says which. `--sandbox require` refuses to run if one is missing. `--sandbox off` disables them with a warning.
 
-**The copy.** The shared map is never exposed as `&[u8]`. `splicefuzz-sys` copies it to a private buffer, with reads that the compiler cannot assume to be stable, in the same pass that clears it. The engine judges the copy. What is saved to disk comes from the fuzzer's private copy of the input, and never from memory the target could touch.
+**The copy.** The shared map is never exposed as `&[u8]`. `splicefuzz-os` copies it to a private buffer, with reads that the compiler cannot assume to be stable, in the same pass that clears it. The engine judges the copy. What is saved to disk comes from the fuzzer's private copy of the input, and never from memory the target could touch.
 
 **The channel.** Every message is untrusted. Messages have a fixed size and carry the iteration and the generation of the child, so that a late answer cannot validate another execution. Every wait has a deadline.
 

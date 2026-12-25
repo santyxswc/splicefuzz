@@ -14,7 +14,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{self, PathBuf};
 
 use splicefuzz_exec::Arg;
-use splicefuzz_sys::file::find_program;
+use splicefuzz_os::file::find_program;
 
 use crate::Error;
 

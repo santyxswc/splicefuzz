@@ -231,8 +231,8 @@ impl Supervisor {
     /// ```
     /// use std::time::Duration;
     ///
-    /// use splicefuzz_sys::memfd::CappedCapture;
-    /// use splicefuzz_sys::spawn::{CoreDumps, Exit, Launch, Supervisor};
+    /// use splicefuzz_os::memfd::CappedCapture;
+    /// use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Supervisor};
     ///
     /// let capture = CappedCapture::new(4096)?;
     /// let supervisor = Supervisor::install()?;

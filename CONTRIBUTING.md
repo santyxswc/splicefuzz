@@ -59,7 +59,7 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 ./dev.sh cargo test --workspace --locked            # unit, integration and doc tests
 ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available \
-    cargo nextest run --locked -p splicefuzz-sys -p splicefuzz-cli namespaces
+    cargo nextest run --locked -p splicefuzz-os -p splicefuzz-cli namespaces
 ./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags

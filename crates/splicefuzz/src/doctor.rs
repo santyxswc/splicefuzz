@@ -15,8 +15,8 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use splicefuzz_core::Escaped;
-use splicefuzz_sys::file::find_program;
-use splicefuzz_sys::probe::{self, Access, CorePattern, MemoryControl, Namespaces};
+use splicefuzz_os::file::find_program;
+use splicefuzz_os::probe::{self, Access, CorePattern, MemoryControl, Namespaces};
 
 mod clang;
 

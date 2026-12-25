@@ -16,7 +16,7 @@ use std::time::Duration;
 use splicefuzz_engine::{ReportOutcome, Reproduction};
 use splicefuzz_exec::sanitizer_options::Symbolize;
 use splicefuzz_exec::{CoreDumps, ForkExec, SanitizerPolicy, Settings, TargetCommand};
-use splicefuzz_sys::file::{find_program, read_regular};
+use splicefuzz_os::file::{find_program, read_regular};
 use splicefuzz_triage::Limits;
 
 use crate::{Error, target};

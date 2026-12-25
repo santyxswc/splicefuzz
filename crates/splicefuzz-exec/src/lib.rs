@@ -18,4 +18,4 @@ mod fork_exec;
 pub mod sanitizer_options;
 
 pub use fork_exec::{Arg, ExecError, ForkExec, SanitizerPolicy, Settings, Step, TargetCommand};
-pub use splicefuzz_sys::spawn::{CoreDumps, Protection, SpawnError, Sweep};
+pub use splicefuzz_os::spawn::{CoreDumps, Protection, SpawnError, Sweep};

@@ -250,7 +250,7 @@ const SIGNALS: [&str; 31] = [
 ///
 /// ```
 /// use splicefuzz_core::Signal;
-/// use splicefuzz_sys::probe::signal_name;
+/// use splicefuzz_os::probe::signal_name;
 ///
 /// assert_eq!(Signal::new(6).and_then(signal_name), Some("SIGABRT"));
 /// assert_eq!(Signal::new(34).and_then(signal_name), None);

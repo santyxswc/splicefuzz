@@ -12,8 +12,8 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use splicefuzz_sys::memfd::CappedCapture;
-use splicefuzz_sys::spawn::{CoreDumps, Launch, Supervisor};
+use splicefuzz_os::memfd::CappedCapture;
+use splicefuzz_os::spawn::{CoreDumps, Launch, Supervisor};
 
 /// @brief Longer than any script needs, also on a loaded machine.
 pub const LONG: Duration = Duration::from_secs(60);

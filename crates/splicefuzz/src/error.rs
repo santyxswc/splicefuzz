@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use splicefuzz_core::Escaped;
 use splicefuzz_exec::{ExecError, SpawnError};
-use splicefuzz_sys::file::ReadError;
+use splicefuzz_os::file::ReadError;
 use thiserror::Error;
 
 /// @brief Longest path, in bytes, that a message repeats.

@@ -16,7 +16,7 @@ use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
-use splicefuzz_sys::file::{ReadError, find_program, read_regular};
+use splicefuzz_os::file::{ReadError, find_program, read_regular};
 
 /// @brief Creates an empty directory for one test.
 ///

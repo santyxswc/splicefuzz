@@ -10,9 +10,9 @@
 //! @brief Tests of the facts about the host.
 
 use splicefuzz_core::Signal;
-use splicefuzz_sys::memfd::CappedCapture;
-use splicefuzz_sys::probe::{self, Access, Namespaces};
-use splicefuzz_sys::spawn::Exit;
+use splicefuzz_os::memfd::CappedCapture;
+use splicefuzz_os::probe::{self, Access, Namespaces};
+use splicefuzz_os::spawn::Exit;
 
 use crate::support::{LONG, script, supervisor};
 
