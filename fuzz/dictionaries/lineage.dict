@@ -1,0 +1,38 @@
+# Words of the lineage record, from the grammar in
+# crates/splicefuzz-core/src/lineage.rs.
+
+# First two lines
+version="splicefuzz-lineage 1\x0a"
+seed="seed\x0a"
+parent="parent "
+
+# Operations
+flip_bit="\x0aflip-bit "
+xor_byte="\x0axor-byte "
+set_byte="\x0aset-byte "
+add="\x0aadd "
+set="\x0aset "
+delete="\x0adelete "
+insert_copy="\x0ainsert-copy "
+insert_run="\x0ainsert-run "
+overwrite_copy="\x0aoverwrite-copy "
+overwrite_run="\x0aoverwrite-run "
+
+# Layouts
+u8="u8 "
+u16le="u16le "
+u16be="u16be "
+u32le="u32le "
+u32be="u32be "
+u64le="u64le "
+u64be="u64be "
+
+# Ends of the types, and one more
+max_u8=" 255"
+over_u8=" 256"
+max_u16=" 65535"
+over_u16=" 65536"
+max_u32=" 4294967295"
+over_u32=" 4294967296"
+max_delta=" +127"
+min_delta=" -128"

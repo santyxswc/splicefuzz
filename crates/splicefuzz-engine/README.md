@@ -2,7 +2,7 @@
 
 The engine of [splicefuzz](https://github.com/santyxswc/splicefuzz), and the ports it works through. The engine decides what to run and what a result means. It knows no processes and never looks at a clock: what it needs from the outside, it asks for through a trait.
 
-**The loop of the fuzzer does not exist yet.** What exists is `Executor`, the port for running a target, and `repro`, which runs a target once and reads the sanitizer report it left. An executor does not have to start a process:
+**The loop of the fuzzer does not exist yet.** What exists is `Executor`, the port for running a target, `Mutator`, the port for changing an input, and `repro`, which runs a target once and reads the sanitizer report it left. An executor does not have to start a process:
 
 ```rust
 use core::convert::Infallible;

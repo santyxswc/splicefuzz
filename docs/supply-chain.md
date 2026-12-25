@@ -78,7 +78,7 @@ A third-party crate enters `Cargo.lock` only through a pull request, and the job
 1. **It is at least a week old.** `.cargo/config.toml` makes cargo ignore younger versions when it resolves, and Dependabot waits the same time before it proposes one. A version that is withdrawn in its first days is never picked up.
 2. **It follows the rules of `deny.toml`.** `cargo deny` checks that it has a permissive license from a list, that it comes from crates.io, that no advisory is open against it, that it is not yanked or unmaintained, and that there are not two versions of it. The crate that compiles C code and two common wrappers of C libraries are banned by name.
 3. **It is vetted.** `cargo vet` asks for an audit, written here or imported from an organization that `supply-chain/config.toml` names, or for an exemption recorded in that file.
-4. **It is declared.** The root `Cargo.toml` lists the crates that each member may use directly, and `cargo xtask layers` refuses any other ([architecture](architecture.md#layers)). The crates without an operating system use none.
+4. **It is declared.** The root `Cargo.toml` lists the crates that each member may use directly, and `cargo xtask layers` refuses any other ([architecture](architecture.md#layers)). The crates without an operating system use none. The tests of `splicefuzz-core` use `rand_xoshiro`, the reference for its random generator, and no build that ships has it.
 
 The advisories are checked again every week, because one can be published against a version that has not changed.
 
@@ -148,7 +148,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parser of sanitizer reports is fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | The parser of sanitizer reports, the decoder of lineage records and the mutations are fuzzed in CI with cargo-fuzz (`fuzz/`) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |

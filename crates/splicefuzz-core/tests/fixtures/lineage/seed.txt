@@ -1,0 +1,2 @@
+splicefuzz-lineage 1
+seed

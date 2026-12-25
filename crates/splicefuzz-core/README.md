@@ -2,10 +2,12 @@
 
 The domain types of [splicefuzz](https://github.com/santyxswc/splicefuzz), a coverage-guided fuzzer for C and C++ programs that is being written from scratch.
 
-There are two so far:
+What it has so far:
 
 * `Verdict` says what one execution of the target ended as: it completed with an exit code, it crashed with a signal, or it did not end in time.
 * `Escaped` displays bytes that the target controls without their effects. No control character and no escape sequence reaches the terminal, and the original bytes can be read back from what is displayed.
+* `rng` is the random generator of a campaign, with an independent stream for each consumer. The same seed gives the same values in every release.
+* `mutation` describes the changes to an input as data, and performs them with one strict function. `lineage` writes where an input comes from, a seed or a parent and its operations, as a canonical text record, and reads it back as hostile input.
 
 ```rust
 use splicefuzz_core::Escaped;

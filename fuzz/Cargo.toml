@@ -1,5 +1,6 @@
-# Fuzz targets of the parsers that read hostile input. A workspace of its own,
-# because it needs the nightly toolchain and links libFuzzer.
+# Fuzz targets of the parsers that read hostile input, and of the operations that
+# such input asks for. A workspace of its own, because it needs the nightly
+# toolchain and links libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
 version = "0.0.0"
@@ -12,11 +13,28 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+splicefuzz-core = { path = "../crates/splicefuzz-core" }
+splicefuzz-engine = { path = "../crates/splicefuzz-engine" }
+splicefuzz-mutators = { path = "../crates/splicefuzz-mutators" }
 splicefuzz-triage = { path = "../crates/splicefuzz-triage" }
 
 [[bin]]
 name = "asan_report"
 path = "fuzz_targets/asan_report.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lineage_record"
+path = "fuzz_targets/lineage_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mutation_replay"
+path = "fuzz_targets/mutation_replay.rs"
 test = false
 doc = false
 bench = false

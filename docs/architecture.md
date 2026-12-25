@@ -6,8 +6,9 @@ This document describes the code that exists and the rules it is checked against
 
 | Crate | Layer | Contents |
 | --- | --- | --- |
-| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. The loop of the fuzzer is planned |
+| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `Mutator`: the port through which an input is changed. The loop of the fuzzer is planned |
+| [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `repro` and `doctor`, one function for each use case, and their serialized form |
@@ -18,7 +19,7 @@ This document describes the code that exists and the rules it is checked against
 
 The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill.
 
-There is no command that fuzzes yet.
+There is no command that fuzzes yet. The generator, the operations and the mutator are used only by their tests.
 
 ## How a target is run
 
@@ -34,6 +35,18 @@ There is no command that fuzzes yet.
 `repro` does this once. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
 A target that could not be started is an error and never a verdict. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+
+## How an input is repeated
+
+These parts exist so that a campaign can be run again with the same result, and so that an input can be rebuilt without running the campaign.
+
+**Random numbers.** The generator is xoshiro256++, seeded through SplitMix64 ([ADR 0002](adr/0002-own-engine-instead-of-libafl.md)). A campaign has one seed and `Streams` gives each consumer its own generator, 2^128 steps after the previous one, so one more draw in one place does not change what the others get. A generator cannot be cloned: using the same stream for two consumers does not compile. The values of a seed do not change between releases, and a table in the tests holds them.
+
+**Mutations.** A `MutationOp` has all its parameters, so performing it needs no random numbers. A mutator draws an operation, performs it with `apply` and records it. Rebuilding an input calls the same `apply` with the recorded list. It is strict: an operation that does not fit the input, or would make it longer than the maximum, is an error and changes nothing.
+
+**Lineage.** `encode` writes where an input comes from as text: a seed, or the number of its parent and one operation on each line. Each lineage has one text, and `decode` refuses any other. A record can come from somebody else's directory, so the decoder has limits and is fuzzed. The grammar is in the documentation of the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs). Nothing writes these records to disk yet.
+
+A stored list of operations rebuilds its input in later versions too. Running a campaign again from its seed needs the same version, because the mutator can change.
 
 ## Layers
 
@@ -57,7 +70,6 @@ None of these exists yet. The version is the one of the plan in the [README](../
 
 | Crate | Layer | Planned for |
 | --- | --- | --- |
-| `splicefuzz-mutators` | `pure` | v0.2.0 (phase 1) |
 | `splicefuzz-store` | `adapter` | v0.2.0 (phase 1) |
 | `splicefuzz-monitor` | `adapter` | v0.2.0 (phase 1) |
 | `splicefuzz-proto` | `pure` | v0.4.0 (phase 3) |

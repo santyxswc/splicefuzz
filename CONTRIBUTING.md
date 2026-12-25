@@ -120,14 +120,14 @@ The last one is for the fuzz targets, a workspace of their own. It needs `./dev.
 
 ## Fuzzing
 
-The code that reads what the target writes is fuzzed with libFuzzer. The targets are in `fuzz/fuzz_targets/`, and each one asserts properties of the result, not only that there is no crash. Run them for a number of seconds each:
+The code that reads hostile input, such as what the target writes or a lineage record, is fuzzed with libFuzzer, and so are the mutations. The targets are in `fuzz/fuzz_targets/`, and each one asserts properties of the result, not only that there is no crash. Run them for a number of seconds each:
 
 ```sh
 ./dev.sh fetch fuzz
 ./dev.sh nightly sh fuzz/run.sh 60
 ```
 
-`fuzz/run.sh` copies the fixtures of the parser into `fuzz/corpus/` as seeds. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the parser, and longer once a week; it attaches the reproducers to a failed run.
+`fuzz/run.sh` copies the fixtures of the parsers into `fuzz/corpus/` as seeds. The names of targets after the seconds run only those. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the code they test, and longer once a week; it attaches the reproducers to a failed run.
 
 To turn a reproducer into a regression test, replay it and make it smaller:
 

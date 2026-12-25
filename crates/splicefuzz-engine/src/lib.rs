@@ -14,6 +14,7 @@
 //! asks for through a trait that an outer crate implements (ADR 0007).
 //!
 //! * [`Executor`]: the port for running a target.
+//! * [`Mutator`]: the port for changing an input.
 //! * [`repro()`]: runs a target once and reads its sanitizer report.
 //!
 //! The loop of the fuzzer does not exist yet.
@@ -34,7 +35,9 @@
 extern crate alloc;
 
 mod executor;
+mod mutator;
 mod repro;
 
 pub use executor::{Execution, Executor};
+pub use mutator::Mutator;
 pub use repro::{ReportOutcome, Reproduction, repro};

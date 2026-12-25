@@ -11,5 +11,10 @@ readme = "README.md"
 keywords = ["fuzzing", "no-std"]
 categories = ["no-std", "development-tools::testing"]
 
+[dev-dependencies]
+# The reference that the generator of the crate is compared with. No build that
+# ships has it.
+rand_xoshiro = "0.8"
+
 [lints]
 workspace = true

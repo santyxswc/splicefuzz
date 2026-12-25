@@ -1,6 +1,6 @@
 # @file fuzz.yml
-# @brief Fuzzes the parsers of hostile input: briefly on every change to them,
-#        longer once a week.
+# @brief Fuzzes the parsers of hostile input and the mutations: briefly on every
+#        change to them, longer once a week.
 # @author Santiago Caicedo
 # @date 2026-12-25
 # @since 0.1.0
@@ -14,6 +14,8 @@ on:
     paths:
       - "crates/splicefuzz-triage/**"
       - "crates/splicefuzz-core/**"
+      - "crates/splicefuzz-engine/**"
+      - "crates/splicefuzz-mutators/**"
       - "fuzz/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
@@ -21,6 +23,8 @@ on:
     paths:
       - "crates/splicefuzz-triage/**"
       - "crates/splicefuzz-core/**"
+      - "crates/splicefuzz-engine/**"
+      - "crates/splicefuzz-mutators/**"
       - "fuzz/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
@@ -47,7 +51,7 @@ defaults:
 
 jobs:
   fuzz:
-    name: Fuzz the parser of sanitizer reports
+    name: Fuzz the parsers and the mutations
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -82,10 +86,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           REQUESTED_SECONDS: ${{ inputs.seconds }}
         run: |
+          # For each target. Three of them and the build have to take minutes, not
+          # tens of them, when somebody waits for a pull request.
           case $EVENT in
             schedule) seconds=600 ;;
             workflow_dispatch) seconds=$REQUESTED_SECONDS ;;
-            *) seconds=60 ;;
+            *) seconds=45 ;;
           esac
           case $seconds in
             '' | *[!0-9]*)

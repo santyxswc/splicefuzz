@@ -15,6 +15,9 @@
 //!
 //! * [`Verdict`]: what one execution of the target ended as.
 //! * [`Escaped`]: bytes that the target controls, made safe to print.
+//! * [`rng`]: a random generator that repeats, with a stream for each consumer.
+//! * [`mutation`]: changes to an input as data, and how they are applied.
+//! * [`lineage`]: where an input comes from, and the record that says it.
 
 #![no_std]
 #![deny(
@@ -29,6 +32,11 @@
     clippy::as_conversions
 )]
 
+extern crate alloc;
+
+pub mod lineage;
+pub mod mutation;
+pub mod rng;
 mod untrusted;
 mod verdict;
 
