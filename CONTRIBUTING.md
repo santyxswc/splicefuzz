@@ -2,6 +2,18 @@
 
 The project is at its start: there is no fuzzer to run yet. This file grows with it: how to build and test is added together with the code it describes.
 
+## Reporting bugs
+
+Open an issue in the [issue tracker](https://github.com/santyxswc/splicefuzz/issues). Questions and feature requests go there too. For a bug, include:
+
+- the output of `splicefuzz --version`, or the commit you built;
+- the exact command line and its output, and what `splicefuzz doctor` prints;
+- the smallest target and input that reproduce the problem. If the target is third-party software with a bug that is not public, describe the behavior and do not attach the input.
+
+A security problem is not reported in an issue. [`SECURITY.md`](SECURITY.md#scope) says what counts as one and how to report it privately.
+
+This is a personal project maintained on a best-effort basis. Expect an answer within about a week.
+
 ## Before writing code
 
 Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](docs/adr/0001-scope-of-1-0.md), and the [threat model](docs/threat-model.md). A change that contradicts a decision starts with a new record, and it is better to open an issue first.

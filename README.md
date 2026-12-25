@@ -95,7 +95,7 @@ The confinement of the target will be defense in depth, not a proven boundary. T
 
 ## Contributing and security
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md) describes how changes are made. Vulnerabilities are reported in private, as described in [`SECURITY.md`](SECURITY.md). Changes between versions are in [`CHANGELOG.md`](CHANGELOG.md).
+Bugs, questions and feature requests go to the [issue tracker](https://github.com/santyxswc/splicefuzz/issues); [`CONTRIBUTING.md`](CONTRIBUTING.md#reporting-bugs) says what to include, and describes how changes are made. Vulnerabilities are reported in private, as described in [`SECURITY.md`](SECURITY.md). Changes between versions are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Responsible use
 
