@@ -7,9 +7,26 @@ This document describes the code that exists and the rules it is checked against
 | Crate | Layer | Contents |
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. The engine itself is planned |
+| [`splicefuzz-sys`](../crates/splicefuzz-sys) | `system` | Sealed memory files, starting and ending processes, and facts about the host |
+| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
+| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
-Nothing runs a target yet.
+There is no command yet: only the tests run a target.
+
+## How a target is run
+
+`ForkExec` runs the target once for each input:
+
+1. The input is copied to a memory file, which is then sealed. The target reads it as its standard input or through a path, and cannot change it.
+2. A second memory file, of fixed size, receives the standard error. What does not fit fails to be written, and nobody has to read while the target runs. The standard output is discarded.
+3. The new process gets its own process group. Before it executes the program, it asks the kernel to kill it when the fuzzer ends, gives up the right to gain privileges, limits its core dumps, and marks every descriptor it was not given to be closed. Its environment has only what the caller passed and the options of the sanitizers.
+4. The process executes the program itself, without `execvp`. That function gives a file that is not a program to a shell, whose exit code would look like a verdict.
+5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
+6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
+
+A target that could not be started is an error and never a verdict. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
 ## Layers
 
@@ -33,9 +50,6 @@ None of these exists yet. The version is the one of the plan in the [README](../
 
 | Crate | Layer | Planned for |
 | --- | --- | --- |
-| `splicefuzz-sys` | `system` | v0.1.0 (phase 0) |
-| `splicefuzz-engine` | `pure` | v0.1.0 (phase 0), with the port that an executor implements |
-| `splicefuzz-exec` | `adapter` | v0.1.0 (phase 0) |
 | `splicefuzz-triage` | `pure` | v0.1.0 (phase 0), with the parser of sanitizer reports |
 | `splicefuzz` | `app` | v0.1.0 (phase 0) |
 | `splicefuzz-cli` | `app` | v0.1.0 (phase 0) |

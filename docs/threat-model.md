@@ -2,7 +2,7 @@
 
 splicefuzz runs a program with memory errors, on purpose, millions of times, with random inputs, and reads what that program writes. The target is treated as compromised in every execution, because that is the condition the fuzzer looks for. This document says what is protected, from whom, and with which controls.
 
-**Nothing described here is implemented yet.** The repository holds decisions and no fuzzer. Every control and every test in this document is planned, and the last column of the table says when each one arrives.
+**Nothing described here has been released yet.** The repository has no fuzzer to run. The controls of phase 0 are being written, and [`architecture.md`](architecture.md) says what exists. Every other control and test in this document is planned, and the last column of the table says when each one arrives.
 
 ## What is protected
 

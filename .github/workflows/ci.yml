@@ -71,7 +71,7 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -79,24 +79,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned toolchain
-        run: rustup toolchain install
-      - name: Install cargo-nextest and cargo-llvm-cov
-        run: |
-          builder/install-tool.sh --dest "$RUNNER_TEMP/bin" cargo-nextest cargo-llvm-cov
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The tests compile C programs with the pinned clang and run them, so they
+      # need the development image. It also gives those programs what a target
+      # should have: no network, no capabilities and an unprivileged user.
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
       - name: Run the tests with coverage
-        run: cargo llvm-cov nextest --workspace --locked --profile ci --no-report
+        run: ./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Run the examples of the documentation
-        run: cargo test --workspace --locked --doc
+        run: ./dev.sh cargo test --workspace --locked --doc
+      # In the threads of one process, where the tests share the list of
+      # children. nextest gives each test a process of its own.
+      - name: Run the tests that start processes in one process
+        run: ./dev.sh cargo test --locked --package splicefuzz-sys --package splicefuzz-e2e --tests
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
-      # they do is running other programs.
+      # they do is running other programs. The code in testing does not ship.
+      # What a new process does before it executes a program is not counted: its
+      # counters are lost with its memory. The unit tests run it in place.
       - name: Report coverage and fail below the threshold
         run: |
           {
             echo '```'
-            cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)xtask/'
+            ./dev.sh cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)(xtask|testing)/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

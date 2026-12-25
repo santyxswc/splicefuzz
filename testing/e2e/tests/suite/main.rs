@@ -1,0 +1,17 @@
+/*
+ * @file main.rs
+ * @brief Runs every test program through the executor.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Runs every test program through the executor.
+
+mod crashes;
+mod descendants;
+mod environment;
+mod failures;
+mod input;
+mod support;
