@@ -1,0 +1,16 @@
+/*
+ * @file main.rs
+ * @brief Tests of the campaign of the engine, with nothing outside the process.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Tests of the campaign of the engine, with nothing outside the process.
+
+mod determinism;
+mod endings;
+mod events;
+mod findings;
+mod support;

@@ -1,0 +1,106 @@
+/*
+ * @file finding.rs
+ * @brief What a finding is, and the port through which it is saved.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What a finding is, and the port through which it is saved.
+
+use splicefuzz_core::lineage::Lineage;
+use splicefuzz_core::{Signal, Verdict};
+
+/// @brief How the execution of a finding ended.
+///
+/// Without coverage it is all that tells two findings apart. It says little
+/// about the cause: two bugs that end with the same signal have the same kind,
+/// and one bug can end in several ways. Grouping by cause is the task of the
+/// triage, planned for a later version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FindingKind {
+    /// @brief A signal killed the target.
+    Crashed {
+        /// @brief The signal.
+        signal: Signal,
+    },
+    /// @brief The target was still running at the deadline.
+    TimedOut,
+}
+
+impl FindingKind {
+    /// @brief Classifies a verdict.
+    ///
+    /// @param verdict How an execution ended.
+    ///
+    /// @return The kind, or `None` if the target completed. It is a finding
+    /// exactly when [`Verdict::is_finding`] says so.
+    ///
+    /// @example
+    ///
+    /// ```
+    /// use splicefuzz_core::Verdict;
+    /// use splicefuzz_engine::FindingKind;
+    ///
+    /// assert_eq!(FindingKind::of(Verdict::TimedOut), Some(FindingKind::TimedOut));
+    /// assert_eq!(FindingKind::of(Verdict::Completed { exit_code: 1 }), None);
+    /// ```
+    #[must_use]
+    pub const fn of(verdict: Verdict) -> Option<Self> {
+        match verdict {
+            Verdict::Completed { .. } => None,
+            Verdict::Crashed { signal } => Some(Self::Crashed { signal }),
+            Verdict::TimedOut => Some(Self::TimedOut),
+        }
+    }
+}
+
+/// @brief One finding, as it is given to be saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finding<'a> {
+    /// @brief How the execution ended.
+    pub kind: FindingKind,
+    /// @brief The number of the execution, from 1. For a seed it is the number
+    /// of the entry plus one.
+    pub execution: u64,
+    /// @brief The input, from the buffer of the campaign. It was never in memory
+    /// that the target can write.
+    pub input: &'a [u8],
+    /// @brief Where the input comes from. The operations rebuild it from the
+    /// bytes of its parent, with the maximum length of the mutator.
+    pub lineage: &'a Lineage,
+    /// @brief What [`Executor::diagnostics`](crate::Executor::diagnostics) gave
+    /// for this execution.
+    ///
+    /// @warning The target chose these bytes. Escape them before they are shown.
+    pub diagnostics: &'a [u8],
+}
+
+/// @brief Saves findings.
+///
+/// The campaign decides which findings are worth saving, so an implementation
+/// saves every one that it gets.
+pub trait FindingSink {
+    /// @brief Why a finding could not be saved.
+    type Error: core::error::Error;
+
+    /// @brief Saves one finding.
+    ///
+    /// Within a campaign the calls come in the order of
+    /// [`Finding::execution`], and no two have the same one. Two with the same
+    /// input have different kinds.
+    ///
+    /// @param finding The finding. It is borrowed only for the call.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` It was not saved. The campaign ends without trying
+    /// again and without announcing the finding. Those saved before are not
+    /// affected, and an implementation should leave nothing that looks like a
+    /// complete finding.
+    ///
+    /// @post The finding is saved when the call returns, as far as the
+    /// implementation promises: the campaign announces it right after.
+    fn record(&mut self, finding: &Finding<'_>) -> Result<(), Self::Error>;
+}

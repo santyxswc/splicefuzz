@@ -258,6 +258,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "splicefuzz-synthetic"
+version = "0.1.0"
+dependencies = [
+ "splicefuzz-core",
+ "splicefuzz-engine",
+ "splicefuzz-mutators",
+]
+
+[[package]]
 name = "splicefuzz-triage"
 version = "0.1.0"
 dependencies = [
