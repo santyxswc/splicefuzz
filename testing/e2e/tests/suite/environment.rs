@@ -15,7 +15,7 @@ use splicefuzz_exec::{Arg, CoreDumps, SanitizerPolicy, Settings, TargetCommand};
 
 use crate::support::{command, completed, patient, run, text};
 
-const ASAN: &str = "ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:\
+const ASAN: &str = "ASAN_OPTIONS=abort_on_error=1:halt_on_error=1:detect_leaks=0:\
                     allocator_may_return_null=1:symbolize=0";
 const UBSAN: &str = "UBSAN_OPTIONS=abort_on_error=1:halt_on_error=1:\
                      print_stacktrace=1:symbolize=0";

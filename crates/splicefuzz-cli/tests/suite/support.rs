@@ -1,0 +1,159 @@
+/*
+ * @file support.rs
+ * @brief Builds input files and runs the program.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Builds input files and runs the program.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+/// @brief The program, ready to receive arguments.
+///
+/// @return The command.
+pub fn splicefuzz() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_splicefuzz"))
+}
+
+/// @brief The start of `splicefuzz repro` for a target that has to end by
+/// itself: a long deadline and no core dump.
+///
+/// @return The command, without input and target.
+pub fn repro() -> Command {
+    let mut command = splicefuzz();
+    command.args(["repro", "--no-core", "--timeout", "120s"]);
+    command
+}
+
+/// @brief Gives a path that no other test uses.
+///
+/// @param name A name that is unique among the tests.
+///
+/// @return The path, in the directory of the tests. Nothing is there.
+pub fn vacant(name: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // Something can be left from an earlier run.
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&path);
+    path
+}
+
+/// @brief Writes an input for one test.
+///
+/// @param name A name that is unique among the tests.
+///
+/// @param contents Its bytes.
+///
+/// @return Its path.
+pub fn input(name: &str, contents: &[u8]) -> PathBuf {
+    let path = vacant(name);
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+/// @brief Runs a test program on an empty input.
+///
+/// @param test Name of the test, for the input.
+///
+/// @param options Options of `repro`.
+///
+/// @param program The test program.
+///
+/// @param arguments Its arguments.
+///
+/// @return What `splicefuzz` did.
+pub fn run(test: &str, options: &[&str], program: &str, arguments: &[&str]) -> Output {
+    repro()
+        .args(options)
+        .arg(input(test, b""))
+        .arg("--")
+        .arg(splicefuzz_e2e::program(program))
+        .args(arguments)
+        .output()
+        .unwrap()
+}
+
+/// @brief Checks the exit code and gives the standard output.
+///
+/// @param output What the program did.
+///
+/// @param code The exit code it must have.
+///
+/// @return The standard output.
+pub fn stdout(output: &Output, code: i32) -> String {
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "{errors}");
+    harmless(&output.stdout);
+    harmless(&output.stderr);
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+/// @brief Checks that the program wrote one line of error and nothing else.
+///
+/// @param output What the program did.
+///
+/// @param code The exit code it must have.
+///
+/// @return The line, without its line feed.
+pub fn complaint(output: &Output, code: i32) -> String {
+    assert_eq!(stdout(output, code), "");
+    let text = String::from_utf8(output.stderr.clone()).unwrap();
+    let line = text.strip_suffix('\n').unwrap();
+    assert!(line.starts_with("splicefuzz: "), "{line}");
+    assert!(!line.contains('\n'), "{line}");
+    line.to_owned()
+}
+
+/// @brief Checks that a terminal would find nothing to interpret.
+///
+/// @param bytes What the program wrote.
+pub fn harmless(bytes: &[u8]) {
+    let odd = bytes
+        .iter()
+        .find(|byte| !matches!(byte, b'\n' | b' '..=b'~'));
+    assert_eq!(odd, None, "{}", bytes.escape_ascii());
+}
+
+/// @brief Runs a test program and reads the JSON output.
+///
+/// @param test Name of the test, for the input.
+///
+/// @param options More options of `repro`.
+///
+/// @param program The test program.
+///
+/// @param arguments Its arguments.
+///
+/// @param code The exit code it must have.
+///
+/// @return The object.
+pub fn json(test: &str, options: &[&str], program: &str, arguments: &[&str], code: i32) -> Value {
+    let options = [&["--format", "json"], options].concat();
+    parse(&stdout(&run(test, &options, program, arguments), code))
+}
+
+/// @brief Reads a JSON object, which must end in a line feed.
+///
+/// @param text The standard output.
+///
+/// @return The object.
+pub fn parse(text: &str) -> Value {
+    assert!(text.ends_with("}\n"), "{text}");
+    serde_json::from_str(text).unwrap()
+}
+
+/// @brief Tells whether the symbolizer can be found, as `repro` looks for it.
+///
+/// @return Whether it is in `PATH`.
+pub fn has_symbolizer() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .any(|directory| directory.join(OsStr::new("llvm-symbolizer")).is_file())
+}

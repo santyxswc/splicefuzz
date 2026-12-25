@@ -14,5 +14,8 @@ splicefuzz-core = { path = "../../crates/splicefuzz-core" }
 splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
 splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
 
+[dev-dependencies]
+splicefuzz = { path = "../../crates/splicefuzz" }
+
 [lints]
 workspace = true

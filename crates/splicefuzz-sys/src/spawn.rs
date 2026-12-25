@@ -98,7 +98,9 @@ pub struct Launch {
     pub env: Vec<(OsString, OsString)>,
     /// @brief Its standard input. `None` is `/dev/null`.
     pub stdin: Option<OwnedFd>,
-    /// @brief Its standard error. Its standard output is `/dev/null`.
+    /// @brief Its standard output. `None` is `/dev/null`.
+    pub stdout: Option<OwnedFd>,
+    /// @brief Its standard error.
     pub stderr: OwnedFd,
     /// @brief Descriptors that are open in the target with the same number.
     /// Every other descriptor of this process is closed there.
@@ -239,6 +241,7 @@ impl Supervisor {
     ///     args: vec!["-c".into(), "echo hello >&2; exit 3".into()],
     ///     env: Vec::new(),
     ///     stdin: None,
+    ///     stdout: None,
     ///     stderr: capture.writer()?,
     ///     inherit: Vec::new(),
     ///     core_dumps: CoreDumps::Suppress,
@@ -260,7 +263,7 @@ impl Supervisor {
             .env_clear()
             .process_group(0)
             .stdin(launch.stdin.map_or_else(Stdio::null, Stdio::from))
-            .stdout(Stdio::null())
+            .stdout(launch.stdout.map_or_else(Stdio::null, Stdio::from))
             .stderr(launch.stderr);
         let inherit = launch.inherit;
         // SAFETY: Between fork and exec only async-signal-safe functions may

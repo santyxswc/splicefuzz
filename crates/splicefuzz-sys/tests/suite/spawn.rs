@@ -301,3 +301,20 @@ fn a_zero_byte_is_an_error() {
         assert!(error.to_string().contains("zero byte"));
     }
 }
+
+#[test]
+fn the_standard_output_is_kept_only_if_somebody_wants_it() {
+    let (stdout, stderr) = (
+        CappedCapture::new(4096).unwrap(),
+        CappedCapture::new(4096).unwrap(),
+    );
+    for wanted in [false, true] {
+        let mut launch = script("echo out; echo err >&2", &stderr);
+        launch.stdout = wanted.then(|| stdout.writer().unwrap());
+        let running = supervisor().spawn(launch).unwrap();
+        assert_eq!(running.wait(LONG).unwrap(), Exit::Code(0));
+        let expected = if wanted { &b"out\n"[..] } else { b"" };
+        assert_eq!(stdout.contents().unwrap(), expected);
+        assert_eq!(stderr.contents().unwrap(), b"err\n");
+    }
+}

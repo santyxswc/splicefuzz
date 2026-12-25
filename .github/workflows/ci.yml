@@ -93,7 +93,11 @@ jobs:
       # In the threads of one process, where the tests share the list of
       # children. nextest gives each test a process of its own.
       - name: Run the tests that start processes in one process
-        run: ./dev.sh cargo test --locked --package splicefuzz-sys --package splicefuzz-e2e --tests
+        run: ./dev.sh cargo test --locked --package splicefuzz-sys --package splicefuzz-e2e --package splicefuzz --package splicefuzz-cli --tests
+      # The steps above run where namespaces are denied. This one runs where
+      # they are allowed, and the same tests expect the other answer.
+      - name: Run the tests about namespaces where they are allowed
+        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo nextest run --locked --profile ci --package splicefuzz-sys --package splicefuzz-cli namespaces
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
       # they do is running other programs. The code in testing does not ship.
@@ -106,6 +110,27 @@ jobs:
             ./dev.sh cargo llvm-cov report --fail-under-lines 95 --ignore-filename-regex '(^|/)(xtask|testing)/'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # What a hosted runner allows, on the runner itself and in the two kinds
+      # of container. It is kept as evidence, and nothing is required of it.
+      - name: Record what the runner and the containers offer
+        run: |
+          mkdir "$RUNNER_TEMP/doctor"
+          rustup toolchain install
+          cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/runner.json"
+          ./dev.sh cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/container.json"
+          ./dev.sh userns cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/container-userns.json"
+          for place in runner container container-userns; do
+            echo "### splicefuzz doctor: $place"
+            echo '```json'
+            cat "$RUNNER_TEMP/doctor/$place.json"
+            echo '```'
+          done >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep what doctor said
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: doctor
+          path: ${{ runner.temp }}/doctor/
+          if-no-files-found: error
 
   docs:
     name: Documentation

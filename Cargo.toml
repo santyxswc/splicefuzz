@@ -49,7 +49,7 @@ external = []
 
 [workspace.metadata.layers.splicefuzz-engine]
 layer = "pure"
-depends-on = ["splicefuzz-core"]
+depends-on = ["splicefuzz-core", "splicefuzz-triage"]
 external = []
 
 [workspace.metadata.layers.splicefuzz-sys]
@@ -61,6 +61,16 @@ external = ["libc", "rustix"]
 layer = "adapter"
 depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-sys"]
 external = ["thiserror"]
+
+[workspace.metadata.layers.splicefuzz]
+layer = "app"
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-sys", "splicefuzz-triage"]
+external = ["serde", "thiserror"]
+
+[workspace.metadata.layers.splicefuzz-cli]
+layer = "app"
+depends-on = ["splicefuzz"]
+external = ["clap", "serde_json"]
 
 [workspace.metadata.layers.splicefuzz-e2e]
 layer = "tool"

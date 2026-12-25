@@ -13,7 +13,10 @@
 //! processes and never looks at a clock: what it needs from the outside, it
 //! asks for through a trait that an outer crate implements (ADR 0007).
 //!
-//! Only the port for running a target exists. See [`Executor`].
+//! * [`Executor`]: the port for running a target.
+//! * [`repro()`]: runs a target once and reads its sanitizer report.
+//!
+//! The loop of the fuzzer does not exist yet.
 
 #![no_std]
 #![deny(
@@ -28,6 +31,10 @@
     clippy::as_conversions
 )]
 
+extern crate alloc;
+
 mod executor;
+mod repro;
 
 pub use executor::{Execution, Executor};
+pub use repro::{ReportOutcome, Reproduction, repro};

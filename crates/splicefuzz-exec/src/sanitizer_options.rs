@@ -32,9 +32,12 @@ pub const ASAN_OPTIONS: &str = "ASAN_OPTIONS";
 pub const UBSAN_OPTIONS: &str = "UBSAN_OPTIONS";
 
 /// @brief Options that AddressSanitizer needs, besides those about symbols.
-const ASAN: [(&str, &str); 3] = [
+const ASAN: [(&str, &str); 4] = [
     // SIGABRT instead of the exit code 1.
     ("abort_on_error", "1"),
+    // The parser reads the last report of a capture. It is the one that matters
+    // only if the first error ends the process.
+    ("halt_on_error", "1"),
     // A leak is not a memory error, and the search for them needs ptrace.
     ("detect_leaks", "0"),
     // An enormous allocation fails as it would without the sanitizer.
@@ -133,7 +136,7 @@ pub enum OptionsError {
 /// let options = asan("quarantine_size_mb=16".as_ref(), &Symbolize::Off)?;
 /// assert_eq!(
 ///     options,
-///     "quarantine_size_mb=16:abort_on_error=1:detect_leaks=0:\
+///     "quarantine_size_mb=16:abort_on_error=1:halt_on_error=1:detect_leaks=0:\
 ///      allocator_may_return_null=1:symbolize=0"
 /// );
 /// assert!(asan("detect_leaks=1".as_ref(), &Symbolize::Off).is_err());

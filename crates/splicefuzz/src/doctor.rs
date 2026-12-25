@@ -1,0 +1,405 @@
+/*
+ * @file doctor.rs
+ * @brief Says what this host offers, and what splicefuzz does about it today.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Says what this host offers, and what splicefuzz does about it today.
+
+use std::io;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::PathBuf;
+
+use serde::Serialize;
+use splicefuzz_core::Escaped;
+use splicefuzz_sys::file::find_program;
+use splicefuzz_sys::probe::{self, Access, CorePattern, MemoryControl, Namespaces};
+
+mod clang;
+
+/// @brief Longest value, in bytes, that is repeated from the host.
+const SHOWN: usize = 300;
+
+/// @brief The oldest kernel with every call that starting a target needs. The
+/// last one that arrived was `close_range` with the flag that this uses.
+const OLDEST_KERNEL: (u32, u32) = (5, 11);
+
+/// @brief What this version does with the layers of confinement.
+const NOT_USED: &str = "This version only reports it: the target is not confined yet.";
+
+/// @brief What a check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// @brief It is there, or nothing has to be done.
+    Ok,
+    /// @brief It works with a limitation, which the note explains.
+    Warning,
+    /// @brief The host does not have it or does not allow it.
+    Missing,
+    /// @brief It could not be found out.
+    Unknown,
+}
+
+/// @brief One fact about the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Check {
+    /// @brief Name of the fact. It is part of the interface.
+    pub name: &'static str,
+    /// @brief What was found.
+    pub status: Status,
+    /// @brief The fact itself, in printable ASCII.
+    pub value: String,
+    /// @brief What splicefuzz does about it in this version.
+    pub note: String,
+}
+
+impl Check {
+    /// @brief Describes a fact.
+    ///
+    /// @param name Its name.
+    ///
+    /// @param status What was found.
+    ///
+    /// @param value The fact. It can come from anywhere, so it is escaped.
+    ///
+    /// @param note What splicefuzz does about it.
+    ///
+    /// @return The check.
+    fn new(
+        name: &'static str,
+        status: Status,
+        value: impl AsRef<[u8]>,
+        note: impl Into<String>,
+    ) -> Self {
+        Self {
+            name,
+            status,
+            value: Escaped::truncated(value.as_ref(), SHOWN).to_string(),
+            note: note.into(),
+        }
+    }
+
+    /// @brief Describes a fact that could not be found out.
+    ///
+    /// @param name Its name.
+    ///
+    /// @param error The reason.
+    ///
+    /// @param note What splicefuzz does about the fact.
+    ///
+    /// @return The check.
+    fn unknown(name: &'static str, error: &io::Error, note: impl Into<String>) -> Self {
+        Self::new(name, Status::Unknown, error.to_string(), note)
+    }
+}
+
+/// @brief What this host offers.
+///
+/// `Serialize` writes the object that `docs/cli.md` describes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DoctorReport {
+    /// @brief Name and version of the serialized format.
+    pub schema: &'static str,
+    /// @brief The facts, always the same ones and in the same order.
+    pub checks: Vec<Check>,
+}
+
+/// @brief Looks at what this host offers.
+///
+/// Nothing is changed. The compiler is executed to ask where its libraries are,
+/// and it has to answer within a deadline.
+///
+/// @return The facts. One that cannot be found out is [`Status::Unknown`], and
+/// the others are still there.
+///
+/// @example
+///
+/// ```
+/// let report = splicefuzz::doctor();
+/// let kernel = &report.checks[0];
+/// assert_eq!(kernel.name, "kernel");
+/// ```
+#[must_use]
+pub fn doctor() -> DoctorReport {
+    let mut checks = vec![
+        kernel(probe::kernel_release()),
+        container(probe::container_sign()),
+        cpus(std::thread::available_parallelism().map(usize::from)),
+        cpu_governor(probe::cpu_governor()),
+        pidfd(probe::has_pidfd()),
+        child_subreaper(probe::has_child_subreaper()),
+        core_pattern(probe::core_pattern(), probe::core_limit_is_zero()),
+    ];
+    checks.extend(Namespaces::ALL.map(|wanted| namespace(wanted, probe::namespaces(wanted))));
+    checks.push(landlock(probe::landlock_abi()));
+    checks.push(memory_cgroup(probe::memory_control()));
+    checks.extend(clang::checks());
+    checks.push(symbolizer(find_program("llvm-symbolizer".as_ref())));
+    DoctorReport {
+        schema: "splicefuzz.doctor/1",
+        checks,
+    }
+}
+
+/// @brief Judges the release of the kernel.
+///
+/// @param release The release.
+///
+/// @return The check.
+fn kernel(release: io::Result<String>) -> Check {
+    let (major, minor) = OLDEST_KERNEL;
+    let name = "kernel";
+    let note = format!("Running a target needs Linux {major}.{minor} or newer.");
+    let release = match release {
+        Ok(release) => release,
+        Err(error) => return Check::unknown(name, &error, note),
+    };
+    let mut numbers = release
+        .split(|character: char| !character.is_ascii_digit())
+        .map(str::parse::<u32>);
+    let status = match (numbers.next(), numbers.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= OLDEST_KERNEL => Status::Ok,
+        (Some(Ok(_)), Some(Ok(_))) => Status::Missing,
+        _ => Status::Unknown,
+    };
+    Check::new(name, status, release, note)
+}
+
+/// @brief Describes whether this looks like a container.
+///
+/// @param sign What was found.
+///
+/// @return The check.
+fn container(sign: Option<&str>) -> Check {
+    let value = sign.map_or_else(
+        || "probably not: no known sign of one".to_owned(),
+        |sign| format!("probably: {sign} exists"),
+    );
+    Check::new(
+        "container",
+        Status::Ok,
+        value,
+        "This is a guess. A container often denies namespaces that its host allows, and the \
+         core pattern below is the one of the host.",
+    )
+}
+
+/// @brief Describes the processors.
+///
+/// @param count How many this process may use.
+///
+/// @return The check.
+fn cpus(count: io::Result<usize>) -> Check {
+    let note = "This version runs one target, once, and needs only one.";
+    match count {
+        Ok(count) => Check::new("cpus", Status::Ok, count.to_string(), note),
+        Err(error) => Check::unknown("cpus", &error, note),
+    }
+}
+
+/// @brief Judges how the frequency of the processor is chosen.
+///
+/// @param governor The governor.
+///
+/// @return The check.
+fn cpu_governor(governor: io::Result<Option<String>>) -> Check {
+    let name = "cpu_governor";
+    let note = "It makes measurements of speed vary unless it is `performance`. It does not \
+                change a verdict, and splicefuzz does not touch it.";
+    match governor {
+        Ok(Some(governor)) if governor == "performance" => {
+            Check::new(name, Status::Ok, governor, note)
+        }
+        Ok(Some(governor)) => Check::new(name, Status::Warning, governor, note),
+        Ok(None) => Check::new(name, Status::Unknown, "the host does not say", note),
+        Err(error) => Check::unknown(name, &error, note),
+    }
+}
+
+/// @brief Describes something that running a target cannot do without.
+///
+/// @param name Name of the check.
+///
+/// @param available Whether it is there.
+///
+/// @param note What it is used for.
+///
+/// @return The check.
+fn needed(name: &'static str, available: bool, note: &str) -> Check {
+    if available {
+        Check::new(name, Status::Ok, "available", note)
+    } else {
+        let note = format!("{note} Without it, no target can be run.");
+        Check::new(name, Status::Missing, "not available", note)
+    }
+}
+
+/// @brief Judges whether a process can be watched through a descriptor.
+///
+/// @param available Whether it can.
+///
+/// @return The check.
+fn pidfd(available: bool) -> Check {
+    needed(
+        "pidfd",
+        available,
+        "It is used to wait for the target with a deadline.",
+    )
+}
+
+/// @brief Judges whether this process can adopt orphans.
+///
+/// @param available Whether it can.
+///
+/// @return The check.
+fn child_subreaper(available: bool) -> Check {
+    needed(
+        "child_subreaper",
+        available,
+        "It is used to find and kill the processes that a target leaves behind.",
+    )
+}
+
+/// @brief Judges what happens with core dumps.
+///
+/// @param pattern What the kernel does with them.
+///
+/// @param limit_is_zero Whether the hard limit of this process is zero.
+///
+/// @return The check.
+fn core_pattern(pattern: io::Result<CorePattern>, limit_is_zero: bool) -> Check {
+    let name = "core_pattern";
+    let default = "By default `repro` leaves the limits of the user, so a crash may leave a dump.";
+    match pattern {
+        Ok(CorePattern::Pipe(command)) => {
+            let value = [b"|", command.as_bytes()].concat();
+            if limit_is_zero {
+                let note = "The kernel starts this program for each crash, even with a limit of \
+                            0. Only a limit of 1 byte stops it, and the hard limit of this \
+                            process is 0 and cannot be raised: splicefuzz cannot suppress the \
+                            dumps here.";
+                Check::new(name, Status::Warning, value, note)
+            } else {
+                let note = format!(
+                    "The kernel starts this program for each crash. {default} With `--no-core` \
+                     splicefuzz limits the dump to 1 byte, which the kernel treats as an order \
+                     not to start the program. A limit of 0 would not stop it."
+                );
+                Check::new(name, Status::Ok, value, note)
+            }
+        }
+        Ok(CorePattern::File(form)) => Check::new(
+            name,
+            Status::Ok,
+            form.as_bytes(),
+            format!("The kernel writes a file. {default} `--no-core` suppresses it."),
+        ),
+        Ok(CorePattern::Empty) => Check::new(
+            name,
+            Status::Ok,
+            "empty",
+            format!("The kernel writes no dump, or a file named core. {default}"),
+        ),
+        Err(error) => Check::unknown(name, &error, default),
+    }
+}
+
+/// @brief Describes whether some namespaces can be created.
+///
+/// @param wanted Which ones.
+///
+/// @param access The answer of the kernel.
+///
+/// @return The check.
+fn namespace(wanted: Namespaces, access: io::Result<Access>) -> Check {
+    let (name, purpose) = match wanted {
+        Namespaces::User => (
+            "namespace_user",
+            "It is what lets a normal user create the others.",
+        ),
+        Namespaces::UserPid => (
+            "namespace_user_pid",
+            "It would end every process of a target at once.",
+        ),
+        Namespaces::UserNet => (
+            "namespace_user_net",
+            "It would leave a target without network.",
+        ),
+        Namespaces::UserMount => (
+            "namespace_user_mount",
+            "It would hide the files of the user from a target.",
+        ),
+    };
+    let note = format!("{purpose} {NOT_USED}");
+    match access {
+        Ok(Access::Available) => Check::new(name, Status::Ok, "available", note),
+        Ok(Access::Denied(errno)) => {
+            let value = format!("denied: {}", io::Error::from_raw_os_error(errno));
+            Check::new(name, Status::Missing, value, note)
+        }
+        Err(error) => Check::unknown(name, &error, note),
+    }
+}
+
+/// @brief Describes whether the kernel has Landlock.
+///
+/// @param version The version of its interface.
+///
+/// @return The check.
+fn landlock(version: io::Result<Option<u32>>) -> Check {
+    let name = "landlock";
+    let note = format!("It would limit which files a target can open. {NOT_USED}");
+    match version {
+        Ok(Some(version)) => Check::new(name, Status::Ok, format!("ABI {version}"), note),
+        Ok(None) => Check::new(name, Status::Missing, "not available", note),
+        Err(error) => Check::unknown(name, &error, note),
+    }
+}
+
+/// @brief Describes whether memory can be limited with a control group.
+///
+/// @param control What is offered.
+///
+/// @return The check.
+fn memory_cgroup(control: io::Result<MemoryControl>) -> Check {
+    let name = "memory_cgroup";
+    let note = format!("It would limit the memory of a target. {NOT_USED}");
+    let (status, value) = match control {
+        Ok(MemoryControl::Delegated) => (Status::Ok, "delegated to this process"),
+        Ok(MemoryControl::NotDelegated) => (Status::Missing, "not delegated to this process"),
+        Ok(MemoryControl::NoCgroup2) => (Status::Missing, "no control groups of version 2"),
+        Err(error) => return Check::unknown(name, &error, note),
+    };
+    Check::new(name, status, value, note)
+}
+
+/// @brief Describes whether reports can have names.
+///
+/// @param path The program.
+///
+/// @return The check.
+fn symbolizer(path: Option<PathBuf>) -> Check {
+    let name = "llvm_symbolizer";
+    match path {
+        Some(path) => Check::new(
+            name,
+            Status::Ok,
+            path.as_os_str().as_bytes(),
+            "`repro` gives it to the sanitizer, so that reports have functions and lines.",
+        ),
+        None => Check::new(
+            name,
+            Status::Missing,
+            "not in PATH",
+            "`repro` works, and its reports have addresses instead of functions and lines. \
+             Names with a version, such as llvm-symbolizer-20, are not looked for.",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -42,6 +42,7 @@ pub fn script(text: &str, capture: &CappedCapture) -> Launch {
         args: vec!["-c".into(), text.into()],
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         stdin: None,
+        stdout: None,
         stderr: capture.writer().unwrap(),
         inherit: Vec::new(),
         core_dumps: CoreDumps::Suppress,

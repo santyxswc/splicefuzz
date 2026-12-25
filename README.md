@@ -8,7 +8,25 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 ## Status
 
-**There is no fuzzer here yet.** Today the repository holds the decisions the project starts from, in [`docs/adr`](docs/adr/README.md), and the threats it has to withstand, in [`docs/threat-model.md`](docs/threat-model.md). There is nothing to install or to run. Everything below describes the design and the plan.
+**There is no fuzzer here yet.** Nothing has been released. What works today, from source:
+
+- `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the AddressSanitizer report it left.
+- `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
+- The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
+
+The target is not confined yet: run only programs you trust, or do it in a disposable machine. Docker is the only requirement to try it:
+
+```sh
+./dev.sh images stable
+./dev.sh fetch
+./dev.sh clang -g -fsanitize=address testing/programs/heap-overflow.c -o target/heap-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- repro --no-core README.md -- target/heap-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor
+```
+
+`repro` exits with 0 if the run is not a finding, 1 if the target crashed or timed out, 2 if the arguments or the input were refused, 3 if the target cannot be executed, and 4 if the system failed or the verdict cannot be trusted. [`docs/cli.md`](docs/cli.md) has every option and an example of each output.
+
+The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Everything below describes the design and the plan.
 
 | Version | What it is planned to add |
 | --- | --- |

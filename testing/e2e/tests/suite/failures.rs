@@ -49,6 +49,7 @@ fn a_program_that_cannot_be_executed_has_no_verdict() {
         assert_eq!(source.kind(), kind, "{}", path.display());
         assert_eq!(executor.diagnostics(), b"");
         assert_eq!(executor.last_sweep(), None);
+        assert_eq!(executor.last_pid(), None);
     }
 }
 

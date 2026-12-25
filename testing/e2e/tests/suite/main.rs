@@ -12,6 +12,7 @@
 mod crashes;
 mod descendants;
 mod environment;
+mod facade;
 mod failures;
 mod input;
 mod support;
