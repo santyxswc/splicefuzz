@@ -15,11 +15,21 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+/// @brief The program under test: the one that cargo built with these tests, or
+/// the one in the variable `SPLICEFUZZ_TEST_BINARY`, such as the static binary
+/// that `builder/release.sh` leaves.
+///
+/// @return Its path.
+pub fn binary() -> PathBuf {
+    std::env::var_os("SPLICEFUZZ_TEST_BINARY")
+        .map_or_else(|| env!("CARGO_BIN_EXE_splicefuzz").into(), PathBuf::from)
+}
+
 /// @brief The program, ready to receive arguments.
 ///
 /// @return The command.
 pub fn splicefuzz() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_splicefuzz"))
+    Command::new(binary())
 }
 
 /// @brief The start of `splicefuzz repro` for a target that has to end by

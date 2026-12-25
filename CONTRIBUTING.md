@@ -14,6 +14,7 @@ Read the [decision records](docs/adr/README.md), at least [the scope of 1.0](doc
 - Sign your commits.
 - CI must be green before merging.
 - Keep a pull request focused on one change and include tests for it.
+- A change that a user would notice gets an entry under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md). A release takes its notes from there: before the tag, the entries move under a heading for the version, or the release workflow fails.
 - A design decision that changes gets a new [decision record](docs/adr/README.md) that supersedes the old one.
 
 ## Documentation in the code
@@ -74,6 +75,15 @@ A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.t
 ```
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
+
+A change in `builder/release.sh`, or in the code that starts processes, is also tried on the static binary that a release publishes. The variable makes the tests of the command use it:
+
+```sh
+./dev.sh env SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)" \
+    builder/release.sh build x86_64-unknown-linux-musl dist
+./dev.sh env SPLICEFUZZ_TEST_BINARY=/work/dist/splicefuzz-x86_64-unknown-linux-musl \
+    cargo nextest run --locked --package splicefuzz-cli
+```
 
 ## Dependencies
 

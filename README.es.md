@@ -8,13 +8,13 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 ## Estado
 
-**Aquí todavía no hay un fuzzer.** No se ha publicado ninguna versión. Lo que funciona hoy, desde el código fuente:
+**Aquí todavía no hay un fuzzer.** La 0.1.0 es la primera versión publicada, y solo ejecuta un programa una vez. Lo que funciona hoy:
 
 - `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer que haya dejado.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
 
-El target todavía no se encierra: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Para probarlo solo hace falta Docker:
+El target todavía no se encierra: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Para probarlo desde el código fuente solo hace falta Docker:
 
 ```sh
 ./dev.sh images stable
@@ -26,11 +26,11 @@ El target todavía no se encierra: ejecuta solo programas de confianza, o hazlo 
 
 `repro` termina con 0 si la ejecución no es un hallazgo, 1 si el target falló o agotó el tiempo, 2 si se rechazaron los argumentos o la entrada, 3 si el target no se puede ejecutar, y 4 si falló el sistema o el veredicto no es de fiar. En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y un ejemplo de cada salida.
 
-Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md), y las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md) (ambos en inglés). Todo lo que sigue describe el diseño y el plan.
+Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md), y las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md) (ambos en inglés). Todo lo que va más allá de la 0.1.0 es diseño y plan, y se describe a continuación.
 
-| Versión | Qué está previsto que añada |
+| Versión | Qué añade |
 | --- | --- |
-| v0.1.0 | `repro`, que ejecuta un target una vez y da un veredicto tipado; un parser de informes de AddressSanitizer; un primer `doctor`; y el pipeline de release, con lista de materiales y procedencia firmada |
+| v0.1.0 | `repro`, que ejecuta un target una vez y da un veredicto tipado; un parser de informes de AddressSanitizer; un primer `doctor`; y el pipeline de release: build reproducible, lista de materiales y procedencia firmada |
 | v0.2.0 | Un fuzzer ciego y reproducible: generador de azar propio, mutaciones guardadas como datos y el linaje de cada entrada |
 | v0.3.0 | Cobertura: el runtime en C, `splicefuzz cc` y `showmap` con archivo y línea |
 | v0.4.0 | El forkserver y el modo persistente, con el protocolo especificado y los primeros targets hostiles |
@@ -39,7 +39,22 @@ Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/READ
 | v0.7.0 | Triage: grupos de fallos, severidad y CWE, minimización que conserva el mismo error e informes en Markdown, JSON y SARIF |
 | v0.8.0 | Encierro del target y del motor, límites de recursos y campañas que sobreviven a que las maten |
 | v0.9.0 | La evaluación frente a AFL++ y libFuzzer, con sus datos crudos, y la tabla de lo que detiene al fuzzer |
-| v1.0.0 | Un modo para CI con una acción de GitHub, build reproducible y una campaña sobre proyectos reales |
+| v1.0.0 | Un modo para CI con una acción de GitHub y una campaña sobre proyectos reales |
+
+## Instalar y verificar
+
+Cada [versión publicada](https://github.com/santyxswc/splicefuzz/releases) trae un binario estático para Linux en x86-64. No hay que instalarlo ni necesita bibliotecas. Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
+
+```sh
+archive=splicefuzz-0.1.0-x86_64-unknown-linux-musl.tar.gz
+gh release download v0.1.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$archive" --repo santyxswc/splicefuzz \
+  --signer-workflow santyxswc/splicefuzz/.github/workflows/build-release.yml
+tar -xzf "$archive"
+```
+
+`gh attestation verify` falla si el archivo no lo construyó el workflow de release de este repositorio. Junto al binario, `licenses/` trae las licencias de los crates de terceros con los que se construye. En [`docs/supply-chain.md`](docs/supply-chain.md) (en inglés) se explica cómo verificar sin conexión, cómo comprobar la lista de materiales, cómo construir tú mismo el mismo archivo y qué no cubren estas comprobaciones.
 
 ## Cómo está diseñado
 
@@ -80,7 +95,7 @@ El encierro del target será defensa en profundidad, no una frontera demostrada.
 
 ## Contribuir y seguridad
 
-En [`CONTRIBUTING.md`](CONTRIBUTING.md) se explica cómo se hacen los cambios. Las vulnerabilidades se reportan en privado, como indica [`SECURITY.md`](SECURITY.md). Los dos documentos están en inglés.
+En [`CONTRIBUTING.md`](CONTRIBUTING.md) se explica cómo se hacen los cambios. Las vulnerabilidades se reportan en privado, como indica [`SECURITY.md`](SECURITY.md). Los cambios entre versiones están en [`CHANGELOG.md`](CHANGELOG.md). Los tres documentos están en inglés.
 
 ## Uso responsable
 

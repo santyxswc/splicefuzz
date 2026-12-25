@@ -40,9 +40,11 @@ RUN key=/etc/apt/keyrings/apt.llvm.org.asc \
 
 # The Windows and macOS targets are for `cargo check` of the crates that do not
 # depend on the platform; nothing is linked for them. The same crates are built
-# for x86_64-unknown-none, which has no standard library.
+# for x86_64-unknown-none, which has no standard library. The musl target is the
+# one of the released binary.
 RUN rustup component add rustfmt clippy llvm-tools \
-    && rustup target add x86_64-unknown-none x86_64-pc-windows-msvc aarch64-apple-darwin
+    && rustup target add x86_64-unknown-none x86_64-unknown-linux-musl \
+        x86_64-pc-windows-msvc aarch64-apple-darwin
 
 COPY install-tool.sh tools.lock /opt/splicefuzz/
 RUN /opt/splicefuzz/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable

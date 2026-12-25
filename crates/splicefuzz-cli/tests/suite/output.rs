@@ -13,7 +13,7 @@ use std::fs::OpenOptions;
 use std::io::pipe;
 use std::process::Command;
 
-use crate::support::{input, repro, splicefuzz, stdout};
+use crate::support::{binary, input, repro, splicefuzz, stdout};
 
 #[test]
 fn the_help_has_the_exit_codes_and_every_option() {
@@ -54,7 +54,7 @@ fn on_a_terminal(no_color: &str) -> Vec<u8> {
     let path = input(&format!("terminal-{no_color}"), b"");
     let command = format!(
         "'{}' repro --no-core '{}' -- '{}'",
-        env!("CARGO_BIN_EXE_splicefuzz"),
+        binary().display(),
         path.display(),
         splicefuzz_e2e::program("hostile-report").display()
     );

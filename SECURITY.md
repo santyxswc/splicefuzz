@@ -10,7 +10,7 @@ This is a personal project maintained on a best-effort basis. You will get an ac
 
 ## Supported versions
 
-No version has been released yet, so there is none to support. After the first release, the latest release and the current `main` branch will receive security fixes. Until then, reports about the design or about `main` are welcome.
+Only the latest release, and the current `main` branch, receive security fixes. Reports about the design are welcome too.
 
 ## Scope
 
