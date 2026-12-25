@@ -1,0 +1,11 @@
+# Crates of splicefuzz that are planned and not written yet. builder/publish.sh
+# publishes an empty version 0.0.0 of each one, so that the name is still free
+# when its first version is ready and so that the registry already knows which
+# workflow may publish it. A line is removed once the crate has been published
+# with code.
+#
+# name|first splicefuzz version with code|what the crate is
+splicefuzz-mutators|0.2|havoc and the other mutators, which record the operations they apply.
+splicefuzz-store|0.2|the corpus, the findings and their lineage on disk, written atomically.
+splicefuzz-monitor|0.2|what a campaign reports while it runs, as JSON Lines.
+splicefuzz-proto|0.4|the messages of the control channel between the fuzzer and the runtime inside the target.
