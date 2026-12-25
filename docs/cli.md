@@ -30,15 +30,17 @@ splicefuzz doctor [--format text|json]
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
+**Links.** The path of the seeds, of the output directory and of the input of `repro` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
+
 `doctor` ends with 0 whatever it finds. A reader that closes the pipe early, as in `splicefuzz doctor | head -1`, does not change the exit code.
 
 An error is one line on the standard error that starts with `splicefuzz: `, in both formats.
 
 ## `splicefuzz fuzz`
 
-`-i`, or `--input`, is a directory with the seeds. It must not be a link itself: give the path that the link points to. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or time out is saved as a finding and not mutated. If all of them do, the command ends with the code 2, and they stay in the output directory.
+`-i`, or `--input`, is a directory with the seeds. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or time out is saved as a finding and not mutated. If all of them do, the command ends with the code 2, and they stay in the output directory.
 
-`-o`, or `--output`, is the directory for the results. It must not exist, or be empty. A link is refused. What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
+`-o`, or `--output`, is the directory for the results. It must not exist, or be empty. What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
 
 `TARGET`, `@@` and the standard input work as in [`repro`](#splicefuzz-repro).
 
@@ -54,7 +56,7 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
-**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution times out. The line `repeat` of the summary has the options for it, or says which execution timed out first.
+**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution times out. The line `repeat` of the summary has the options for it, or says which execution timed out first. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
 
 **Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
 
@@ -380,7 +382,7 @@ ok       kernel: 7.3.9-arch1-1
 ok       container: probably: /.dockerenv exists
          This is a guess. A container often denies namespaces that its host allows, and the core pattern below is the one of the host.
 ok       cpus: 4
-         This version runs one target, once, and needs only one.
+         This version runs one target at a time, and needs only one.
 warning  cpu_governor: powersave
          It makes measurements of speed vary unless it is `performance`. It does not change a verdict, and splicefuzz does not touch it.
 ok       pidfd: available

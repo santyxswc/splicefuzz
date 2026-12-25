@@ -53,6 +53,13 @@ fn a_fact_that_cannot_be_found_out_is_unknown_with_its_reason() {
 }
 
 #[test]
+fn one_processor_is_enough_for_a_campaign_too() {
+    let check = cpus(Ok(1));
+    assert_eq!(check.status, Status::Ok);
+    assert!(check.note.contains("one target at a time"), "{check:?}");
+}
+
+#[test]
 fn a_container_is_only_ever_a_guess() {
     let check = container(Some("/.dockerenv"));
     assert_eq!(check.value, "probably: /.dockerenv exists");

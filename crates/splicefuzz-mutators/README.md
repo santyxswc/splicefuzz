@@ -25,6 +25,6 @@ fn main() -> Result<(), splicefuzz_core::mutation::ApplyAllError> {
 }
 ```
 
-The same seed gives the same operations in every release: the random generator is the one of `splicefuzz-core`, whose values are pinned by tests.
+With the same version, the same seed gives the same operations. Another version can give others: the values of the random generator of `splicefuzz-core` do not change between releases, and the operations that the mutator chooses with them can.
 
 The crate is `no_std` and knows nothing about processes, files or clocks. Its lints deny panics, unchecked indexing and unchecked arithmetic. The reasons are in [ADR 0007](https://github.com/santyxswc/splicefuzz/blob/main/docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md).

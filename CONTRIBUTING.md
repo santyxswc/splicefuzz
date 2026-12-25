@@ -1,6 +1,6 @@
 # Contributing
 
-The project is at its start: there is no fuzzer to run yet. This file grows with it: how to build and test is added together with the code it describes.
+splicefuzz can fuzz a program, blindly for now: nothing guides it by coverage yet. The [README](README.md#try-it) has a session to try. This file says how to report a bug, how to build and test, and what a change needs. It grows together with the code it describes.
 
 ## Reporting bugs
 
@@ -57,7 +57,7 @@ Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile o
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
 
-A test that makes a target crash passes `--no-core`, or leaves the default of `ForkExec`. A container shares the setting for core dumps with its host, and the host would store the dump.
+A test that makes a target crash with `repro` passes `--no-core`. One that uses `ForkExec` leaves its default, and `fuzz` always suppresses the dump. A container shares the setting for core dumps with its host, and the host would store the dump.
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
