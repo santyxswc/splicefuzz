@@ -1,6 +1,6 @@
 {
   "name": "splicefuzz",
-  "description": "Coverage-guided fuzzer written from scratch in Rust. It treats the program under test as hostile: every run is confined and judged from a copy, findings are grouped by cause, minimized without changing the bug, and reported as SARIF.",
+  "description": "Coverage-guided fuzzer for C and C++ programs on Linux, written from scratch in Rust and designed to treat the program under test as hostile. In development: the README says what each release can do.",
   "homepage_url": "https://github.com/santyxswc/splicefuzz",
   "repo_url": "https://github.com/santyxswc/splicefuzz",
   "license": "Apache-2.0",

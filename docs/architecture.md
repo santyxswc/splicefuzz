@@ -9,6 +9,7 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
 | [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, blind for now, which decides what is a finding and which ones are saved. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
+| [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
@@ -18,14 +19,13 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings |
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. Its own tests are those of `campaign` |
-| [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
 The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill.
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
-`splicefuzz fuzz` joins all of this in a program. It is a blind fuzzer: there is no coverage yet, so it only finds bugs that are close to the seeds.
+The program has four commands, and each one is a function of the facade. `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `doctor` looks at the host. The fuzzer is blind: there is no coverage yet, so it only finds bugs that are close to the seeds.
 
 ## How a target is run
 
@@ -33,14 +33,14 @@ The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and n
 
 1. The input is copied to a memory file, which is then sealed. The target reads it as its standard input or through a path, and cannot change it.
 2. A second memory file, of fixed size, receives the standard error. What does not fit fails to be written, and nobody has to read while the target runs. The standard output is discarded.
-3. The new process gets its own process group. Before it executes the program, it asks the kernel to kill it when the fuzzer ends, gives up the right to gain privileges, limits its core dumps, and marks every descriptor it was not given to be closed. Its environment has only what the caller passed and the options of the sanitizers.
+3. The new process gets its own process group. Before it executes the program, it asks the kernel to kill it when the fuzzer ends, gives up the right to gain privileges, limits its core dumps if it was asked to, and marks every descriptor it was not given to be closed. Its environment has only what the caller passed and the options of the sanitizers.
 4. The process executes the program itself, without `execvp`. That function gives a file that is not a program to a shell, whose exit code would look like a verdict.
 5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
 6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
 
-`repro` does this once. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
+`fuzz` does this for every input, always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
-A target that could not be started is an error and never a verdict. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+A target that could not be started is an error and never a verdict. Nothing of this confines the target. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
 ## What every executor guarantees
 
@@ -58,7 +58,7 @@ The tests are in [`testing/contract`](../testing/contract), as a function that t
 
 ## How an input is repeated
 
-These parts exist so that a campaign can be run again with the same result, and so that an input can be rebuilt without running the campaign.
+These parts exist so that a campaign can be run again with the same result, and so that an input can be rebuilt without running the campaign. What that promises to a user, how to check it and where it ends are in [`reproducibility.md`](reproducibility.md).
 
 **Random numbers.** The generator is xoshiro256++, seeded through SplitMix64 ([ADR 0002](adr/0002-own-engine-instead-of-libafl.md)). A campaign has one seed and `Streams` gives each consumer its own generator, 2^128 steps after the previous one, so one more draw in one place does not change what the others get. A generator cannot be cloned: using the same stream for two consumers does not compile. The values of a seed do not change between releases, and a table in the tests holds them.
 
@@ -93,7 +93,7 @@ An error of a port ends the campaign and is never a finding.
 
 **What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. Then it calls `campaign` with `ForkExec`, the store, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
 
-**What repeats.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds count, or a duration. If both are executions, no decision looks at the clock. Then two campaigns with the same seed, corpus and mutator save the same findings in the same order and emit the same events, apart from the times in them, as long as the target depends only on its input. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not repeat.
+**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds count, or a duration. If both are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
 
 ## How a campaign is stored
 
@@ -106,6 +106,25 @@ An error of a port ends the campaign and is never a finding.
 **A path is resolved once.** The output directory is opened once, and everything else is relative to that descriptor, one name at a time and without following links. A link that somebody plants during the campaign is refused.
 
 **What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, performs the operations with `apply`, and compares each step with the stored file.
+
+## What it costs
+
+These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, on 2026-12-25, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. They say what a blind fuzzer that starts a process for each input takes there, and nothing about how it compares with others.
+
+**Speed.** `splicefuzz fuzz`, from a release build, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
+
+| Target | Executions per second (one machine, under other load) |
+| --- | --- |
+| Without a sanitizer | 759, 782 and 796 |
+| With `-fsanitize=address` | 226, 235 and 221 |
+
+About three in ten of those executions crash, and a crash with AddressSanitizer writes a report. Another target gives other numbers.
+
+**Executions until the planted bug.** With AddressSanitizer and the seeds 1 to 10, the first crash came at the execution 2 at the earliest and 13 at the latest, with a median of 2.5. The first execution is the one of the seed, so 2 is the first changed input. The number does not depend on the load. It is small because the bug is one operation away from the seed, and it says nothing about bugs that are not.
+
+**Creating a campaign from 1000 seeds** of 31 bytes: 203, 211 and 203 ms, from the start of the program to its end, with one execution of `true` that took 2 ms (one machine, under other load, on ext4). Part of it is waiting for the disk, also for what other programs wrote.
+
+**Size of the output directory.** After 5000 executions on 1000 seeds of 10 bytes, with 8 findings: 2028 files with 196 KB of contents, of which 111 KB are the log. They take 8.5 MB on the disk, because each small file takes a block of 4 KiB. With one seed and 10,000 executions there are 30 files, which take 168 KiB.
 
 ## Layers
 

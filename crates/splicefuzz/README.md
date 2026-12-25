@@ -32,5 +32,5 @@ The results implement `serde::Serialize` and serialize to the objects that [the 
 ## Before using it
 
 * **The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Run only programs you trust, or do it in a disposable machine.
-* **Do not start other processes from the same one.** All the functions except `lineage` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start.
+* **Do not start other processes from the same one.** `fuzz`, `repro` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start.
 * **A report is text that the target wrote.** It can be forged. Only the verdict comes from the operating system.

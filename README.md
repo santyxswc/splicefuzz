@@ -8,30 +8,109 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 ## Status
 
-**There is no fuzzer here yet.** Version 0.1.0 is the first release, and it only runs a program once. What works today:
+**splicefuzz 0.2.0 is a blind fuzzer whose campaigns can be repeated exactly.** Nothing guides it yet: it does not look at which code an input reaches, so it finds only the bugs that random changes of the seeds run into. Coverage is the next version. What works today:
 
+- `splicefuzz fuzz` runs a program on random changes of some seeds and saves the inputs that make it crash or hang. The same seed and the same number of executions save the same inputs, byte by byte, if the program depends only on its input and nothing times out ([`docs/reproducibility.md`](docs/reproducibility.md)).
+- `splicefuzz lineage` rebuilds a saved input from the seed it comes from, and shows each operation.
 - `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the AddressSanitizer report it left.
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
 
-The target is not confined yet: run only programs you trust, or do it in a disposable machine. Docker is the only requirement to try it from source:
+**The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine.
+
+### Try it
+
+Docker is the only requirement. The target is [`planted-overflow.c`](testing/programs/planted-overflow.c), which has a bug on purpose: it copies a line of any length into a block of 16 bytes. The only seed is the word `hello`.
 
 ```sh
 ./dev.sh images stable
 ./dev.sh fetch
-./dev.sh clang -g -fsanitize=address testing/programs/heap-overflow.c -o target/heap-overflow
-./dev.sh cargo run --quiet --package splicefuzz-cli -- repro --no-core README.md -- target/heap-overflow
-./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor
+./dev.sh cargo build --release --package splicefuzz-cli
+./dev.sh clang -O1 -g -fsanitize=address testing/programs/planted-overflow.c -o target/planted-overflow
+./dev.sh sh -c 'mkdir -p target/seeds && echo hello > target/seeds/a'
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/first --seed 7 --budget 3000x --deterministic -- target/planted-overflow @@
 ```
 
-`repro` exits with 0 if the run is not a finding, 1 if the target crashed or timed out, 2 if the arguments or the input were refused, 3 if the target cannot be executed, and 4 if the system failed or the verdict cannot be trusted. [`docs/cli.md`](docs/cli.md) has every option and an example of each output.
+```text
+started    --seed 7, 1 seed in the queue
+progress   1000 executions in 4.8 s (206 per second), 8 findings saved, 307 more not saved
+progress   2000 executions in 9.1 s (217 per second), 8 findings saved, 622 more not saved
+progress   3000 executions in 14.0 s (212 per second), 8 findings saved, 946 more not saved
+seed       7
+ended      the budget is spent
+ran        3000 executions in 14.0 s (212 per second)
+findings   8 findings saved, 946 more not saved
+  SIGABRT (signal 6): 8 saved, 0 repeated, 946 over the limit
+repeat     --seed 7 --budget 3000x
+seeds      1 used, 0 skipped
+target     /work/target/planted-overflow
+output     target/first
+```
 
-The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), and the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md). Everything beyond 0.1.0 is a design and a plan, described below.
+It takes few executions because the bug is close to the seed: any line of more than 16 bytes triggers it. The 8 inputs are different, and the bug is the same. A campaign with findings ends with the exit code 1.
+
+`repro` runs one of them again, with the names in the report. Its output goes on with the rest of the stack and the whole report:
+
+```sh
+./dev.sh target/release/splicefuzz repro --no-core target/first/crashes/id:000005,sig:06 -- target/planted-overflow @@
+```
+
+```text
+verdict    crashed with SIGABRT (signal 6)
+elapsed    22.5 ms
+input      target/first/crashes/id:000005,sig:06 (57 bytes)
+target     /work/target/planted-overflow
+report     AddressSanitizer: heap-buffer-overflow
+access     write of 1 byte at 0x7bc40e7e0020
+stack
+  #0   main /work/testing/programs/planted-overflow.c:27:24
+...
+```
+
+`lineage` rebuilds it from the seed:
+
+```sh
+./dev.sh target/release/splicefuzz lineage target/first/crashes/id:000005,sig:06
+```
+
+```text
+seed       queue/id:000000
+input      crashes/id:000005,sig:06, after 8 operations
+  set u32le 0 2147483647
+  set u32le 2 2147483648
+  delete 3 1
+  add u32le 1 -16
+  xor-byte 0 cd
+  overwrite-copy 1 3 2
+  insert-run 2 52 6c
+  xor-byte 53 a5
+rebuilt    57 bytes, equal to the stored file
+```
+
+The same campaign in another directory leaves the same files. Only the log, which has times, and what the target wrote, which has addresses, are left out of the comparison. The summary comes first, and then `diff` finds no difference:
+
+```sh
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/second --seed 7 --budget 3000x --deterministic --quiet -- target/planted-overflow @@
+./dev.sh diff -r -x events.jsonl -x diagnostics target/first target/second && echo equal
+```
+
+```text
+...
+equal
+```
+
+The output directory of a campaign must not exist, or be empty: to run this again, remove `target/first` and `target/second` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
+
+[`docs/cli.md`](docs/cli.md) has every option and exit code, with an example of each output.
+
+### Versions
+
+The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md), and the code that exists in [`docs/architecture.md`](docs/architecture.md). Everything beyond 0.2.0 is a design and a plan, described below.
 
 | Version | What it adds |
 | --- | --- |
 | v0.1.0 | `repro`, which runs a target once and gives a typed verdict; a parser for AddressSanitizer reports; a first `doctor`; and the release pipeline: reproducible build, bill of materials and signed provenance |
-| v0.2.0 | A blind fuzzer that is reproducible: own random generator, mutations stored as data, and the lineage of every input |
+| v0.2.0 | `fuzz`, a blind fuzzer whose campaigns can be repeated from their seed, with its own random generator and mutations stored as data; an output directory in which a kill leaves no half-written input; and `lineage`, which rebuilds each saved input from its seed |
 | v0.3.0 | Coverage: the runtime in C, `splicefuzz cc`, and `showmap` with file and line |
 | v0.4.0 | The forkserver and the persistent mode, with a specified protocol and the first hostile targets |
 | v0.5.0 | Scheduling, splice, dictionaries, trimming and corpus minimization, with an ablation table |
@@ -58,12 +137,12 @@ tar -xzf "$archive"
 
 ## How it is designed
 
-`splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. Crashes are confirmed in a clean process, grouped by a signature and reduced to a small input that still triggers the same bug.
+This is the design of 1.0. Of what this paragraph describes, 0.2.0 has the engine without coverage, and it starts a process for each input. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. Crashes are confirmed in a clean process, grouped by a signature and reduced to a small input that still triggers the same bug.
 
-- **The target is treated as hostile.** The process that reads what the target writes has no permission to start it, and the one that starts it reads nothing from it. The engine never judges memory that the target can still change ([ADR 0009](docs/adr/0009-target-is-hostile.md)).
-- **The engine cannot look at the clock.** It is built without the standard library, and receives time and randomness from outside. In deterministic mode, the same seed is meant to give the same corpus ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
-- **`unsafe` lives in one crate**, and every block will be listed with the reason why it is correct.
-- **Each edge has its own byte.** The map has the size the program needs, so there are no collisions and a small program does not pay for a large map ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).
+- **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. In 1.0 the process that reads it will have no permission to start the target, the one that starts it will read nothing from it, and the engine will never judge memory that the target can still change ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Today one process does both.
+- **The engine cannot look at the clock.** It is built without the standard library, and receives the time and the seed from outside. That is what lets a campaign be repeated ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
+- **`unsafe` lives in one crate**, and [every block is listed](docs/unsafe.md) with the reason why it is correct.
+- **Each edge will have its own byte.** The map will have the size the program needs, so that there are no collisions and a small program does not pay for a large map ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).
 - **Linux first, with the seams for other systems left open** ([ADR 0010](docs/adr/0010-one-platform-now-seams-for-the-others.md)).
 
 ## How it differs from other fuzzers

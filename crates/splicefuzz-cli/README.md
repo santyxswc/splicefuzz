@@ -1,6 +1,6 @@
 # splicefuzz-cli
 
-The `splicefuzz` command. It is the beginning of a coverage-guided fuzzer for C and C++ programs on Linux. **It is blind for now:** it does not look at coverage yet, so it only finds bugs that are close to the seeds. Its campaigns can be repeated from their seed, and each input that it saves can be rebuilt.
+The `splicefuzz` command. It is the beginning of a coverage-guided fuzzer for C and C++ programs on Linux. **It is blind for now:** it does not look at coverage yet, so it only finds bugs that are close to the seeds. A campaign can be repeated from its seed, with [some limits](https://github.com/santyxswc/splicefuzz/blob/main/docs/reproducibility.md), and each input that it saves can be rebuilt.
 
 ```text
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]

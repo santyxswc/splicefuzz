@@ -194,7 +194,7 @@ fn container(sign: Option<&str>) -> Check {
 ///
 /// @return The check.
 fn cpus(count: io::Result<usize>) -> Check {
-    let note = "This version runs one target, once, and needs only one.";
+    let note = "This version runs one target at a time, and needs only one.";
     match count {
         Ok(count) => Check::new("cpus", Status::Ok, count.to_string(), note),
         Err(error) => Check::unknown("cpus", &error, note),

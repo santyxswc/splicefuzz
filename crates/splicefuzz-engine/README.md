@@ -2,7 +2,12 @@
 
 The engine of [splicefuzz](https://github.com/santyxswc/splicefuzz), and the ports it works through. The engine decides what to run and what a result means. It knows no processes and never looks at a clock: what it needs from the outside, it asks for through a trait.
 
-**The loop of the fuzzer does not exist yet.** What exists is `Executor`, the port for running a target, `Mutator`, the port for changing an input, and `repro`, which runs a target once and reads the sanitizer report it left. An executor does not have to start a process:
+It has two use cases:
+
+* `campaign` is the loop of the fuzzer. It runs the seeds, changes them until a budget is spent or somebody asks it to stop, and saves the inputs that make the target crash or time out. **It is blind for now:** it does not look at coverage. With a budget in executions, the same seed gives the same campaign, if the target depends only on its input and nothing times out.
+* `repro` runs a target once and reads the sanitizer report it left.
+
+The ports are `Executor`, `Corpus`, `Scheduler`, `Mutator`, `FindingSink`, `EventSink`, `Clock` and `StopSignal`. An executor does not have to start a process:
 
 ```rust
 use core::convert::Infallible;
