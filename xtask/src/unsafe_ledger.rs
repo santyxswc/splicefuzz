@@ -1,0 +1,212 @@
+/*
+ * @file unsafe_ledger.rs
+ * @brief Writes the list of unsafe code of the system crate, or checks it.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.1.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Writes the list of unsafe code of the system crate, or checks it.
+//!
+//! `docs/unsafe.md` names every place where the compiler trusts the author,
+//! with the reason written there. It is generated, so that new unsafe code
+//! always shows in the diff of a change. The reasons are in ADR 0007.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use crate::doc_style::Violation;
+use crate::{files, layers, workspace};
+
+mod collect;
+mod comments;
+
+use collect::Entry;
+
+/// @brief Path of the ledger from the root of the repository.
+const LEDGER: &str = "docs/unsafe.md";
+
+/// @brief The unsafe code of one crate.
+struct Crate {
+    /// @brief Name of the crate.
+    name: String,
+    /// @brief Path and entries of each file that has any, by path.
+    files: Vec<(String, Vec<Entry>)>,
+}
+
+/// @brief Runs `cargo xtask unsafe-ledger`.
+///
+/// @param args Arguments after the subcommand: none to write the ledger, or
+/// `--check` to compare it with the source code.
+///
+/// @return Nothing. What lacks a justification is printed.
+///
+/// @retval `Err(_)` Something lacks a justification, the ledger is out of date,
+/// or a file cannot be read or written.
+pub fn run(args: &[String]) -> Result<(), String> {
+    let check = match args {
+        [] => false,
+        [option] if option == "--check" => true,
+        _ => return Err("usage: cargo xtask unsafe-ledger [--check]".to_owned()),
+    };
+    let root = workspace::root()?;
+    let unsafe_code = match layers::system_crate(&root)? {
+        Some((name, directory)) => Some(read(&root, name, &directory)?),
+        None => None,
+    };
+    let text = render(unsafe_code.as_ref());
+    let path = root.join(LEDGER);
+    let total = unsafe_code.map_or(0, |found| found.total());
+    if check {
+        let current = match std::fs::read_to_string(&path) {
+            Ok(current) => current,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("{LEDGER}: {error}")),
+        };
+        if current != text {
+            return Err(format!(
+                "unsafe-ledger: {LEDGER} is missing or out of date, run cargo xtask unsafe-ledger"
+            ));
+        }
+        println!("unsafe-ledger: {total} entries, up to date");
+    } else {
+        std::fs::write(&path, text).map_err(|error| format!("{LEDGER}: {error}"))?;
+        println!("unsafe-ledger: {total} entries written to {LEDGER}");
+    }
+    Ok(())
+}
+
+impl Crate {
+    /// @brief Counts the entries.
+    ///
+    /// @return The number of entries in all files.
+    fn total(&self) -> usize {
+        self.files.iter().map(|(_, entries)| entries.len()).sum()
+    }
+}
+
+/// @brief Collects the unsafe code of a crate, tests included.
+///
+/// @param root Root of the repository.
+///
+/// @param name Name of the crate.
+///
+/// @param directory Directory of its manifest.
+///
+/// @return The entries of every file.
+///
+/// @retval `Err(_)` A file cannot be read, or something lacks a justification.
+/// Each case is printed.
+fn read(root: &Path, name: String, directory: &Path) -> Result<Crate, String> {
+    let directory = directory
+        .strip_prefix(root)
+        .map_err(|_| format!("{name}: is outside the repository"))?;
+    let mut sources = 0;
+    let mut files = Vec::new();
+    let mut violations = Vec::new();
+    for path in files::list(root)? {
+        let relative = Path::new(&path);
+        if relative
+            .extension()
+            .is_none_or(|extension| extension != "rs")
+            || !relative.starts_with(directory)
+        {
+            continue;
+        }
+        sources += 1;
+        let source = std::fs::read_to_string(root.join(&path))
+            .map_err(|error| format!("{path}: {error}"))?;
+        let (entries, problems) = collect::collect(&source);
+        violations.extend(problems.into_iter().map(|problem| Violation {
+            path: path.clone(),
+            line: problem.line,
+            message: problem.message,
+        }));
+        if !entries.is_empty() {
+            files.push((path, entries));
+        }
+    }
+    if sources == 0 {
+        // A listing that went wrong must not look like a crate without unsafe.
+        return Err(format!("unsafe-ledger: found no Rust files in {name}"));
+    }
+    violations.sort();
+    for violation in &violations {
+        eprintln!("{violation}");
+    }
+    if violations.is_empty() {
+        Ok(Crate { name, files })
+    } else {
+        Err(format!("unsafe-ledger: {} violations", violations.len()))
+    }
+}
+
+/// @brief Writes the ledger.
+///
+/// @param unsafe_code The unsafe code, or `None` if no crate may have any.
+///
+/// @return Contents of the file.
+fn render(unsafe_code: Option<&Crate>) -> String {
+    let mut text = "# Unsafe code\n\n\
+        This file is generated by `cargo xtask unsafe-ledger`. Do not edit it: \
+        CI compares it with the source code.\n\n"
+        .to_owned();
+    let Some(found) = unsafe_code else {
+        text.push_str(
+            "**There is no `unsafe` code yet.** No crate of the workspace has the layer \
+             `system`, the only one where it is allowed \
+             ([ADR 0007](adr/0007-unsafe-in-one-crate-and-pure-crates.md)).\n",
+        );
+        return text;
+    };
+    // Writing to a String cannot fail.
+    let _ = writeln!(
+        text,
+        "**Total: {}**, in {} files of `{}`, the only crate where `unsafe` is allowed \
+         ([ADR 0007](adr/0007-unsafe-in-one-crate-and-pure-crates.md)).",
+        found.total(),
+        found.files.len(),
+        found.name
+    );
+    for (path, entries) in &found.files {
+        let _ = writeln!(
+            text,
+            "\n## `{path}`\n\n| Line | Kind | Item | Justification |\n| ---: | --- | --- | --- |"
+        );
+        for entry in entries {
+            let _ = writeln!(
+                text,
+                "| {} | {} | `{}` | {} |",
+                entry.line,
+                entry.kind,
+                entry.item,
+                cell(&entry.justification)
+            );
+        }
+    }
+    text
+}
+
+/// @brief Escapes text for a cell of a Markdown table.
+///
+/// @param text Text in one line, with inline code between backticks.
+///
+/// @return The text without anything that ends the cell or starts an HTML tag.
+fn cell(text: &str) -> String {
+    let mut code = false;
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '`' => code = !code,
+            '|' => escaped.push('\\'),
+            '<' if !code => escaped.push('\\'),
+            _ => {}
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+#[cfg(test)]
+mod tests;
