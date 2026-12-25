@@ -61,7 +61,8 @@ pub type PortsError<X, C, F> =
 /// @brief Fuzzes a target without looking at its coverage.
 ///
 /// First every seed is run once, in the order of the entries. One that crashes
-/// or times out is a finding and is not mutated. Then, until the budget is spent
+/// or times out is a finding, derived from its entry by no operations, and is not
+/// mutated. Then, until the budget is spent
 /// or a stop is requested, the scheduler chooses a seed, the mutator changes a
 /// copy of it, and the target is run on the result. A crash or a timeout is a
 /// finding. Everything else is forgotten.
@@ -197,7 +198,12 @@ where
             self.ports.events.emit(&Event::SeedRun { entry, verdict });
             match FindingKind::of(verdict) {
                 Some(kind) => {
-                    self.finding(kind, Origin::Seed { entry }, || Lineage::Seed)?;
+                    // Not `Lineage::Seed`, which only an entry has: the finding
+                    // is another input, equal to the entry.
+                    self.finding(kind, Origin::Seed { entry }, || Lineage::Derived {
+                        parent: entry,
+                        ops: Vec::new(),
+                    })?;
                 }
                 None => parents.push(entry),
             }

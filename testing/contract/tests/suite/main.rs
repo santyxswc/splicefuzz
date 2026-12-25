@@ -9,6 +9,7 @@
 
 //! @brief The battery on executors without processes, right and wrong.
 
+mod ports;
 mod support;
 mod synthetic;
 mod table;

@@ -1,0 +1,395 @@
+/*
+ * @file campaign.rs
+ * @brief Creates the output directory of a campaign and writes in it.
+ * @author Santiago Caicedo
+ * @date 2026-12-25
+ * @since 0.2.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief Creates the output directory of a campaign and writes in it.
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+
+use splicefuzz_core::lineage::{self, EntryId, Lineage};
+use splicefuzz_engine::{Corpus, Finding, FindingKind, FindingSink};
+use splicefuzz_os::directory::{Directory, DirectoryError, FileName};
+
+use crate::error::StoreError;
+use crate::layout::{FOLDERS, FORMAT, SavedInput, StoredFile};
+use crate::output::{OutputDirectory, PRIVATE, StoreLimits};
+use crate::seeds::Seed;
+
+/// @brief The queue of a campaign, in memory: the [`Corpus`] of the engine.
+///
+/// An entry is read each time it is mutated, so it does not come from the disk,
+/// where somebody could also change it during the campaign. A copy of this value
+/// has the same entries and takes no memory for them. It does not borrow the
+/// [`Campaign`], which the engine needs at the same time to store findings.
+#[derive(Debug, Clone)]
+pub struct Queue {
+    /// @brief The bytes of each entry. There are at most `u32::MAX`.
+    entries: Arc<[Vec<u8>]>,
+}
+
+impl Corpus for Queue {
+    type Error = StoreError;
+
+    /// @brief Counts the entries.
+    ///
+    /// @return How many there are.
+    fn entry_count(&self) -> u32 {
+        u32::try_from(self.entries.len()).unwrap_or(u32::MAX)
+    }
+
+    /// @brief Copies an entry.
+    ///
+    /// @param entry The entry.
+    ///
+    /// @param\[out\] input Receives its bytes, after what it already has.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StoreError::UnknownEntry { .. })` There is no such entry.
+    fn read(&mut self, entry: EntryId, input: &mut Vec<u8>) -> Result<(), StoreError> {
+        let bytes = usize::try_from(entry.number())
+            .ok()
+            .and_then(|index| self.entries.get(index))
+            .ok_or(StoreError::UnknownEntry { entry })?;
+        input.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// @brief The output directory of a campaign that is running.
+///
+/// It is the [`FindingSink`] of the engine, and [`Campaign::queue`] gives the
+/// [`Corpus`]. Only this value writes in the directory. It holds the directories that it
+/// created open, so nothing is written if another one, or a link, takes the
+/// place of one of them.
+#[derive(Debug)]
+pub struct Campaign {
+    /// @brief The same directory, for reading.
+    output: OutputDirectory,
+    /// @brief The directories of the layout, with their paths.
+    folders: Vec<(&'static str, Directory)>,
+    /// @brief The entries of the queue.
+    queue: Queue,
+    /// @brief The number of the next crash.
+    next_crash: u32,
+    /// @brief The number of the next hang.
+    next_hang: u32,
+}
+
+impl Campaign {
+    /// @brief Creates an output directory and puts the seeds in its queue.
+    ///
+    /// The files are written without waiting for the disk one by one. When all
+    /// of them are there, the whole file system is synced once, and only then the
+    /// file with the version of the layout is written. If this is killed or fails
+    /// in the middle, or the power does, what is left is not taken for a campaign,
+    /// and has to be removed before the path is used again.
+    ///
+    /// @param path The directory. It must not exist, or be empty. An empty one
+    /// keeps its permissions, and the ones inside are only for this user. Other
+    /// users should not be able to write in it.
+    ///
+    /// @param seeds The seeds. They become the entries from 0, in this order.
+    /// There can be none. Their bytes stay in memory for [`Campaign::queue`].
+    ///
+    /// @param limits How large the files can be.
+    ///
+    /// @return The campaign.
+    ///
+    /// @retval `Err(StoreError::Directory { .. })` The path is a link or a file,
+    /// or it cannot be created.
+    ///
+    /// @retval `Err(StoreError::NotEmpty { .. })` The directory has something in
+    /// it.
+    ///
+    /// @retval `Err(StoreError::InputTooLong { .. })` A seed is longer than
+    /// [`StoreLimits::max_input_len`]. Nothing was created.
+    ///
+    /// @retval `Err(StoreError::Full)` There are more seeds than numbers.
+    /// Nothing was created.
+    ///
+    /// @retval `Err(StoreError::Sync { .. })` The files may not be on the disk.
+    ///
+    /// @retval `Err(_)` A directory or a file cannot be created, as in
+    /// [`Campaign::save`].
+    pub fn create(path: &Path, seeds: Vec<Seed>, limits: StoreLimits) -> Result<Self, StoreError> {
+        let queue_len = u32::try_from(seeds.len()).map_err(|_| StoreError::Full)?;
+        let entries = || (0..queue_len).map(|number| SavedInput::Queue(EntryId::new(number)));
+        for (input, seed) in entries().zip(&seeds) {
+            check_length(input, &seed.bytes, limits.max_input_len)?;
+        }
+
+        let output = OutputDirectory::new(create_empty(path)?, limits);
+        let mut folders = Vec::with_capacity(FOLDERS.len());
+        for folder in FOLDERS {
+            folders.push((folder, output.create_folder(folder)?));
+        }
+        let (seed_names, bytes): (Vec<FileName>, Vec<Vec<u8>>) = seeds
+            .into_iter()
+            .map(|seed| (seed.name, seed.bytes))
+            .unzip();
+        let campaign = Self {
+            output,
+            folders,
+            queue: Queue {
+                entries: bytes.into(),
+            },
+            next_crash: 0,
+            next_hang: 0,
+        };
+        let unsynced = Directory::create_file_unsynced;
+        let record = lineage::encode(&Lineage::Seed);
+        let mut names = String::new();
+        let seeds = seed_names.iter().zip(campaign.queue.entries.iter());
+        for (input, (name, bytes)) in entries().zip(seeds) {
+            campaign.write_with(StoredFile::Lineage(input), record.as_bytes(), unsynced)?;
+            campaign.write_with(StoredFile::Input(input), bytes, unsynced)?;
+            // Writing to a string does not fail.
+            let _ = writeln!(names, "{:06} {} {name}", input.number(), bytes.len());
+        }
+        campaign.write_with(StoredFile::Seeds, names.as_bytes(), unsynced)?;
+        campaign.output.sync()?;
+        campaign.write(StoredFile::Format, FORMAT.as_bytes())?;
+        Ok(campaign)
+    }
+
+    /// @brief Gives the directory for reading.
+    ///
+    /// @return The directory, with the limits of this campaign.
+    #[must_use]
+    pub fn output(&self) -> &OutputDirectory {
+        &self.output
+    }
+
+    /// @brief Gives the entries of the queue, for the engine.
+    ///
+    /// @return The entries. They are the same ones as on the disk when the
+    /// campaign was created.
+    #[must_use]
+    pub fn queue(&self) -> Queue {
+        self.queue.clone()
+    }
+
+    /// @brief Stores an input that made the target crash or time out.
+    ///
+    /// The input itself is written last. Whoever sees it finds its lineage and
+    /// the diagnostics.
+    ///
+    /// @param finding The input and what is known about it. The first
+    /// [`StoreLimits::max_diagnostics_len`] bytes of the diagnostics are kept.
+    /// The number of the execution is not stored.
+    ///
+    /// @return The name under which it is stored.
+    ///
+    /// @retval `Err(StoreError::InputTooLong { .. })` The input is longer than
+    /// the maximum.
+    ///
+    /// @retval `Err(StoreError::NoParent { .. })` Its lineage is
+    /// [`Lineage::Seed`].
+    ///
+    /// @retval `Err(StoreError::UnknownParent { .. })` Its parent is not in the
+    /// queue.
+    ///
+    /// @retval `Err(StoreError::Lineage { .. })` Its record would not be read
+    /// back with the limits of this campaign.
+    ///
+    /// @retval `Err(StoreError::Full)` There are no numbers left.
+    ///
+    /// @retval `Err(StoreError::Folder { .. })` A directory of the layout cannot
+    /// be opened, or is a link now.
+    ///
+    /// @retval `Err(StoreError::Replaced { .. })` A directory of the layout is
+    /// another one now.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` A file cannot be written, or its
+    /// name is taken.
+    ///
+    /// @note Whether the lineage gives these bytes is not checked here.
+    /// [`OutputDirectory::rebuild`] does it.
+    ///
+    /// @post After a failure to write, the number is not used again, so the next
+    /// finding does not meet what this one left. After the other errors nothing
+    /// was written and the number is free.
+    pub fn save(&mut self, finding: &Finding<'_>) -> Result<SavedInput, StoreError> {
+        let (input, next) = match finding.kind {
+            FindingKind::Crashed { signal } => (
+                SavedInput::Crash {
+                    number: self.next_crash,
+                    signal,
+                },
+                &mut self.next_crash,
+            ),
+            FindingKind::TimedOut => (SavedInput::Hang(self.next_hang), &mut self.next_hang),
+        };
+        let limits = self.output.limits();
+        check_length(input, finding.input, limits.max_input_len)?;
+        let Lineage::Derived { parent, .. } = *finding.lineage else {
+            return Err(StoreError::NoParent { input });
+        };
+        if parent.number() >= self.queue.entry_count() {
+            return Err(StoreError::UnknownParent { input, parent });
+        }
+        let record = lineage::encode(finding.lineage);
+        lineage::decode(record.as_bytes(), &limits.lineage)
+            .map_err(|source| StoreError::Lineage { input, source })?;
+        let diagnostics = finding
+            .diagnostics
+            .get(..limits.max_diagnostics_len)
+            .unwrap_or(finding.diagnostics);
+
+        *next = next.checked_add(1).ok_or(StoreError::Full)?;
+        self.write(StoredFile::Diagnostics(input), diagnostics)?;
+        self.write(StoredFile::Lineage(input), record.as_bytes())?;
+        self.write(StoredFile::Input(input), finding.input)?;
+        Ok(input)
+    }
+
+    /// @brief Creates a file that is on the disk when this returns.
+    ///
+    /// @param file The file.
+    ///
+    /// @param contents Its contents.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` The same as [`Campaign::write_with`].
+    fn write(&self, file: StoredFile, contents: &[u8]) -> Result<(), StoreError> {
+        self.write_with(file, contents, Directory::create_file)
+    }
+
+    /// @brief Creates a file.
+    ///
+    /// @param file The file.
+    ///
+    /// @param contents Its contents.
+    ///
+    /// @param create Creates it in its directory.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StoreError::Folder { .. })` Its directory cannot be opened.
+    ///
+    /// @retval `Err(StoreError::Replaced { .. })` Its directory is not the one
+    /// that was created.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` It cannot be created.
+    fn write_with(
+        &self,
+        file: StoredFile,
+        contents: &[u8],
+        create: fn(&Directory, &FileName, &[u8]) -> Result<(), DirectoryError>,
+    ) -> Result<(), StoreError> {
+        let folder = file.folder();
+        // Writing through the handle alone would be safe, but after a change of
+        // the path the findings would go where nobody looks for them.
+        let found = self.output.folder(&folder)?;
+        let ours = self
+            .folders
+            .iter()
+            .any(|(path, held)| *path == folder && held.is_same(&found));
+        if !ours {
+            return Err(StoreError::Replaced { folder });
+        }
+        create(&found, &file.name(), contents).map_err(|source| StoreError::Write { file, source })
+    }
+}
+
+impl FindingSink for Campaign {
+    type Error = StoreError;
+
+    /// @brief Stores a finding, as [`Campaign::save`].
+    ///
+    /// @param finding The finding.
+    ///
+    /// @return Nothing. The finding is on the disk.
+    ///
+    /// @retval `Err(_)` The same as [`Campaign::save`]. Files of the finding can
+    /// be left, and the input is not among them, unless only the last sync
+    /// failed.
+    fn record(&mut self, finding: &Finding<'_>) -> Result<(), StoreError> {
+        self.save(finding).map(drop)
+    }
+}
+
+/// @brief Creates a directory, or opens one that is empty.
+///
+/// @param path The directory.
+///
+/// @return The directory.
+///
+/// @retval `Err(StoreError::NotEmpty { .. })` It has something in it.
+///
+/// @retval `Err(StoreError::Directory { .. })` It cannot be used.
+fn create_empty(path: &Path) -> Result<Directory, StoreError> {
+    let directory = match Directory::create(path, PRIVATE) {
+        Err(DirectoryError::Exists) => Directory::open(path),
+        result => result,
+    };
+    directory
+        .and_then(|directory| directory.names(0).map(|_| directory))
+        .map_err(|error| match error {
+            DirectoryError::TooManyNames { .. } => StoreError::NotEmpty {
+                path: path.to_owned(),
+            },
+            source => StoreError::Directory {
+                path: path.to_owned(),
+                source,
+            },
+        })
+}
+
+/// @brief Checks that an input can be read back.
+///
+/// @param input The input it would be.
+///
+/// @param bytes Its bytes.
+///
+/// @param maximum The maximum length.
+///
+/// @return Nothing.
+///
+/// @retval `Err(StoreError::InputTooLong { .. })` It is longer.
+fn check_length(input: SavedInput, bytes: &[u8], maximum: u32) -> Result<(), StoreError> {
+    if u32::try_from(bytes.len()).is_ok_and(|length| length <= maximum) {
+        Ok(())
+    } else {
+        Err(StoreError::InputTooLong { input, maximum })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_do_not_start_again() {
+        let seed = Seed {
+            name: FileName::new(b"a").unwrap(),
+            bytes: vec![],
+        };
+        let path = std::env::temp_dir().join(format!("store-full-{}", std::process::id()));
+        let mut campaign = Campaign::create(&path, vec![seed], StoreLimits::default()).unwrap();
+        campaign.next_hang = u32::MAX;
+        let error = campaign
+            .save(&Finding {
+                kind: FindingKind::TimedOut,
+                execution: 1,
+                input: b"",
+                lineage: &Lineage::Derived {
+                    parent: EntryId::new(0),
+                    ops: vec![],
+                },
+                diagnostics: b"",
+            })
+            .unwrap_err();
+        assert!(matches!(error, StoreError::Full), "{error:?}");
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}

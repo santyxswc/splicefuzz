@@ -11,6 +11,7 @@
 
 #![cfg(target_os = "linux")]
 
+mod directory;
 mod file;
 mod memfd;
 mod probe;

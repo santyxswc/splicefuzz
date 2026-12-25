@@ -17,10 +17,11 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read as _};
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::{env, fmt};
 
-use rustix::fs::{Access, Mode, OFlags};
+use rustix::fs::{Access, AtFlags, CWD, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 /// @brief Why a file was not read.
@@ -89,29 +90,73 @@ impl Error for ReadError {
 ///
 /// @retval `Err(ReadError::System(_))` It cannot be opened or read.
 pub fn read_regular(path: &Path, maximum: u64) -> Result<Vec<u8>, ReadError> {
+    let mut contents = Vec::new();
+    read_regular_at(CWD, path, maximum, &mut contents)?;
+    Ok(contents)
+}
+
+/// @brief Reads a whole regular file within a limit, from a directory that is
+/// already open.
+///
+/// @param directory Where a relative path starts.
+///
+/// @param path The file. Only its last component must not be a link.
+///
+/// @param maximum Most bytes that are accepted.
+///
+/// @param\[out\] contents Receives the contents. What it had is dropped, and
+/// its memory is used again.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The same as [`read_regular`]. `contents` can then have a
+/// part of the file.
+pub(crate) fn read_regular_at(
+    directory: BorrowedFd<'_>,
+    path: &Path,
+    maximum: u64,
+    contents: &mut Vec<u8>,
+) -> Result<(), ReadError> {
+    contents.clear();
     let flags =
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let file = rustix::fs::open(path, flags, Mode::empty()).map_err(|error| match error {
-        // The same number means that the directories have too many links.
-        Errno::LOOP if path.is_symlink() => ReadError::Link,
-        // A socket, or a device without a driver.
-        Errno::NXIO => ReadError::NotRegular,
-        error => ReadError::System(error.into()),
+    let file = rustix::fs::openat(directory, path, flags, Mode::empty()).map_err(|error| {
+        match error {
+            // The same number means that the directories have too many links.
+            Errno::LOOP if is_link(directory, path) => ReadError::Link,
+            // A socket, or a device without a driver.
+            Errno::NXIO => ReadError::NotRegular,
+            error => ReadError::System(error.into()),
+        }
     })?;
     let file = File::from(file);
     if !file.metadata().map_err(ReadError::System)?.is_file() {
         return Err(ReadError::NotRegular);
     }
-    let mut contents = Vec::new();
     // One byte more tells a file of that size from a larger one.
     file.take(maximum.saturating_add(1))
-        .read_to_end(&mut contents)
+        .read_to_end(contents)
         .map_err(ReadError::System)?;
     if u64::try_from(contents.len()).is_ok_and(|length| length <= maximum) {
-        Ok(contents)
+        Ok(())
     } else {
         Err(ReadError::TooLarge { maximum })
     }
+}
+
+/// @brief Tells whether a path is a symbolic link.
+///
+/// It only explains a refusal that already took place. Nothing is opened
+/// because of the answer.
+///
+/// @param directory Where a relative path starts.
+///
+/// @param path The path.
+///
+/// @return `false` also if the system cannot tell.
+pub(crate) fn is_link(directory: BorrowedFd<'_>, path: &Path) -> bool {
+    rustix::fs::statat(directory, path, AtFlags::SYMLINK_NOFOLLOW)
+        .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode).is_symlink())
 }
 
 /// @brief Finds a program in the directories of the variable `PATH` of this

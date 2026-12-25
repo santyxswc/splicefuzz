@@ -19,6 +19,7 @@ use splicefuzz_engine::{
 };
 
 use crate::{Calls, Injected};
+use splicefuzz_contract::ports::{Inspect, Seen};
 
 /// @brief A corpus in memory that remembers what was read.
 #[derive(Debug, Clone, Default)]
@@ -160,6 +161,35 @@ impl FindingSink for MemoryFindings {
             diagnostics: finding.diagnostics.to_vec(),
         });
         Ok(())
+    }
+}
+
+impl Inspect for MemoryFindings {
+    /// @brief Copies what was saved, without the numbers of the executions.
+    ///
+    /// @return The crashes and then the timeouts.
+    fn seen(&self) -> Vec<Seen> {
+        let of = |timeouts: bool| {
+            self.saved
+                .iter()
+                .filter(move |found| (found.kind == FindingKind::TimedOut) == timeouts)
+        };
+        of(false)
+            .chain(of(true))
+            .map(|found| Seen {
+                kind: found.kind,
+                input: found.input.clone(),
+                lineage: found.lineage.clone(),
+                diagnostics: found.diagnostics.clone(),
+            })
+            .collect()
+    }
+
+    /// @brief Makes the next call fail.
+    ///
+    /// @param _kind Not used: whatever it is for, it fails.
+    fn break_next(&mut self, _kind: FindingKind) {
+        self.calls.failing = Some(self.calls.count + 1);
     }
 }
 

@@ -67,6 +67,11 @@ layer = "adapter"
 depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os"]
 external = ["thiserror"]
 
+[workspace.metadata.layers.splicefuzz-store]
+layer = "adapter"
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os"]
+external = ["thiserror"]
+
 [workspace.metadata.layers.splicefuzz]
 layer = "app"
 depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-os", "splicefuzz-triage"]
@@ -84,12 +89,12 @@ external = []
 
 [workspace.metadata.layers.splicefuzz-e2e]
 layer = "tool"
-depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec"]
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-store"]
 external = []
 
 [workspace.metadata.layers.splicefuzz-synthetic]
 layer = "tool"
-depends-on = ["splicefuzz-core", "splicefuzz-engine"]
+depends-on = ["splicefuzz-contract", "splicefuzz-core", "splicefuzz-engine"]
 external = []
 
 [workspace.metadata.layers.xtask]

@@ -1,13 +1,13 @@
 /*
  * @file lib.rs
- * @brief Tests that every executor has to pass.
+ * @brief Tests that every implementation of a port has to pass.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.2.0
  * @copyright Apache-2.0
  */
 
-//! @brief Tests that every executor has to pass.
+//! @brief Tests that every implementation of a port has to pass.
 //!
 //! Executors can replace each other only if a crash, a timeout and "the input"
 //! mean the same in all of them. The type system does not say that, so it is
@@ -20,8 +20,12 @@
 //!   process is skipped for a subject without processes, and the report says so.
 //!
 //! The points of the contract are the variants of [`Point`].
+//!
+//! [`ports`] does the same for the other two ports that have more than one
+//! implementation: the corpus and the sink of findings.
 
 mod battery;
+pub mod ports;
 mod processes;
 mod report;
 mod table;

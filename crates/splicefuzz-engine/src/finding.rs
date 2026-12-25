@@ -69,6 +69,10 @@ pub struct Finding<'a> {
     pub input: &'a [u8],
     /// @brief Where the input comes from. The operations rebuild it from the
     /// bytes of its parent, with the maximum length of the mutator.
+    ///
+    /// The campaign always gives a [`Lineage::Derived`]. A seed that is itself a
+    /// finding comes from its own entry, with an empty list of operations.
+    /// [`Lineage::Seed`] is for the entries of the corpus.
     pub lineage: &'a Lineage,
     /// @brief What [`Executor::diagnostics`](crate::Executor::diagnostics) gave
     /// for this execution.

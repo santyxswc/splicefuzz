@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `splicefuzz-core` describes the mutations of an input as data (`mutation`) and performs them with one strict function, used to mutate and to rebuild. The origin of an input is written as a canonical text record (`lineage`), whose decoder treats it as hostile and is fuzzed.
 - `splicefuzz-mutators`, a `no_std` crate with the mutator `Havoc`, which performs a random number of random operations. It implements `Mutator`, a new port of `splicefuzz-engine`. No command uses it yet.
 - `splicefuzz-engine` has the loop of a blind fuzzer, `campaign`. It runs the seeds, mutates them until a budget is spent or a stop is requested, saves a limited number of findings for each way of ending, and tells what happens through events. With a budget in executions the same seed gives the same campaign, and a timeout, which can break that, is reported. It works through ports, so it is tested with a synthetic target. No command uses it yet.
+- `splicefuzz-store`, a crate that reads a directory of seeds as hostile input and keeps the output directory of a campaign: the queue, the crashes, the hangs and the lineage of each input, from which a saved input is rebuilt and compared. A kill leaves no half-written file. It implements the ports `Corpus` and `FindingSink` of the engine. The layout is specified in `docs/output-directory.md`. No command uses it yet.
+- `splicefuzz-os` has open directories that no later change of a path can redirect, and creates files in them that appear whole or not at all, without overwriting (`directory`).
 
 ### Changed
 

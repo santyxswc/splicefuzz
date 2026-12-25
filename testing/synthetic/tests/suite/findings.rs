@@ -76,14 +76,19 @@ fn a_bad_seed_is_a_finding_and_never_a_parent() {
             )
         })
         .collect();
+    let entries = [0, 1, 2, 3].map(EntryId::new);
+    // Each one is its own entry, to which nothing was done.
+    let unchanged = |parent| Lineage::Derived {
+        parent,
+        ops: Vec::new(),
+    };
     assert_eq!(
         seeds,
         [
-            (crash(11), 2, &b"crash"[..], &Lineage::Seed),
-            (FindingKind::TimedOut, 4, b"hang", &Lineage::Seed),
+            (crash(11), 2, &b"crash"[..], &unchanged(entries[1])),
+            (FindingKind::TimedOut, 4, b"hang", &unchanged(entries[3])),
         ]
     );
-    let entries = [0, 1, 2, 3].map(EntryId::new);
     let (first, later) = ports.corpus.reads.split_at(4);
     assert_eq!(first, entries);
     assert_eq!(later.len(), 996);
