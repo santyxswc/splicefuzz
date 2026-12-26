@@ -1,10 +1,12 @@
 # The command line
 
-There are four commands. `splicefuzz fuzz` runs a target on random changes of some seeds and saves the inputs that make it crash or hang. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+There are six commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds and saves the inputs that make it crash or hang. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
 
-**The fuzzer is blind for now.** It does not look at the coverage of the target, so it only finds bugs that are close to the seeds. The engine can already use coverage, but nothing measures that of a real target yet. What this document says about coverage is marked.
+**The fuzzer is blind for now.** It does not look at the coverage of the target, also if `splicefuzz cc` compiled it, so it only finds bugs that are close to the seeds. The engine can already use coverage, but the executor does not read that of a real target yet. What this document says about coverage is marked.
 
 ```text
+splicefuzz cc [--asan] [--ubsan] -- <ARGUMENTS OF clang...>
+splicefuzz c++ [--asan] [--ubsan] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--quiet] [--timeout 1s] [--max-len 1MiB] [--env NAME=VALUE]...
@@ -33,9 +35,89 @@ A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budg
 
 **Links.** The path of the seeds, of the output directory and of the input of `repro` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
 
+`cc` and `c++` end with the code of the compiler, which can be any of these with another meaning. [Their section](#splicefuzz-cc) says which codes are of the wrapper.
+
 `doctor` ends with 0 whatever it finds. A reader that closes the pipe early, as in `splicefuzz doctor | head -1`, does not change the exit code.
 
 An error is one line on the standard error that starts with `splicefuzz: `, in both formats.
+
+## `splicefuzz cc`
+
+It runs clang with what the coverage of a target needs. `splicefuzz c++` is the same with `clang++`. Everything after `--` goes to the compiler as it is and in its order.
+
+```sh
+splicefuzz cc --asan -- -O1 -o parser parser.c
+```
+
+The program that comes out has the [runtime of splicefuzz](protocol.md) in it. Without a fuzzer it does the same as before, only slower.
+
+| Option | Meaning |
+| --- | --- |
+| `--asan` | Adds AddressSanitizer |
+| `--ubsan` | Adds UndefinedBehaviorSanitizer, and ends the program at the first error |
+
+### In a build system
+
+Under the name `splicefuzz-cc` or `splicefuzz-c++`, the program takes every argument as one of the compiler. A link is enough:
+
+```sh
+ln -s "$(command -v splicefuzz)" ~/.local/bin/splicefuzz-cc
+ln -s "$(command -v splicefuzz)" ~/.local/bin/splicefuzz-c++
+SPLICEFUZZ_ASAN=1 make CC=splicefuzz-cc CXX=splicefuzz-c++
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN` | `1` is the same as `--asan` and `--ubsan`. `0`, empty or absent is off, and any other value is refused. They are only looked at under these two names |
+| `SPLICEFUZZ_CLANG`, `SPLICEFUZZ_CLANGXX` | The compiler for C and for C++: a path, or a name that is looked up in `PATH`. Without them, `clang` and `clang++`. They also apply to `splicefuzz cc` and `splicefuzz c++` |
+
+The compiler is a program that you trust. It gets your environment, your terminal and no deadline.
+
+### What it adds
+
+It goes before your arguments, so where two options contradict each other, yours wins.
+
+| When | What |
+| --- | --- |
+| Always | `-fsanitize-coverage=trace-pc-guard,pc-table` and `-fno-omit-frame-pointer` |
+| Your arguments choose no level of debug information | `-gline-tables-only` |
+| `--asan` | `-fsanitize=address` |
+| `--ubsan` | `-fsanitize=undefined -fno-sanitize-recover=all` |
+| The command links a program | The runtime, and `-Wl,--export-dynamic-symbol=__sanitizer_cov_*`, so that a library that is loaded with `dlopen` finds it |
+| It links a program, and no sanitizer is on | `-fno-sanitize-link-runtime`. Without it, clang links the runtime of UndefinedBehaviorSanitizer because of the coverage. That runtime handles SIGSEGV, and a crash would look like an exit code |
+
+They are between `--start-no-unused-arguments` and `--end-no-unused-arguments`, so that `-Werror` does not fail because a command has no use for one. If the first argument is `-cc1` or `-cc1as`, nothing is added.
+
+**The runtime is compiled each time a program is linked**, by the same compiler, in a private directory under `TMPDIR` that is removed at the end. If the command is killed with SIGKILL or SIGHUP, or interrupted twice, the directory `splicefuzz-cc-*` stays.
+
+These arguments of yours are used for the runtime too, because they choose the machine or where its files are: `--target=`, `-target`, everything that starts with `-m` except `-mllvm`, `--sysroot`, `-isysroot`, `--gcc-toolchain=`, `--gcc-install-dir=`, `--gcc-triple=`, `-B`, `-resource-dir`, `--config`, `--no-default-config` and `-fcf-protection`.
+
+**No runtime is linked** when the command makes no program:
+
+- it stops before the link: `-c`, `-S`, `-E`, `-M`, `-MM`, `-fsyntax-only` and the like;
+- it only asks something: `--version`, `-dumpmachine`, `-print-*` and the like;
+- it has no inputs, or only headers;
+- it makes a shared library or an object: `-shared` or `-r`, also inside `-Wl,` or after `-Xlinker`.
+
+The edges of a shared library are counted by the runtime of the program that loads it. So the program has to be linked with `splicefuzz cc` too.
+
+### Exit codes of the wrapper
+
+| Code | Meaning |
+| --- | --- |
+| 2 | The arguments of `splicefuzz`, or `SPLICEFUZZ_ASAN` or `SPLICEFUZZ_UBSAN`, were refused |
+| 3 | There is no compiler, it cannot be executed, or it does not compile the runtime |
+| 4 | The private directory cannot be written |
+
+Any other code, and also these after a message of the compiler, is the one of the compiler. If a signal ended it, the code is 128 and the number of the signal. A first Ctrl-C ends the compiler with SIGTERM and removes the directory.
+
+### Limits
+
+- **An option inside a response file (`@file`) is not seen.** The file goes to the compiler as it is, and counts as an input. A `-c` or `-shared` in it has to be on the command line, or the runtime is linked where it should not be. The same holds for a `-fsanitize=`, or the link fails because the runtime of that sanitizer is missing; `-fsanitize-link-runtime` in your arguments also solves that.
+- Options in a configuration file of clang are not seen either.
+- A program that is linked with `ld` directly, and not through the compiler, has no runtime.
+- `-nostdlib` and a program without the C library do not work: the runtime needs it.
+- It is tested with clang 23 on x86-64. Other versions and machines are not tested yet.
 
 ## `splicefuzz fuzz`
 
@@ -384,7 +466,7 @@ Every string is printable ASCII, also after a JSON reader has undone its own esc
 
 ## `splicefuzz doctor`
 
-It looks at the kernel, the limits and the tools, and says what splicefuzz does about each one in this version. It changes nothing. The only program it runs is `clang`, with a deadline, to ask for its version and its libraries.
+It looks at the kernel, the limits and the tools, and says what splicefuzz does about each one in this version. It changes nothing. The only program it runs is `clang`, with a deadline, to ask for its version, its libraries and whether it has the instrumentation.
 
 The status is `ok`; `warning`, if there is a limitation; `missing`; or `unknown`, if it could not be found out. The layers of confinement are reported and **not used yet**.
 
@@ -418,7 +500,9 @@ ok       landlock: ABI 11
 missing  memory_cgroup: not delegated to this process
          It would limit the memory of a target. This version only reports it: the target is not confined yet.
 ok       clang: Debian clang version 23.1.9 (++20261222104032+e3402e4cd501-1~exp1~20261222104045.109) in /usr/lib/llvm-23/bin/clang
-         It is what compiles a target with the sanitizers. splicefuzz does not compile anything yet.
+         It is what splicefuzz cc runs to compile a target, unless SPLICEFUZZ_CLANG names another one.
+ok       coverage_options: accepted
+         splicefuzz cc compiles every target with -fsanitize-coverage=trace-pc-guard,pc-table.
 ok       asan_runtime: /usr/lib/llvm-23/lib/clang/23/lib/linux/libclang_rt.asan-x86_64.a
          A target cannot be linked with -fsanitize=address without it.
 ok       ubsan_runtime: /usr/lib/llvm-23/lib/clang/23/lib/linux/libclang_rt.ubsan_standalone-x86_64.a

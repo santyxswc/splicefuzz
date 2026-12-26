@@ -101,6 +101,7 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-mutators",
+ "splicefuzz-proto",
  "splicefuzz-triage",
 ]
 
@@ -110,6 +111,13 @@ version = "0.2.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
+]
+
+[[package]]
+name = "splicefuzz-proto"
+version = "0.2.0"
+dependencies = [
+ "splicefuzz-core",
 ]
 
 [[package]]

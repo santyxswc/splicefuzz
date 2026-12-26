@@ -72,6 +72,8 @@ must_fail ./dev.sh run unshare --user true
 step "clang $clang_major, sanitizers and coverage callbacks"
 ./dev.sh run clang --version | tee "$work/clang.txt"
 must_contain "$work/clang.txt" "clang version $clang_major."
+./dev.sh run clang-tidy --version | tee "$work/clang-tidy.txt"
+must_contain "$work/clang-tidy.txt" "LLVM version $clang_major."
 ./dev.sh run clang -std=c11 -Wall -Wextra -Werror -g -O1 -fuse-ld=lld \
     -fsanitize=address,undefined -fsanitize-coverage=trace-pc-guard,pc-table,trace-cmp \
     -o "$work/sanitizers" "$work/probe/sanitizers.c"

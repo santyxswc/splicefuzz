@@ -176,6 +176,7 @@ fn every_fact_has_its_own_name() {
             "landlock",
             "memory_cgroup",
             "clang",
+            "coverage_options",
             "asan_runtime",
             "ubsan_runtime",
             "llvm_symbolizer",

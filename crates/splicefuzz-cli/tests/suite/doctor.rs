@@ -44,7 +44,7 @@ fn every_check_has_a_known_status_and_says_what_it_means() {
     let report = doctor(None);
     assert_eq!(report["schema"], "splicefuzz.doctor/1");
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 17);
+    assert_eq!(checks.len(), 18);
     for check in checks {
         let status = check["status"].as_str().unwrap();
         assert!(["ok", "warning", "missing", "unknown"].contains(&status));
@@ -69,6 +69,7 @@ fn the_compiler_of_the_tests_is_found_with_its_runtimes() {
     let report = doctor(None);
     let value = |name| check(&report, name)["value"].as_str().unwrap();
     assert!(value("clang").contains("clang version"), "{report}");
+    assert_eq!(value("coverage_options"), "accepted");
     assert!(
         value("asan_runtime").contains("libclang_rt.asan"),
         "{report}"
@@ -82,7 +83,13 @@ fn the_compiler_of_the_tests_is_found_with_its_runtimes() {
 #[test]
 fn a_host_without_tools_is_described_and_not_an_error() {
     let report = doctor(Some("/nonexistent"));
-    for name in ["clang", "asan_runtime", "ubsan_runtime", "llvm_symbolizer"] {
+    for name in [
+        "clang",
+        "coverage_options",
+        "asan_runtime",
+        "ubsan_runtime",
+        "llvm_symbolizer",
+    ] {
         assert_eq!(check(&report, name)["status"], "missing", "{name}");
     }
 }
@@ -101,6 +108,7 @@ fn what_a_compiler_prints_is_not_trusted() {
     assert_eq!(check(&report, "asan_runtime")["status"], "missing");
 
     let report = doctor(Some(&directory("clang-broken")));
+    assert_eq!(check(&report, "coverage_options")["status"], "missing");
     for name in ["clang", "asan_runtime", "ubsan_runtime"] {
         let check = check(&report, name);
         assert_eq!(check["status"], "unknown");
@@ -137,6 +145,6 @@ fn namespaces_are_reported_as_the_environment_promises() {
 fn the_text_has_two_lines_for_each_check() {
     let output = splicefuzz().arg("doctor").output().unwrap();
     let text = stdout(&output, 0);
-    assert_eq!(text.lines().count(), 34, "{text}");
+    assert_eq!(text.lines().count(), 36, "{text}");
     assert!(text.starts_with("ok       kernel: "), "{text}");
 }

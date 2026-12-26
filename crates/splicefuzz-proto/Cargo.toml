@@ -1,0 +1,18 @@
+[package]
+name = "splicefuzz-proto"
+description = "What the splicefuzz fuzzer and the runtime inside its target share: layouts, decoders and the C source of the runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["fuzzing", "coverage", "no-std"]
+categories = ["no-std", "development-tools::testing"]
+
+[dependencies]
+splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
+
+[lints]
+workspace = true

@@ -16,6 +16,7 @@ libfuzzer-sys = "0.4"
 splicefuzz-core = { path = "../crates/splicefuzz-core" }
 splicefuzz-engine = { path = "../crates/splicefuzz-engine" }
 splicefuzz-mutators = { path = "../crates/splicefuzz-mutators" }
+splicefuzz-proto = { path = "../crates/splicefuzz-proto" }
 splicefuzz-triage = { path = "../crates/splicefuzz-triage" }
 
 [[bin]]
@@ -42,6 +43,13 @@ bench = false
 [[bin]]
 name = "mutation_replay"
 path = "fuzz_targets/mutation_replay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol"
+path = "fuzz_targets/protocol.rs"
 test = false
 doc = false
 bench = false

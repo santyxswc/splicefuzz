@@ -19,6 +19,18 @@ usage() {
     exit 2
 }
 
+# Turns the text of a fixture of the protocol into its bytes. The format is in
+# the README of the fixtures.
+#
+# $1: the fixture
+unhex() {
+    perl -ne '
+        if (/^length (\d+)$/) { $bytes = "\0" x $1 }
+        elsif (/^([0-9a-f]+) ([0-9a-f]+)$/) { substr($bytes, hex($1), length($2) / 2) = pack("H*", $2) }
+        else { die "line $. is not one of a fixture\n" }
+        END { binmode STDOUT; print $bytes }' "$1"
+}
+
 [ $# -ge 1 ] || usage
 seconds=$1
 shift
@@ -27,7 +39,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay
+[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay protocol
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -59,6 +71,17 @@ for target in "$@"; do
             seeds=
             dictionary=
             max_len=1000
+            ;;
+        protocol)
+            # The fixtures are written as text and are read as bytes.
+            seeds=
+            dictionary=
+            for fixture in "$fuzz"/../crates/splicefuzz-proto/tests/fixtures/*.txt; do
+                mkdir -p "$fuzz/corpus/$target"
+                unhex "$fixture" >"$fuzz/corpus/$target/$(basename "$fixture" .txt)"
+            done
+            # The table of the fixture has 4624 bytes.
+            max_len=6000
             ;;
         *)
             echo "run.sh: unknown target $target" >&2

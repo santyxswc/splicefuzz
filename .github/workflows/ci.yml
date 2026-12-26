@@ -67,6 +67,9 @@ jobs:
         run: cargo xtask doc-style
       - name: Check that the list of unsafe code is complete and up to date
         run: cargo xtask unsafe-ledger --check
+      # The layouts of the shared memory are defined once, in Rust.
+      - name: Check that the C header of the protocol is up to date
+        run: cargo xtask proto-header --check
 
   test:
     name: Tests
@@ -86,6 +89,10 @@ jobs:
         run: ./dev.sh images stable
       - name: Download dependencies
         run: ./dev.sh fetch
+      # The compiler with strict warnings, its analyzer and clang-tidy
+      # (docs/adr/0006). The runtime is the only C code that ships.
+      - name: Check the C runtime
+        run: ./dev.sh cargo xtask runtime
       - name: Run the tests with coverage
         run: ./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Run the examples of the documentation

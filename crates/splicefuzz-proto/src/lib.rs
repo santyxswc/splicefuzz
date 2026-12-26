@@ -1,0 +1,53 @@
+/*
+ * @file lib.rs
+ * @brief Crate root: lints, module list and re-exports.
+ * @author Santiago Caicedo
+ * @date 2026-12-26
+ * @since 0.3.0
+ * @copyright Apache-2.0
+ */
+
+//! @brief What the fuzzer and the runtime inside the target share.
+//!
+//! The runtime is C code that is linked into the target. It and the fuzzer talk
+//! through shared memory only, and this crate has the one definition of what is
+//! in it. `docs/protocol.md` in the repository describes it for people.
+//!
+//! * [`layout`]: names of the variables, sizes and positions of the fields.
+//! * [`MapHeader`] and [`decode_greeting`]: what the runtime says about the
+//!   program at the start of the coverage region.
+//! * [`AddressTable`]: which module and which offset a guard belongs to.
+//! * [`c_header()`]: the same definitions as a C header.
+//! * [`runtime`]: the source of the runtime.
+//!
+//! Everything that is decoded was written by a target that is hostile (ADR
+//! 0009). The decoders take a private copy of the shared memory, believe no
+//! count and no offset in it, and give typed errors.
+
+#![no_std]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::as_conversions
+)]
+
+extern crate alloc;
+
+mod c_header;
+mod error;
+mod header;
+pub mod layout;
+mod read;
+pub mod runtime;
+mod table;
+
+pub use c_header::c_header;
+pub use error::ProtoError;
+pub use header::{MapFlags, MapHeader, decode_greeting};
+pub use table::{AddressTable, Location, Module};

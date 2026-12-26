@@ -12,6 +12,8 @@
 mod doc_style;
 mod files;
 mod layers;
+mod proto_header;
+mod runtime;
 mod unsafe_ledger;
 mod workspace;
 
@@ -27,7 +29,13 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       check the file headers and the documentation tags
   unsafe-ledger [--check]
       write docs/unsafe.md, the list of unsafe code with its justifications,
-      or check that it is up to date";
+      or check that it is up to date
+  proto-header [--check]
+      write the C header of the runtime from the definitions in splicefuzz-proto,
+      or check that it is up to date
+  runtime
+      check the C runtime: compile it with strict warnings, and run the static
+      analyzer of clang and clang-tidy on it";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -42,6 +50,8 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "layers" => Some(layers::run),
         "doc-style" => Some(doc_style::run),
         "unsafe-ledger" => Some(unsafe_ledger::run),
+        "proto-header" => Some(proto_header::run),
+        "runtime" => Some(runtime::run),
         _ => None,
     }
 }

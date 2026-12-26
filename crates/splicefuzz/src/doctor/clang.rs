@@ -28,6 +28,7 @@ use splicefuzz_os::memfd::CappedCapture;
 use splicefuzz_os::spawn::{Exit, Launch, Supervisor};
 
 use super::{Check, Status};
+use crate::cc::COVERAGE;
 
 /// @brief How long the compiler has to answer one question.
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -123,11 +124,12 @@ fn ask(program: &Path, arguments: &[&str], deadline: Duration) -> Result<Vec<u8>
 
 /// @brief Looks at the compiler and at the runtimes of its sanitizers.
 ///
-/// @return Three checks.
-pub(super) fn checks() -> [Check; 3] {
+/// @return Four checks.
+pub(super) fn checks() -> [Check; 4] {
     let clang = find_program("clang".as_ref());
     [
         version(clang.as_deref()),
+        coverage(clang.as_deref()),
         runtime(
             clang.as_deref(),
             "asan_runtime",
@@ -150,8 +152,8 @@ pub(super) fn checks() -> [Check; 3] {
 /// @return The check.
 fn version(clang: Option<&Path>) -> Check {
     let name = "clang";
-    let note = "It is what compiles a target with the sanitizers. splicefuzz does not compile \
-                anything yet.";
+    let note = "It is what splicefuzz cc runs to compile a target, unless SPLICEFUZZ_CLANG \
+                names another one.";
     let Some(clang) = clang else {
         return Check::new(name, Status::Missing, "not in PATH", note);
     };
@@ -164,6 +166,29 @@ fn version(clang: Option<&Path>) -> Check {
             [path, format!(": {silence}").as_bytes()].concat(),
             note,
         ),
+    }
+}
+
+/// @brief Tells whether the compiler has the instrumentation.
+///
+/// @param clang Its path.
+///
+/// @return The check.
+fn coverage(clang: Option<&Path>) -> Check {
+    let name = "coverage_options";
+    let note = format!("splicefuzz cc compiles every target with {COVERAGE}.");
+    let Some(clang) = clang else {
+        return Check::new(name, Status::Missing, "there is no clang", note);
+    };
+    // It reads an empty file and writes nothing.
+    let question = [COVERAGE, "-fsyntax-only", "-x", "c", "/dev/null"];
+    match ask(clang, &question, DEADLINE) {
+        Ok(_) => Check::new(name, Status::Ok, "accepted", note),
+        Err(Silence::Ended(Exit::Code(code))) => {
+            let value = format!("clang does not accept them: it exited with {code}");
+            Check::new(name, Status::Missing, value, note)
+        }
+        Err(silence) => Check::new(name, Status::Unknown, format!("clang: {silence}"), note),
     }
 }
 
@@ -264,6 +289,7 @@ mod tests {
     #[test]
     fn without_clang_everything_that_needs_it_is_missing() {
         assert_eq!(version(None).status, Status::Missing);
+        assert_eq!(coverage(None).status, Status::Missing);
         assert_eq!(runtime(None, "n", "asan", "-f").status, Status::Missing);
     }
 
@@ -282,5 +308,10 @@ mod tests {
         let check = runtime(Some(fails), "n", "asan", "-f");
         assert_eq!(check.status, Status::Unknown);
         assert_eq!(check.value, "clang: it exited with 1");
+        let check = coverage(Some(fails));
+        assert_eq!(check.status, Status::Missing);
+        assert_eq!(check.value, "clang does not accept them: it exited with 1");
+        let nothing = Path::new("/nonexistent");
+        assert_eq!(coverage(Some(nothing)).status, Status::Unknown);
     }
 }

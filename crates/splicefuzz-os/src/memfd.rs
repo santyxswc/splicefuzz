@@ -138,7 +138,7 @@ impl CappedCapture {
 /// @return The file, empty and open for reading and writing.
 ///
 /// @retval `Err(_)` The kernel refuses.
-fn create(name: &str) -> io::Result<File> {
+pub(crate) fn create(name: &str) -> io::Result<File> {
     create_with(|flags| rustix::fs::memfd_create(name, flags))
 }
 

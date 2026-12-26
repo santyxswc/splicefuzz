@@ -42,6 +42,11 @@ layer = "pure"
 depends-on = []
 external = []
 
+[workspace.metadata.layers.splicefuzz-proto]
+layer = "pure"
+depends-on = ["splicefuzz-core"]
+external = []
+
 [workspace.metadata.layers.splicefuzz-triage]
 layer = "pure"
 depends-on = ["splicefuzz-core"]
@@ -79,7 +84,7 @@ external = ["serde", "serde_json"]
 
 [workspace.metadata.layers.splicefuzz]
 layer = "app"
-depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-monitor", "splicefuzz-mutators", "splicefuzz-os", "splicefuzz-store", "splicefuzz-triage"]
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-monitor", "splicefuzz-mutators", "splicefuzz-os", "splicefuzz-proto", "splicefuzz-store", "splicefuzz-triage"]
 external = ["serde", "thiserror"]
 
 [workspace.metadata.layers.splicefuzz-cli]
@@ -94,7 +99,7 @@ external = []
 
 [workspace.metadata.layers.splicefuzz-e2e]
 layer = "tool"
-depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-store"]
+depends-on = ["splicefuzz", "splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-proto", "splicefuzz-store"]
 external = []
 
 [workspace.metadata.layers.splicefuzz-synthetic]
@@ -104,7 +109,7 @@ external = []
 
 [workspace.metadata.layers.xtask]
 layer = "tool"
-depends-on = []
+depends-on = ["splicefuzz-proto"]
 external = ["proc-macro2", "serde_json", "syn"]
 
 [profile.dev]

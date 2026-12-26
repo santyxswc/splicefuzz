@@ -1,6 +1,7 @@
 # @file fuzz.yml
 # @brief Fuzzes the parsers of hostile input and the mutations: briefly on every
-#        change to them, longer once a week.
+#        change to them, longer once a week. It also has the check with Miri,
+#        which needs the same nightly image.
 # @author Santiago Caicedo
 # @date 2026-12-25
 # @since 0.1.0
@@ -16,6 +17,9 @@ on:
       - "crates/splicefuzz-core/**"
       - "crates/splicefuzz-engine/**"
       - "crates/splicefuzz-mutators/**"
+      - "crates/splicefuzz-proto/**"
+      - "crates/splicefuzz-os/src/shared.rs"
+      - "crates/splicefuzz-os/src/shared/**"
       - "fuzz/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
@@ -25,6 +29,9 @@ on:
       - "crates/splicefuzz-core/**"
       - "crates/splicefuzz-engine/**"
       - "crates/splicefuzz-mutators/**"
+      - "crates/splicefuzz-proto/**"
+      - "crates/splicefuzz-os/src/shared.rs"
+      - "crates/splicefuzz-os/src/shared/**"
       - "fuzz/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
@@ -81,6 +88,12 @@ jobs:
       # here: libFuzzer is C++, and nothing of this workspace is shipped.
       - name: Check the dependencies of the fuzz targets
         run: ./dev.sh cargo deny --frozen --manifest-path fuzz/Cargo.toml check advisories licenses sources
+      # The accesses to memory that a target changes (docs/adr/0009), on
+      # memory of the test: Miri has no memfd and no mmap of a file.
+      - name: Run the tests of the shared memory in Miri
+        run: |
+          ./dev.sh fetch
+          ./dev.sh nightly cargo miri test --locked --package splicefuzz-os --lib shared
       - name: Run the fuzz targets
         env:
           EVENT: ${{ github.event_name }}

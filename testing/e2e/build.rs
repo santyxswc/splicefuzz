@@ -10,13 +10,18 @@
 //! @brief Compiles the test programs with clang.
 //!
 //! The programs are in `testing/programs`. No binary is stored in the
-//! repository. The compiler is the one in the variable `CC`, or `clang`.
+//! repository. The compiler is the one in the variable `CC`, or `clang`. The
+//! programs that report their coverage are compiled as a user would do it,
+//! through the function behind `splicefuzz cc`.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
+
+use splicefuzz::{CcOptions, Language, StopSignal};
+use splicefuzz_proto::runtime::OPTIONS;
 
 /// @brief Flags of every program. The code runs as it is written, with symbols.
 const COMMON: [&str; 6] = ["-std=gnu17", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
@@ -31,7 +36,7 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 28] = [
+const PROGRAMS: [(&str, &str, &[&str]); 31] = [
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -60,7 +65,63 @@ const PROGRAMS: [(&str, &str, &[&str]); 28] = [
     ("planted-signal", "planted-signal", &[]),
     ("hang-and-leave", "hang-and-leave", &[]),
     ("hostile-crash", "hostile-crash", &[]),
+    ("hostile-map", "hostile-map", &[]),
+    ("protocol-bytes", "protocol-bytes", &[]),
+    // The same code as the instrumented one, to compare with it.
+    ("coverage-plain", "coverage", &[]),
 ];
+
+/// @brief The shared library of the instrumented programs.
+const LIBRARY: &str = "libcoverage-library.so";
+
+/// @brief Programs that `splicefuzz cc` builds: name, source without extension,
+/// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
+/// arguments. The library comes first, because another one is linked with it.
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 7] = [
+    (
+        LIBRARY,
+        "coverage-library",
+        false,
+        false,
+        &["-shared", "-fPIC"],
+    ),
+    ("coverage", "coverage", false, false, &[]),
+    ("coverage-asan", "coverage", true, false, &[]),
+    ("coverage-ubsan", "coverage", false, true, &[]),
+    ("coverage-static", "coverage", false, false, &["-static"]),
+    (
+        "coverage-split",
+        "coverage-split",
+        false,
+        false,
+        &["-L.", "-lcoverage-library"],
+    ),
+    ("coverage-late", "coverage-late", false, false, &[]),
+];
+
+/// @brief Flags that the runtime has to accept without a warning, with both
+/// sanitizers watching it.
+const CHECKED_RUNTIME: [&str; 10] = [
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Wconversion",
+    "-Werror",
+    "-g",
+    "-O1",
+    "-fPIC",
+    "-fsanitize=address,undefined",
+    "-fno-sanitize-recover=all",
+];
+
+/// @brief The user of a build never interrupts one compiler alone.
+struct Never;
+
+impl StopSignal for Never {
+    fn is_requested(&self) -> bool {
+        false
+    }
+}
 
 /// @brief Programs called `clang` for the tests of `doctor`: the directory of
 /// each one, and its text.
@@ -78,12 +139,17 @@ fn main() {
     println!("cargo::rerun-if-env-changed=CC");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let clang = compiler();
+    let runtime =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/splicefuzz-proto/runtime");
+    println!("cargo::rerun-if-changed={}", runtime.display());
 
     for (name, source, flags) in PROGRAMS {
         let mut command = Command::new(&clang);
         command
             .args(COMMON)
             .args(flags)
+            .arg("-I")
+            .arg(&runtime)
             .arg(sources.join(source).with_extension("c"))
             .arg("-o")
             .arg(output.join(name));
@@ -91,9 +157,37 @@ fn main() {
         assert!(status.success(), "{} failed on {source}.c", clang.display());
     }
 
-    // Two files that are not programs, and two scripts. They are written here and not by the
-    // tests, because a file that a process has open for writing cannot be
-    // executed, and the tests of one process start others all the time.
+    for (name, source, asan, ubsan, flags) in INSTRUMENTED {
+        // Without `-g`, so that the line tables are those of the wrapper.
+        let common = COMMON.into_iter().filter(|flag| *flag != "-g");
+        let mut args: Vec<OsString> = common.map(OsString::from).collect();
+        args.push(sources.join(source).with_extension("c").into());
+        args.extend(flags.iter().map(|flag| match *flag {
+            "-L." => {
+                let mut search = OsString::from("-L");
+                search.push(&output);
+                search
+            }
+            flag => flag.into(),
+        }));
+        let mut rpath = OsString::from("-Wl,-rpath,");
+        rpath.push(&output);
+        args.extend([rpath, "-o".into(), output.join(name).into()]);
+        let options = CcOptions {
+            compiler: clang.clone(),
+            asan,
+            ubsan,
+            ..CcOptions::new(Language::C, args)
+        };
+        let code = splicefuzz::cc(&options, &Never).expect("the compiler ran a moment ago");
+        assert_eq!(code, 0, "splicefuzz cc failed on {source}.c");
+    }
+    checked_runtime(&clang, &runtime, sources.as_path(), &output);
+
+    // Two files that are not programs, and two scripts. They are written here
+    // and not by the tests, because a file that a process has open for writing
+    // cannot be executed, and the tests of one process start others all the
+    // time.
     for (name, mode) in [("not-a-program", 0o755), ("not-executable", 0o644)] {
         let path = output.join(name);
         fs::write(&path, "exit 0\n").expect("OUT_DIR is writable");
@@ -116,6 +210,58 @@ fn main() {
         "cargo::rustc-env=SPLICEFUZZ_SYMBOLIZER={}",
         String::from_utf8_lossy(&symbolizer.stdout).trim()
     );
+}
+
+/// @brief Compiles the runtime with strict warnings: as the wrapper does it, and
+/// with sanitizers of its own. The second one is linked with two programs.
+///
+/// @param clang The compiler.
+///
+/// @param runtime The directory of the runtime.
+///
+/// @param sources The directory of the programs.
+///
+/// @param output Where the programs go.
+fn checked_runtime(clang: &OsStr, runtime: &Path, sources: &Path, output: &Path) {
+    let object = output.join("checked-runtime.o");
+    let run = |command: &mut Command| {
+        let status = command.status().expect("the compiler ran a moment ago");
+        assert!(status.success(), "{command:?} failed");
+    };
+    run(Command::new(clang)
+        .args(CHECKED_RUNTIME)
+        .arg("-c")
+        .arg(runtime.join("splicefuzz-runtime.c"))
+        .arg("-o")
+        .arg(&object));
+    run(Command::new(clang)
+        .args(OPTIONS)
+        .args(["-Wall", "-Wextra", "-Wconversion", "-Werror", "-c"])
+        .arg(runtime.join("splicefuzz-runtime.c"))
+        .arg("-o")
+        .arg(output.join("runtime.o")));
+    for (name, source, coverage) in [
+        (
+            "coverage-checked",
+            "coverage",
+            &["-fsanitize-coverage=trace-pc-guard,pc-table"][..],
+        ),
+        ("runtime-callbacks", "runtime-callbacks", &[]),
+    ] {
+        // The program is linked before the runtime: `runtime-callbacks` needs
+        // its constructor to be the first.
+        run(Command::new(clang)
+            .args(COMMON)
+            .args(coverage)
+            .args(ASAN)
+            .args(UBSAN)
+            .arg("-I")
+            .arg(runtime)
+            .arg(sources.join(source).with_extension("c"))
+            .arg(&object)
+            .arg("-o")
+            .arg(output.join(name)));
+    }
 }
 
 /// @brief Finds the compiler, and stops with an explanation if it is not clang.

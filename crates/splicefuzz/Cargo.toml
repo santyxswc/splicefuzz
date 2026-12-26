@@ -19,12 +19,17 @@ splicefuzz-exec = { path = "../splicefuzz-exec", version = "0.2.0" }
 splicefuzz-monitor = { path = "../splicefuzz-monitor", version = "0.2.0" }
 splicefuzz-mutators = { path = "../splicefuzz-mutators", version = "0.2.0" }
 splicefuzz-os = { path = "../splicefuzz-os", version = "0.2.0" }
+splicefuzz-proto = { path = "../splicefuzz-proto", version = "0.2.0" }
 splicefuzz-store = { path = "../splicefuzz-store", version = "0.2.0" }
 splicefuzz-triage = { path = "../splicefuzz-triage", version = "0.2.0" }
 thiserror = "2"
 
+# The tests of the coverage are in this package and not in testing/e2e, because
+# they start targets with splicefuzz-os, which a crate for tests may not use. The
+# compiled programs come from testing/e2e.
 [dev-dependencies]
 serde_json = { version = "1", default-features = false, features = ["std"] }
+splicefuzz-e2e = { path = "../../testing/e2e" }
 
 [lints]
 workspace = true
