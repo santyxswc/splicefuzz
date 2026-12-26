@@ -18,6 +18,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::{Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
@@ -186,6 +187,7 @@ fn during(step: Step) -> impl FnOnce(io::Error) -> ExecError {
 ///
 /// ```
 /// use splicefuzz_core::Verdict;
+/// use splicefuzz_core::coverage::Trace;
 /// use splicefuzz_engine::Executor;
 /// use splicefuzz_exec::{Arg, ForkExec, Settings, TargetCommand};
 ///
@@ -194,9 +196,10 @@ fn during(step: Step) -> impl FnOnce(io::Error) -> ExecError {
 ///     args: vec![Arg::Literal("needle".into()), Arg::InputPath],
 /// };
 /// let mut executor = ForkExec::new(command, Settings::default())?;
-/// let found = executor.run(b"hay\nneedle\n")?;
+/// let mut trace = Trace::new();
+/// let found = executor.run(b"hay\nneedle\n", &mut trace)?;
 /// assert_eq!(found.verdict, Verdict::Completed { exit_code: 0 });
-/// let missing = executor.run(b"hay\n")?;
+/// let missing = executor.run(b"hay\n", &mut trace)?;
 /// assert_eq!(missing.verdict, Verdict::Completed { exit_code: 1 });
 /// # Ok::<(), splicefuzz_exec::ExecError>(())
 /// ```
@@ -309,13 +312,23 @@ impl ForkExec {
 impl Executor for ForkExec {
     type Error = ExecError;
 
+    /// @brief Tells that it knows nothing about coverage.
+    ///
+    /// @return Always zero.
+    fn map_len(&self) -> usize {
+        0
+    }
+
     /// @brief Runs the target once in a new process.
     ///
     /// @param input The input.
     ///
+    /// @param\[out\] trace Left without positions.
+    ///
     /// @return The verdict, and the time from before the process is created
     /// until it has been reaped.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, ExecError> {
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
+        trace.reset(0);
         self.diagnostics.clear();
         self.sweep = None;
         self.pid = None;

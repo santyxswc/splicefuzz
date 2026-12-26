@@ -51,6 +51,7 @@ fn the_help_has_the_exit_codes_and_every_option() {
         "--budget",
         "--deterministic",
         "--max-findings",
+        "--buckets",
         "--quiet",
         "--timeout",
         "--max-len",

@@ -1,16 +1,17 @@
 /*
  * @file target.rs
- * @brief An executor whose verdict depends only on the input.
+ * @brief An executor whose verdict and coverage come from a description.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.2.0
  * @copyright Apache-2.0
  */
 
-//! @brief An executor whose verdict depends only on the input.
+//! @brief An executor whose verdict and coverage come from a description.
 
 use std::time::Duration;
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor};
 
@@ -24,6 +25,65 @@ struct Rule {
     condition: fn(&[u8]) -> bool,
     /// @brief How the execution ends if it is.
     verdict: Verdict,
+}
+
+/// @brief Something in a [`SyntheticTarget`] that has positions of the map.
+#[derive(Debug, Clone)]
+enum Probe {
+    /// @brief Compares the input with a word, one byte after the other.
+    Stages {
+        /// @brief The word.
+        word: Vec<u8>,
+        /// @brief What kills the target if the input starts with all of it.
+        signal: Signal,
+    },
+    /// @brief A loop that turns once for each of these bytes in the input.
+    Loop(u8),
+    /// @brief Positions of which every other call reaches the ones that the
+    /// call before did not.
+    Flicker(usize),
+}
+
+impl Probe {
+    /// @brief Counts the positions that it has.
+    ///
+    /// @return How many there are.
+    fn positions(&self) -> usize {
+        match self {
+            // The one of no byte is reached always.
+            Self::Stages { word, .. } => word.len() + 1,
+            Self::Loop(_) => 1,
+            Self::Flicker(positions) => *positions,
+        }
+    }
+
+    /// @brief Counts what an execution reaches.
+    ///
+    /// @param input The input.
+    ///
+    /// @param call The number of the execution.
+    ///
+    /// @param\[out\] counts Its positions, which are zero.
+    fn count(&self, input: &[u8], call: u64, counts: &mut [u8]) {
+        match self {
+            Self::Stages { word, .. } => {
+                let equal = word.iter().zip(input).take_while(|(a, b)| a == b).count();
+                counts[..=equal].fill(1);
+            }
+            Self::Loop(byte) => {
+                let turn = |turns: u8, found| turns.saturating_add(u8::from(found == byte));
+                counts[0] = input.iter().fold(0, turn);
+            }
+            Self::Flicker(_) => {
+                let skipped = usize::from(call.is_multiple_of(2));
+                counts
+                    .iter_mut()
+                    .skip(skipped)
+                    .step_by(2)
+                    .for_each(|count| *count = 1);
+            }
+        }
+    }
 }
 
 /// @brief What a [`SyntheticTarget`] does with one input.
@@ -47,19 +107,28 @@ struct Answer {
 /// [`SyntheticTarget::answers`] says what happens with one exact input, and its
 /// diagnostics. It comes before every condition.
 ///
+/// **It has no coverage** unless [`SyntheticTarget::stages`],
+/// [`SyntheticTarget::loops`] or [`SyntheticTarget::flickers`] gives it
+/// positions. They come one after the other in the map, in the order of the
+/// calls.
+///
 /// @example
 ///
 /// ```
 /// use splicefuzz_core::Verdict;
+/// use splicefuzz_core::coverage::Trace;
 /// use splicefuzz_engine::Executor as _;
 /// use splicefuzz_synthetic::SyntheticTarget;
 ///
 /// let mut target = SyntheticTarget::new()
 ///     .crashes(6, |input| input.starts_with(b"!"))
-///     .times_out(|input| input.is_empty());
-/// assert!(matches!(target.run(b"!")?.verdict, Verdict::Crashed { .. }));
-/// assert_eq!(target.run(b"")?.verdict, Verdict::TimedOut);
-/// assert_eq!(target.run(b"?")?.verdict, Verdict::Completed { exit_code: 0 });
+///     .times_out(|input| input.is_empty())
+///     .loops(b'?');
+/// let mut trace = Trace::new();
+/// assert!(matches!(target.run(b"!", &mut trace)?.verdict, Verdict::Crashed { .. }));
+/// assert_eq!(target.run(b"", &mut trace)?.verdict, Verdict::TimedOut);
+/// assert_eq!(target.run(b"?", &mut trace)?.verdict, Verdict::Completed { exit_code: 0 });
+/// assert_eq!(trace.counts(), [1]);
 /// assert_eq!(target.calls(), 3);
 /// # Ok::<(), splicefuzz_synthetic::Injected>(())
 /// ```
@@ -69,6 +138,8 @@ pub struct SyntheticTarget {
     rules: Vec<Rule>,
     /// @brief The inputs with an answer of their own.
     answers: Vec<Answer>,
+    /// @brief What has positions of the map, in their order.
+    probes: Vec<Probe>,
     /// @brief The calls so far.
     calls: Calls,
     /// @brief The clock that an execution advances, and by how much.
@@ -153,6 +224,54 @@ impl SyntheticTarget {
         self
     }
 
+    /// @brief Adds a word that the input has to start with, and that is compared
+    /// byte by byte.
+    ///
+    /// Its position `k` is reached if the first `k` bytes are right, so there is
+    /// one more than bytes. If all are right the target crashes, before any
+    /// condition is looked at.
+    ///
+    /// @param signal Number of the signal that kills it.
+    ///
+    /// @param word The word.
+    ///
+    /// @return The target with these positions.
+    ///
+    /// # Panics
+    ///
+    /// `signal` is not from 1 to 64.
+    #[must_use]
+    pub fn stages(mut self, signal: u8, word: impl Into<Vec<u8>>) -> Self {
+        let signal = Signal::new(signal).expect("a signal is a number from 1 to 64");
+        let word = word.into();
+        self.probes.push(Probe::Stages { word, signal });
+        self
+    }
+
+    /// @brief Adds a loop, which is one position with its number of turns.
+    ///
+    /// @param byte It turns once for each of these bytes. The count stays at 255
+    /// if there are more.
+    ///
+    /// @return The target with this position.
+    #[must_use]
+    pub fn loops(mut self, byte: u8) -> Self {
+        self.probes.push(Probe::Loop(byte));
+        self
+    }
+
+    /// @brief Adds positions that depend on the call and not on the input.
+    ///
+    /// @param positions How many. An odd call reaches the first, the third and
+    /// so on, and an even one the others.
+    ///
+    /// @return The target with these positions.
+    #[must_use]
+    pub fn flickers(mut self, positions: usize) -> Self {
+        self.probes.push(Probe::Flicker(positions));
+        self
+    }
+
     /// @brief Limits the diagnostics, as an executor does.
     ///
     /// @param capacity Most bytes that are kept.
@@ -209,6 +328,20 @@ impl SyntheticTarget {
         self.calls.count
     }
 
+    /// @brief Finds the signal of the first word that an input starts with.
+    ///
+    /// @param input The input.
+    ///
+    /// @return The crash, if there is such a word.
+    fn solved(&self, input: &[u8]) -> Option<Verdict> {
+        self.probes.iter().find_map(|probe| match probe {
+            Probe::Stages { word, signal } if input.starts_with(word) => {
+                Some(Verdict::Crashed { signal: *signal })
+            }
+            _ => None,
+        })
+    }
+
     /// @brief Adds a row.
     ///
     /// @param condition Tells whether the row is about an input.
@@ -225,26 +358,43 @@ impl SyntheticTarget {
 impl Executor for SyntheticTarget {
     type Error = Injected;
 
+    /// @brief Counts the positions that it was given.
+    ///
+    /// @return How many there are.
+    fn map_len(&self) -> usize {
+        self.probes.iter().map(Probe::positions).sum()
+    }
+
     /// @brief Looks the input up in the table.
     ///
     /// @param input The input.
+    ///
+    /// @param\[out\] trace Receives what each position counts, whatever the
+    /// verdict is.
     ///
     /// @return The verdict, and the time that was set for an execution and for a
     /// timeout.
     ///
     /// @retval `Err(Injected)` It is the call that has to fail.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, Injected> {
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
         self.diagnostics.clear();
+        trace.reset(self.map_len());
         self.calls.next()?;
+        let mut rest = trace.counts_mut();
+        for probe in &self.probes {
+            let (counts, others) = rest.split_at_mut(probe.positions());
+            probe.count(input, self.calls.count, counts);
+            rest = others;
+        }
         let verdict = if let Some(answer) = self.answers.iter().find(|row| row.input == input) {
             self.diagnostics.extend_from_slice(&answer.diagnostics);
             answer.verdict
         } else {
+            let rule = self.rules.iter().find(|rule| (rule.condition)(input));
             let verdict = self
-                .rules
-                .iter()
-                .find(|rule| (rule.condition)(input))
-                .map_or(Verdict::Completed { exit_code: 0 }, |rule| rule.verdict);
+                .solved(input)
+                .or(rule.map(|rule| rule.verdict))
+                .unwrap_or(Verdict::Completed { exit_code: 0 });
             if verdict.is_finding() {
                 self.diagnostics = format!("call {}: {verdict:?}", self.calls.count).into_bytes();
             }

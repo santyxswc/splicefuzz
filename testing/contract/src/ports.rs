@@ -23,7 +23,7 @@
 
 use splicefuzz_core::Signal;
 use splicefuzz_core::lineage::{EntryId, Lineage};
-use splicefuzz_core::mutation::{Bit, MutationOp};
+use splicefuzz_core::mutation::{Bit, MutationOp, apply_all};
 use splicefuzz_engine::{Corpus, Finding, FindingKind, FindingSink};
 
 /// @brief What can be seen of a finding after it was recorded.
@@ -52,7 +52,7 @@ pub trait Inspect: FindingSink {
     fn break_next(&mut self, kind: FindingKind);
 }
 
-/// @brief Checks a corpus.
+/// @brief Checks a corpus, also while it grows.
 ///
 /// @param create Creates one with the entries it is given.
 ///
@@ -84,6 +84,46 @@ pub fn corpus<C: Corpus>(mut create: impl FnMut(&[&[u8]]) -> C) {
         .read(EntryId::new(0), &mut input)
         .expect("the entry exists");
     assert_eq!((input.as_ptr(), input.capacity()), place);
+    grows(&mut corpus, &entries);
+}
+
+/// @brief Checks that what is added stays, and that nothing else changes.
+///
+/// @param corpus The corpus.
+///
+/// @param entries What it has.
+fn grows(corpus: &mut impl Corpus, entries: &[&[u8]]) {
+    let mut expected: Vec<Vec<u8>> = entries.iter().map(|entry| entry.to_vec()).collect();
+    let flip = MutationOp::FlipBit {
+        offset: 0,
+        bit: Bit::new(0).expect("a byte has the bit"),
+    };
+    // The same input twice, an empty one, a large one, and one that comes from
+    // an entry that was added.
+    for (parent, ops) in [
+        (0, vec![flip]),
+        (0, vec![flip]),
+        (1, vec![]),
+        (4, vec![flip]),
+        (5, vec![flip]),
+        (9, vec![flip]),
+    ] {
+        let mut input = expected[parent].clone();
+        apply_all(&mut input, &ops, u32::MAX).expect("the operations fit");
+        let parent = EntryId::new(u32::try_from(parent).expect("there are few entries"));
+        let next = corpus.entry_count();
+        let entry = corpus.add(&input, &Lineage::Derived { parent, ops });
+        assert_eq!(entry.expect("the entry is valid"), EntryId::new(next));
+        expected.push(input);
+
+        for (number, bytes) in (0..).zip(&expected) {
+            let mut found = Vec::new();
+            let entry = EntryId::new(number);
+            corpus.read(entry, &mut found).expect("the entry exists");
+            assert!(found == *bytes, "entry {number} is another one");
+        }
+        assert_eq!(usize::try_from(corpus.entry_count()), Ok(expected.len()));
+    }
 }
 
 /// @brief Checks a sink of findings.

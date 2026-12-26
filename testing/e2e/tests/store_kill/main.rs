@@ -1,13 +1,13 @@
 /*
  * @file main.rs
- * @brief Kills a process that writes findings, and checks what it left.
+ * @brief Kills a process that writes findings and entries, and checks what it left.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.2.0
  * @copyright Apache-2.0
  */
 
-//! @brief Kills a process that writes findings, and checks what it left.
+//! @brief Kills a process that writes findings and entries, and checks what it left.
 
 //!
 //! It is a program of its own because it starts processes with the standard
@@ -49,6 +49,8 @@ struct Totals {
     half_queues: u32,
     /// @brief Crashes and hangs, all of them whole.
     findings: usize,
+    /// @brief Entries that were added to the queue, all of them whole.
+    entries: usize,
     /// @brief Temporary files.
     temporary: usize,
 }
@@ -75,7 +77,8 @@ fn directory(name: &str) -> PathBuf {
     path
 }
 
-/// @brief Starts a process that creates a campaign and writes findings.
+/// @brief Starts a process that creates a campaign, and writes findings and
+/// entries.
 ///
 /// @param out The output directory.
 ///
@@ -147,6 +150,7 @@ fn a_kill_leaves_only_whole_files() {
     // Otherwise the kills came too early or too late to show anything.
     assert!(totals.unfinished > 0, "{totals:?}");
     assert!(totals.findings > 0, "{totals:?}");
+    assert!(totals.entries > 0, "{totals:?}");
     assert!(totals.temporary > 0, "{totals:?}");
 }
 
@@ -200,16 +204,27 @@ fn check(out: &Path, seeds: &[Seed], totals: &mut Totals) {
 
     let lineage_of = |number: u32| encode(&store::lineage(number)).into_bytes();
     let input_of = |number: u32| store::input(number, seeds).unwrap();
-    let seed_of = |number: u32| store::seed(number).unwrap().bytes;
-    let seed_record = |_| b"splicefuzz-lineage 1\nseed\n".to_vec();
+    let seed_count = u32::try_from(seeds.len()).unwrap();
+    let entry_of = |number: u32| store::entry(number, seeds).unwrap();
+    let entry_record = |number: u32| {
+        if number < seed_count {
+            b"splicefuzz-lineage 1\nseed\n".to_vec()
+        } else {
+            encode(&store::entry_lineage(number)).into_bytes()
+        }
+    };
 
-    let queue = files(out, "queue", totals, seed_of);
-    let queue_lineage = files(out, "splicefuzz/lineage/queue", totals, seed_record);
+    let queue = files(out, "queue", totals, entry_of);
+    let queue_lineage = files(out, "splicefuzz/lineage/queue", totals, entry_record);
     assert_order(&queue_lineage, &queue);
     // The version is there exactly when the campaign is opened.
     assert_eq!(out.join("splicefuzz/format").exists(), output.is_some());
-    if output.is_some() {
-        assert_eq!(queue.len(), seeds.len());
+    if let Some(output) = &output {
+        let added = queue.get(seeds.len()..).expect("every seed is there");
+        totals.entries += added.len();
+        for number in added {
+            check_chain(output, *number, seed_count);
+        }
         let names: Vec<_> = seeds
             .iter()
             .zip(0..)
@@ -257,6 +272,25 @@ fn check(out: &Path, seeds: &[Seed], totals: &mut Totals) {
             assert_eq!(rebuilt.chain[0].input, parent);
         }
     }
+}
+
+/// @brief Rebuilds an entry that was added, and checks how it was made.
+///
+/// @param output The output directory.
+///
+/// @param number The entry.
+///
+/// @param seeds How many seeds there are.
+fn check_chain(output: &OutputDirectory, number: u32, seeds: u32) {
+    let entry = |number| SavedInput::Queue(EntryId::new(number));
+    let rebuilt = output.rebuild(entry(number)).unwrap();
+    let halves = std::iter::successors(Some(number), |number| {
+        (*number >= seeds).then_some(number / 2)
+    });
+    let mut expected: Vec<_> = halves.map(entry).collect();
+    expected.reverse();
+    let steps: Vec<_> = rebuilt.chain.iter().map(|step| step.input).collect();
+    assert_eq!(steps, expected);
 }
 
 /// @brief Checks every file of a directory that has its final name.

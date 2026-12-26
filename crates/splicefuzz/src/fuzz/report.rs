@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::Summary;
-use splicefuzz_monitor::json::{self, Findings, escaped, microseconds};
+use splicefuzz_monitor::json::{self, Coverage, Findings, escaped, microseconds};
 use splicefuzz_store::{Skipped, StoredFile};
 
 use crate::target::escaped_path;
@@ -139,6 +139,9 @@ struct Document {
     first_timeout: Option<u64>,
     /// @brief The findings of each kind.
     findings: Vec<Findings>,
+    /// @brief What was reached. Left out without coverage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<Coverage>,
     /// @brief The program.
     target: String,
     /// @brief The output directory.
@@ -189,7 +192,8 @@ impl Serialize for FuzzReport {
             elapsed_us: microseconds(summary.elapsed),
             stop: json::stop(summary.stop),
             first_timeout: json::first_timeout(summary.reproducibility),
-            findings: json::findings(&summary.findings),
+            findings: json::findings(&summary.findings, summary.coverage.is_some()),
+            coverage: summary.coverage.map(Into::into),
             target: escaped_path(&self.target),
             output: escaped_path(&self.output),
             seeds: SeedCounts {
@@ -228,6 +232,7 @@ mod tests {
                 findings: BTreeMap::new(),
                 stop: StopReason::StopRequested,
                 reproducibility: Reproducibility::Kept,
+                coverage: None,
                 elapsed: Duration::ZERO,
             },
             target: "/target".into(),
@@ -238,6 +243,30 @@ mod tests {
             cleanup_complete: true,
             log_error: None,
         }
+    }
+
+    #[test]
+    fn the_coverage_is_there_only_if_there_is_some() {
+        let mut report = report();
+        let json = serde_json::to_value(&report).unwrap();
+        assert!(!json.as_object().unwrap().contains_key("coverage"));
+        report.summary.coverage = Some(splicefuzz_engine::Coverage {
+            entries: 4,
+            map_len: 64,
+            positions: 8,
+            unstable: 2,
+        });
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["coverage"],
+            serde_json::json!({
+                "entries": 4,
+                "map_len": 64,
+                "positions": 8,
+                "unstable": 2,
+                "stability_permille": 750,
+            })
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod create;
 mod findings;
 mod links;
 mod ports;
+mod queue;
 mod rebuild;
 mod seeds;
 mod support;

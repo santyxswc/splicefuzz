@@ -18,6 +18,7 @@ use std::io::{self, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use splicefuzz_core::coverage::Trace;
 use splicefuzz_engine::Executor as _;
 use splicefuzz_exec::{Arg, ForkExec, Settings, TargetCommand};
 
@@ -57,7 +58,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         ..Settings::default()
     };
     let mut executor = ForkExec::new(command, settings)?;
-    let execution = executor.run(b"")?;
+    let execution = executor.run(b"", &mut Trace::new())?;
     let mut stderr = io::stderr().lock();
     stderr.write_all(executor.diagnostics())?;
     writeln!(stderr, "{:?}", execution.verdict)?;

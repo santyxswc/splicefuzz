@@ -14,9 +14,10 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use splicefuzz_core::coverage::Buckets;
 use splicefuzz_engine::{
-    Budget, CampaignConfig, CampaignError, EventSink, Ports, ProgressInterval, StopSignal, Uniform,
-    campaign,
+    Budget, CampaignConfig, CampaignError, CoverageFeedback, EventSink, Executor as _, Ports,
+    ProgressInterval, StopSignal, Uniform, campaign,
 };
 use splicefuzz_exec::{
     CoreDumps, ExecError, ForkExec, SanitizerPolicy, Settings, SpawnError, TargetCommand,
@@ -80,6 +81,10 @@ pub struct FuzzOptions {
     pub deterministic: bool,
     /// @brief Most findings that are saved for each way of ending. 8 by default.
     pub max_findings: NonZeroUsize,
+    /// @brief How the counts of a trace are grouped, for an executor that reports
+    /// coverage. [`Buckets::Classic`] by default. The executor of this version
+    /// reports none, so it changes nothing yet.
+    pub buckets: Buckets,
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
     pub capture_capacity: u64,
@@ -114,6 +119,7 @@ impl FuzzOptions {
             budget: None,
             deterministic: false,
             max_findings: engine.max_findings_per_kind,
+            buckets: engine.buckets,
             capture_capacity: 1 << 20,
         }
     }
@@ -135,6 +141,7 @@ impl FuzzOptions {
                 ProgressInterval::Duration(PROGRESS_TIME)
             },
             max_findings_per_kind: self.max_findings,
+            buckets: self.buckets,
             ..CampaignConfig::new(seed, budget)
         };
         if self.deterministic && !config.is_deterministic() {
@@ -159,7 +166,7 @@ impl FuzzOptions {
             timeout: self.timeout,
             capture_capacity: self.capture_capacity,
             env: self.env.clone(),
-            // A blind fuzzer reaches the same crash thousands of times.
+            // A fuzzer reaches the same crash thousands of times.
             core_dumps: CoreDumps::Suppress,
             // Names cost another process for each crash. `repro` gives them.
             sanitizers: SanitizerPolicy::default(),
@@ -218,7 +225,7 @@ impl FuzzOptions {
 ///
 /// @retval `Err(Error::Random(_))` The system gave no seed.
 ///
-/// @retval `Err(Error::Campaign(_))` The target could not be run or a finding
+/// @retval `Err(Error::Campaign(_))` The target could not be run, or something
 /// could not be saved. What was saved before stays.
 ///
 /// @warning The target is not confined. It can do whatever this process can.
@@ -300,6 +307,7 @@ pub fn fuzz<T: StopSignal, V: EventSink>(
     let lines = JsonLines::new(store.create_log().map_err(Error::Output)?);
 
     let mut ports = Ports {
+        feedback: CoverageFeedback::new(executor.map_len()),
         executor: Swept::new(executor),
         corpus: store.queue(),
         findings: store,

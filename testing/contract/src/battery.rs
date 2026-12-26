@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{Execution, Executor};
 
 use crate::table::{
@@ -43,6 +44,9 @@ const MIXED: Duration = Duration::from_secs(1);
 /// @brief Times that the mixed executions are repeated.
 const REPETITIONS: usize = 3;
 
+/// @brief Why the cases about what a trace says are skipped.
+const BLIND: &str = "the executor reports no coverage";
+
 /// @brief A case with several executions of the same executor.
 type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
 
@@ -52,9 +56,11 @@ type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
 ///
 /// @param subject Obtains the executors.
 ///
-/// @return What happened with each case.
+/// @return What happened with each case. A subject without coverage skips the
+/// cases about what a trace says, but not the one about its length.
 pub fn check<S: Subject>(subject: &S) -> Report {
-    let sequences: [Sequence<S>; 4] = [
+    let blind = start(subject, PATIENT).is_ok_and(|executor| executor.map_len() == 0);
+    let sequences: [Sequence<S>; 7] = [
         (
             Point::Verdicts,
             "runs a program that does not exist",
@@ -63,6 +69,9 @@ pub fn check<S: Subject>(subject: &S) -> Report {
         (Point::Independence, "mixes the verdicts", mixed),
         (Point::Diagnostics, "keeps only the last ones", last_only),
         (Point::Untouched, "goes on after an attempt", untouched),
+        (Point::TraceLength, "measures every trace", measured),
+        (Point::TraceOwn, "forgets the counts", forgets),
+        (Point::TraceSame, "repeats an input", repeats),
     ];
     let mut cases: Vec<Case> = table(&subject.limits())
         .into_iter()
@@ -78,7 +87,10 @@ pub fn check<S: Subject>(subject: &S) -> Report {
     cases.extend(sequences.map(|(point, name, run)| Case {
         point,
         name: name.into(),
-        outcome: run(subject).into(),
+        outcome: match point {
+            Point::TraceOwn | Point::TraceSame if blind => Outcome::Skipped(BLIND),
+            _ => run(subject).into(),
+        },
     }));
     cases.sort_by_key(|case| case.point);
     Report { cases }
@@ -160,7 +172,7 @@ fn missing<S: Subject>(subject: &S) -> Result<(), Broken> {
         return Ok(());
     };
     let row = exits(0);
-    match executor.run(&row.input) {
+    match executor.run(&row.input, &mut used()) {
         Ok(execution) => Err(broken(&row, Breach::Started(execution.verdict))),
         Err(_) => nothing(executor.diagnostics(), "failed to start"),
     }
@@ -235,6 +247,108 @@ fn untouched<S: Subject>(subject: &S) -> Result<(), Broken> {
     same_diagnostics(&next, executor.diagnostics(), &subject.limits())
 }
 
+/// @brief Every trace has as many positions as the executor said, however the
+/// execution ends.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The first one with another length.
+fn measured<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, MIXED)?;
+    let expected = executor.map_len();
+    // One trace for all, as a campaign has.
+    let mut trace = used();
+    for row in [raises(11), sums(4096), hangs(), exits(1)] {
+        traced(&mut executor, &row, &mut trace)?;
+        for found in [trace.len(), executor.map_len()] {
+            if found != expected {
+                return Err(broken(&row, Breach::TraceLength { expected, found }));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// @brief A trace has the counts of its own execution, and nothing of the ones
+/// before it or of what the buffer had.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` An input has another trace after a longer one than in an
+/// executor that has run nothing, or it reaches nothing.
+fn forgets<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let row = exits(0);
+    let mut expected = Trace::new();
+    traced(&mut start(subject, PATIENT)?, &row, &mut expected)?;
+    if expected.reached() == 0 {
+        return Err(broken(&row, Breach::NothingReached));
+    }
+    let mut executor = start(subject, PATIENT)?;
+    let mut found = used();
+    for before in [sums(4096), raises(11)] {
+        traced(&mut executor, &before, &mut found)?;
+        traced(&mut executor, &row, &mut found)?;
+        same_trace(&row, &expected, &found)?;
+    }
+    Ok(())
+}
+
+/// @brief The same input has the same trace. The target of the contract is
+/// deterministic, so a difference comes from the executor.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` Two executions in a row have different traces.
+fn repeats<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, PATIENT)?;
+    for row in [sums(4096), exits(1), raises(11)] {
+        let mut expected = Trace::new();
+        traced(&mut executor, &row, &mut expected)?;
+        for _ in 0..REPETITIONS {
+            let mut found = used();
+            traced(&mut executor, &row, &mut found)?;
+            same_trace(&row, &expected, &found)?;
+        }
+    }
+    Ok(())
+}
+
+/// @brief Compares the counts of two traces.
+///
+/// @param row The row.
+///
+/// @param expected A trace.
+///
+/// @param found The one that has to be equal.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They are different.
+fn same_trace(row: &Row, expected: &Trace<Raw>, found: &Trace<Raw>) -> Result<(), Broken> {
+    let mut pairs = expected.counts().iter().zip(found.counts());
+    match pairs.position(|(expected, found)| expected != found) {
+        Some(position) => Err(broken(row, Breach::TraceDiffers { position })),
+        None => Ok(()),
+    }
+}
+
+/// @brief Gives a trace as an executor may find it: it has positions, and every
+/// one has a count.
+///
+/// @return The trace. The executor has to replace all of it.
+fn used() -> Trace<Raw> {
+    let mut trace = Trace::new();
+    trace.reset(13);
+    trace.counts_mut().fill(u8::MAX);
+    trace
+}
+
 /// @brief Obtains an executor for the target of the contract.
 ///
 /// @param subject Obtains it.
@@ -263,8 +377,27 @@ fn start<S: Subject>(subject: &S, deadline: Duration) -> Result<S::Executor, Bro
 ///
 /// @retval `Err(_)` It did not run it.
 fn run(executor: &mut impl Executor, row: &Row) -> Result<Execution, Broken> {
+    traced(executor, row, &mut used())
+}
+
+/// @brief Runs the target on the input of a row, and keeps the trace.
+///
+/// @param executor The executor.
+///
+/// @param row The row.
+///
+/// @param\[out\] trace Receives it.
+///
+/// @return What the executor said.
+///
+/// @retval `Err(_)` It did not run it.
+fn traced(
+    executor: &mut impl Executor,
+    row: &Row,
+    trace: &mut Trace<Raw>,
+) -> Result<Execution, Broken> {
     executor
-        .run(&row.input)
+        .run(&row.input, trace)
         .map_err(|error| broken(row, Breach::Failed(error.to_string())))
 }
 

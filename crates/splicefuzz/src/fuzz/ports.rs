@@ -12,6 +12,7 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{Clock, Event, EventSink, Execution, Executor, StopSignal};
 use splicefuzz_exec::{ExecError, ForkExec};
 use splicefuzz_monitor::JsonLines;
@@ -115,13 +116,22 @@ impl Swept {
 impl Executor for Swept {
     type Error = ExecError;
 
+    /// @brief Asks the executor.
+    ///
+    /// @return How many positions it reports.
+    fn map_len(&self) -> usize {
+        self.executor.map_len()
+    }
+
     /// @brief Runs the target, and looks at what it left.
     ///
     /// @param input The input.
     ///
+    /// @param\[out\] trace Receives what the executor gives.
+    ///
     /// @return What the executor gives.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, ExecError> {
-        let execution = self.executor.run(input)?;
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
+        let execution = self.executor.run(input, trace)?;
         let complete = self
             .executor
             .last_sweep()

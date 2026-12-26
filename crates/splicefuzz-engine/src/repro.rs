@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::Trace;
 use splicefuzz_triage::{AsanReport, Limits, ParseError, parse_asan};
 
 use crate::{Execution, Executor};
@@ -63,7 +64,7 @@ impl Reproduction {
 /// @brief Runs the target once and looks for an AddressSanitizer report.
 ///
 /// The report is looked for whatever the verdict is. See
-/// [`Reproduction::is_contradictory`].
+/// [`Reproduction::is_contradictory`]. What the execution reached is not looked at.
 ///
 /// @param executor Runs the target.
 ///
@@ -80,7 +81,7 @@ pub fn repro<E: Executor>(
     input: &[u8],
     limits: &Limits,
 ) -> Result<Reproduction, E::Error> {
-    let Execution { verdict, elapsed } = executor.run(input)?;
+    let Execution { verdict, elapsed } = executor.run(input, &mut Trace::new())?;
     let diagnostics = executor.diagnostics().to_vec();
     let report = match parse_asan(&diagnostics, limits) {
         Ok(report) => ReportOutcome::Asan(report),

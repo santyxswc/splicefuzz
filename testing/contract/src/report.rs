@@ -42,6 +42,14 @@ pub enum Point {
     /// @note A target that creates processes faster than they are killed is a
     /// known gap, and no case is about it.
     Cleanup,
+    /// @brief A trace has exactly as many positions as the executor said, however
+    /// the execution ended.
+    TraceLength,
+    /// @brief A trace has only the counts of its own execution.
+    TraceOwn,
+    /// @brief The same input gives the same trace, if the target is
+    /// deterministic.
+    TraceSame,
 }
 
 impl fmt::Display for Point {
@@ -59,6 +67,9 @@ impl fmt::Display for Point {
             Self::Diagnostics => "diagnostics",
             Self::Untouched => "untouched",
             Self::Cleanup => "cleanup",
+            Self::TraceLength => "trace length",
+            Self::TraceOwn => "trace own",
+            Self::TraceSame => "trace same",
         })
     }
 }
@@ -104,6 +115,20 @@ pub enum Breach {
     InputChanged,
     /// @brief These processes of the target were alive after the execution.
     Alive(Vec<u32>),
+    /// @brief The trace has another length than the map.
+    TraceLength {
+        /// @brief The length of the map.
+        expected: usize,
+        /// @brief The length of the trace, or the one of the map if it changed.
+        found: usize,
+    },
+    /// @brief The executor reports coverage, and the target reached nothing.
+    NothingReached,
+    /// @brief A trace is not equal to the one that it had to be equal to.
+    TraceDiffers {
+        /// @brief The first position with another count.
+        position: usize,
+    },
 }
 
 impl fmt::Display for Breach {
@@ -143,6 +168,16 @@ impl fmt::Display for Breach {
             }
             Self::InputChanged => f.write_str("the bytes of the caller changed"),
             Self::Alive(pids) => write!(f, "still alive: {pids:?}"),
+            Self::TraceLength { expected, found } => {
+                write!(
+                    f,
+                    "a trace had {found} positions, and the map has {expected}"
+                )
+            }
+            Self::NothingReached => f.write_str("the trace had no counts"),
+            Self::TraceDiffers { position } => {
+                write!(f, "the trace had another count at position {position}")
+            }
         }
     }
 }

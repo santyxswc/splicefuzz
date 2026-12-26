@@ -144,7 +144,7 @@ fn a_finding_that_could_not_be_read_back_is_refused_and_takes_no_number() {
     assert!(matches!(error, StoreError::NoParent { .. }));
     assert_eq!(
         error.to_string(),
-        "hangs/id:000000 is a finding, and its lineage names no parent"
+        "hangs/id:000000 is not a seed, and its lineage names no parent"
     );
 
     assert_eq!(tree(&root.path("out")), before);

@@ -12,6 +12,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor, ReportOutcome, repro};
 use splicefuzz_triage::{ErrorKind, HeaderPart, LimitKind, Limits, ParseError};
@@ -65,7 +66,11 @@ impl Fake {
 impl Executor for Fake {
     type Error = Broken;
 
-    fn run(&mut self, input: &[u8]) -> Result<Execution, Broken> {
+    fn map_len(&self) -> usize {
+        0
+    }
+
+    fn run(&mut self, input: &[u8], _trace: &mut Trace<Raw>) -> Result<Execution, Broken> {
         self.inputs.push(input.to_vec());
         let verdict = self.verdict.ok_or(Broken)?;
         Ok(Execution {

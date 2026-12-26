@@ -9,6 +9,7 @@
 
 //! @brief Tests of the public interface of the crate.
 
+mod coverage;
 mod generate;
 mod lineage;
 mod mutation;

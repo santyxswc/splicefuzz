@@ -12,6 +12,7 @@
 use core::error::Error;
 use core::fmt;
 
+use splicefuzz_core::coverage::LengthMismatch;
 use splicefuzz_core::lineage::EntryId;
 
 /// @brief Why a campaign ended before its time.
@@ -19,7 +20,8 @@ use splicefuzz_core::lineage::EntryId;
 /// `X`, `C` and `F` are the errors of the executor, of the corpus and of the
 /// sink of findings.
 ///
-/// @note The findings that were saved before the error stay saved.
+/// @note The findings and the entries that were saved before the error stay
+/// saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CampaignError<X, C, F> {
     /// @brief The corpus has no entries.
@@ -45,12 +47,37 @@ pub enum CampaignError<X, C, F> {
         /// @brief The error of the corpus.
         source: C,
     },
+    /// @brief An input that reached something new could not be added to the
+    /// corpus.
+    Entry {
+        /// @brief The number of the execution that reached it.
+        execution: u64,
+        /// @brief The error of the corpus.
+        source: C,
+    },
     /// @brief A finding could not be saved.
     Findings {
         /// @brief The number of the execution that gave it.
         execution: u64,
         /// @brief The error of the sink.
         source: F,
+    },
+    /// @brief The executor gave a trace of another length than the one it had
+    /// announced. It is a bug of the executor, and nothing of the execution is
+    /// used.
+    Trace {
+        /// @brief The number of the execution.
+        execution: u64,
+        /// @brief The two lengths.
+        source: LengthMismatch,
+    },
+    /// @brief The feedback is about a map of another length than the one of the
+    /// executor. Whoever put the ports together made a mistake.
+    Feedback {
+        /// @brief The number of the execution.
+        execution: u64,
+        /// @brief The two lengths.
+        source: LengthMismatch,
     },
     /// @brief The scheduler chose a parent that does not exist. It is a bug of
     /// the scheduler.
@@ -82,6 +109,18 @@ impl<X, C, F> fmt::Display for CampaignError<X, C, F> {
             Self::Corpus { entry, .. } => {
                 write!(f, "entry {} of the corpus cannot be read", entry.number())
             }
+            Self::Entry { execution, .. } => {
+                write!(
+                    f,
+                    "the input of execution {execution} cannot be added to the corpus"
+                )
+            }
+            Self::Trace { execution, .. } => {
+                write!(f, "the trace of execution {execution} has the wrong length")
+            }
+            Self::Feedback { execution, .. } => {
+                write!(f, "the feedback cannot judge execution {execution}")
+            }
             Self::Findings { execution, .. } => {
                 write!(f, "the finding of execution {execution} cannot be saved")
             }
@@ -105,7 +144,8 @@ where
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Executor { source, .. } => Some(source),
-            Self::Corpus { source, .. } => Some(source),
+            Self::Corpus { source, .. } | Self::Entry { source, .. } => Some(source),
+            Self::Trace { source, .. } | Self::Feedback { source, .. } => Some(source),
             Self::Findings { source, .. } => Some(source),
             Self::NoSeeds | Self::NoUsableSeed { .. } | Self::Scheduler { .. } => None,
         }

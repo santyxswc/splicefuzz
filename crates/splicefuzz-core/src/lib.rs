@@ -18,6 +18,7 @@
 //! * [`rng`]: a random generator that repeats, with a stream for each consumer.
 //! * [`mutation`]: changes to an input as data, and how they are applied.
 //! * [`lineage`]: where an input comes from, and the record that says it.
+//! * [`coverage`]: what an execution reached, and whether it is new.
 
 #![no_std]
 #![deny(
@@ -34,6 +35,7 @@
 
 extern crate alloc;
 
+pub mod coverage;
 pub mod lineage;
 pub mod mutation;
 pub mod rng;

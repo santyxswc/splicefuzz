@@ -16,9 +16,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
+use splicefuzz_core::coverage::{Buckets, Novelty};
 use splicefuzz_core::{Escaped, Signal, Verdict};
 use splicefuzz_engine::{
-    Budget, FindingCounts, FindingKind, ProgressInterval, Reproducibility, StopReason,
+    Budget, Coverage as Reached, FindingCounts, FindingKind, ProgressInterval, Reproducibility,
+    StopReason,
 };
 use splicefuzz_os::probe::signal_name;
 
@@ -124,16 +126,22 @@ pub struct Findings {
     pub duplicates: u64,
     /// @brief Those that were not, because enough of the kind are.
     pub over_limit: u64,
+    /// @brief Those that were not, because they reached nothing new. The field is
+    /// left out if there is no coverage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub known_trace: Option<u64>,
 }
 
 /// @brief Describes the findings of a campaign.
 ///
 /// @param counts The counts of each kind.
 ///
+/// @param coverage Whether the campaign has coverage.
+///
 /// @return One object for each, the crashes by the number of their signal and
 /// then the timeouts.
 #[must_use]
-pub fn findings(counts: &BTreeMap<FindingKind, FindingCounts>) -> Vec<Findings> {
+pub fn findings(counts: &BTreeMap<FindingKind, FindingCounts>, coverage: bool) -> Vec<Findings> {
     counts
         .iter()
         .map(|(kind, counts)| Findings {
@@ -141,8 +149,68 @@ pub fn findings(counts: &BTreeMap<FindingKind, FindingCounts>) -> Vec<Findings> 
             saved: counts.recorded,
             duplicates: counts.duplicates,
             over_limit: counts.over_limit,
+            known_trace: coverage.then_some(counts.known_trace),
         })
         .collect()
+}
+
+/// @brief What a campaign with coverage has so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Coverage {
+    /// @brief Entries of the queue, the seeds included.
+    pub entries: u32,
+    /// @brief Positions of the map.
+    pub map_len: usize,
+    /// @brief Those that an execution that completed has reached.
+    pub positions: usize,
+    /// @brief Those of them that changed between two runs of an entry.
+    pub unstable: usize,
+    /// @brief The others, in thousandths of the ones that were reached.
+    pub stability_permille: u16,
+}
+
+impl From<Reached> for Coverage {
+    /// @brief Describes what the engine says.
+    ///
+    /// @param coverage The numbers of the engine.
+    ///
+    /// @return Its serialized form.
+    fn from(coverage: Reached) -> Self {
+        Self {
+            entries: coverage.entries,
+            map_len: coverage.map_len,
+            positions: coverage.positions,
+            unstable: coverage.unstable,
+            stability_permille: coverage.stability(),
+        }
+    }
+}
+
+/// @brief Names a table of buckets.
+///
+/// @param buckets The table.
+///
+/// @return `classic` or `v5`, which is also what the command line takes.
+#[must_use]
+pub const fn buckets(buckets: Buckets) -> &'static str {
+    match buckets {
+        Buckets::Classic => "classic",
+        Buckets::V5 => "v5",
+    }
+}
+
+/// @brief Names how new a trace is.
+///
+/// @param novelty How new it is.
+///
+/// @return `nothing`, `new_bucket` or `new_position`.
+#[must_use]
+pub const fn novelty(novelty: Novelty) -> &'static str {
+    match novelty {
+        Novelty::Nothing => "nothing",
+        Novelty::NewBucket => "new_bucket",
+        Novelty::NewPosition => "new_position",
+    }
 }
 
 /// @brief A quantity of executions or of time: a budget, or an interval.

@@ -16,13 +16,15 @@
 //! The use cases:
 //!
 //! * [`repro()`]: runs a target once and reads its sanitizer report.
-//! * [`campaign()`]: fuzzes a target, without coverage yet, in a way that can be
-//!   repeated.
+//! * [`campaign()`]: fuzzes a target in a way that can be repeated. It keeps the
+//!   inputs that reach something new, if the executor says what they reach.
 //!
 //! The ports:
 //!
 //! * [`Executor`]: runs a target.
-//! * [`Corpus`]: has the inputs that a campaign starts from.
+//! * [`Corpus`]: has the inputs that others are made from.
+//! * [`Feedback`]: says whether an execution reached something new.
+//!   [`CoverageFeedback`] is one.
 //! * [`Scheduler`]: chooses which one is mutated next. [`Uniform`] is one.
 //! * [`Mutator`]: changes an input.
 //! * [`FindingSink`]: saves what was found.
@@ -49,6 +51,7 @@ mod control;
 mod corpus;
 mod event;
 mod executor;
+mod feedback;
 mod finding;
 mod mutator;
 mod policy;
@@ -56,13 +59,14 @@ mod repro;
 mod scheduler;
 
 pub use campaign::{
-    Budget, CampaignConfig, CampaignError, Ports, PortsError, ProgressInterval, Reproducibility,
-    StopReason, Summary, campaign,
+    Budget, CampaignConfig, CampaignError, Coverage, Ports, PortsError, ProgressInterval,
+    Reproducibility, StopReason, Summary, campaign,
 };
 pub use control::{Clock, StopSignal};
 pub use corpus::Corpus;
-pub use event::{Event, EventSink, Origin};
+pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
 pub use executor::{Execution, Executor};
+pub use feedback::{CoverageFeedback, Ending, Feedback, PositionCounts};
 pub use finding::{Finding, FindingKind, FindingSink};
 pub use mutator::Mutator;
 pub use policy::FindingCounts;

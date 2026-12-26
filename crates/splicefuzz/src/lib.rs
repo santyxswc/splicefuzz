@@ -64,9 +64,10 @@ pub use fuzz::{FuzzOptions, FuzzReport, StopOnSignal, fuzz};
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 
+pub use splicefuzz_core::coverage::Buckets;
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{
-    Budget, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
+    Budget, Coverage, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
     Reproduction, StopReason, StopSignal, Summary,
 };
 pub use splicefuzz_exec::{CoreDumps, ExecError};

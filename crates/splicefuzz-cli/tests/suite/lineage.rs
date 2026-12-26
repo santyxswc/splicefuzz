@@ -105,6 +105,66 @@ fn the_text_has_the_operations_of_the_record() {
 }
 
 #[test]
+fn a_chain_of_entries_is_listed_from_the_seed_down() {
+    let place = campaign("lineage-chain", "");
+    // Two entries, as a campaign with coverage adds them, and a crash that
+    // comes from the last one.
+    let plant = |folder: &str, name: &str, number: &str, bytes: &str, record: &str| {
+        fs::write(place.out.join(folder).join(name), bytes).unwrap();
+        let path = format!("splicefuzz/lineage/{folder}/{number}");
+        let record = format!("splicefuzz-lineage 1\n{record}\n");
+        fs::write(place.out.join(path), record).unwrap();
+    };
+    let byte = |offset: u32, value: &str| format!("set-byte {offset} {value}");
+    let from = |parent, operations: &str| format!("parent {parent}\n{operations}");
+    let (first, second) = (byte(0, "67"), byte(1, "6f"));
+    plant("queue", "id:000003", "000003", "game\n", &from(0, &first));
+    let both = format!("{second}\n{}", byte(2, "6e"));
+    plant("queue", "id:000004", "000004", "gone\n", &from(3, &both));
+    let crash = "id:000099,sig:06";
+    plant("crashes", crash, "000099", "gone\n", "parent 4");
+
+    let path = place.out.join("crashes").join(crash);
+    let text = stdout(&lineage(&path, &[]), 0);
+    assert_eq!(
+        text,
+        format!(
+            "seed       queue/id:000000\n\
+             input      queue/id:000003, after 1 operation\n  {first}\n\
+             input      queue/id:000004, after 2 operations\n  {second}\n  {}\n\
+             input      crashes/{crash}, after 0 operations\n\
+             rebuilt    5 bytes, equal to the stored file\n",
+            byte(2, "6e")
+        )
+    );
+    let json = parse(&stdout(&lineage(&path, &["--format", "json"]), 0));
+    let steps: Vec<_> = json["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["input"].as_str().unwrap())
+        .collect();
+    let crash = format!("crashes/{crash}");
+    let expected = ["queue/id:000000", "queue/id:000003", "queue/id:000004"];
+    assert_eq!(steps[..3], expected);
+    assert_eq!(steps[3], crash);
+
+    // The entry in the middle is not what its record says.
+    fs::write(place.out.join("queue/id:000003"), "gate\n").unwrap();
+    let line = complaint(&lineage(&path, &[]), 4);
+    assert!(
+        line.contains("queue/id:000003 is not what its lineage gives"),
+        "{line}"
+    );
+    fs::remove_file(place.out.join("splicefuzz/lineage/queue/000003")).unwrap();
+    let line = complaint(&lineage(&path, &[]), 4);
+    assert!(
+        line.contains("queue/id:000004 comes from entry 3 of the queue, which is not there"),
+        "{line}"
+    );
+}
+
+#[test]
 fn one_changed_byte_is_noticed() {
     let place = campaign("lineage-changed", "");
     let crash = &list(&place.out.join("crashes"))[0];

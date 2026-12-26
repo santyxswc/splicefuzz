@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use splicefuzz::Budget;
+use splicefuzz::{Buckets, Budget};
 
 use crate::{exit, value};
 
@@ -121,6 +121,16 @@ pub struct FuzzArguments {
         help = "Save at most so many inputs for each way of ending: a timeout, or a signal"
     )]
     pub max_findings: NonZeroUsize,
+    /// @brief How the counts of a trace are grouped.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = BucketTable::Classic,
+        help = "Which counts of a position are the same behaviour: classic tells 2 from 3, and v5 \
+                tells 32 from 64. It changes nothing yet, because no target reports coverage in \
+                this version"
+    )]
+    pub buckets: BucketTable,
     /// @brief Whether the progress is not shown.
     #[arg(long, help = "Do not write the progress on the standard error")]
     pub quiet: bool,
@@ -164,6 +174,31 @@ pub struct FuzzArguments {
                 input; without it, the input is the standard input"
     )]
     pub target: Vec<OsString>,
+}
+
+/// @brief The values of `--buckets`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum BucketTable {
+    /// @brief The ones of the original AFL.
+    #[value(help = "1, 2, 3, 4-7, 8-15, 16-31, 32-127, 128 or more: the ones of the original AFL")]
+    Classic,
+    /// @brief The ones of AFL++ since its version 5.00c.
+    #[value(help = "1, 2-3, 4-7, 8-15, 16-31, 32-63, 64-127, 128 or more: the ones of AFL++ 5")]
+    V5,
+}
+
+impl From<BucketTable> for Buckets {
+    /// @brief Gives the table of a name.
+    ///
+    /// @param table The value of the option.
+    ///
+    /// @return The table.
+    fn from(table: BucketTable) -> Self {
+        match table {
+            BucketTable::Classic => Self::Classic,
+            BucketTable::V5 => Self::V5,
+        }
+    }
 }
 
 /// @brief The arguments of `splicefuzz lineage`.

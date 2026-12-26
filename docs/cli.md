@@ -2,12 +2,13 @@
 
 There are four commands. `splicefuzz fuzz` runs a target on random changes of some seeds and saves the inputs that make it crash or hang. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
 
-**The fuzzer is blind for now.** It does not look at the coverage of the target, so it only finds bugs that are close to the seeds.
+**The fuzzer is blind for now.** It does not look at the coverage of the target, so it only finds bugs that are close to the seeds. The engine can already use coverage, but nothing measures that of a real target yet. What this document says about coverage is marked.
 
 ```text
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
-                [--deterministic] [--max-findings 8] [--quiet] [--timeout 1s]
-                [--max-len 1MiB] [--env NAME=VALUE]... [--format text|json]
+                [--deterministic] [--max-findings 8] [--buckets classic|v5]
+                [--quiet] [--timeout 1s] [--max-len 1MiB] [--env NAME=VALUE]...
+                [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
@@ -50,6 +51,7 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 | `--budget BUDGET` | none | When the campaign ends by itself: after a number of executions, as `1000000x`, or after a time, as `90s`, `30m` or `2h`. The runs of the seeds count. Without it, the campaign runs until it is interrupted |
 | `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, and the progress is reported every 1000 executions |
 | `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout or a crash with a given signal. The others are counted |
+| `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It is stored in `splicefuzz/parameters`, and **changes nothing else yet**, because there is no coverage |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
 | `--timeout TIME` | `1s` | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds |
 | `--max-len SIZE` | `1MiB` | No longer input is made, and no longer seed is used. A whole number followed by `KiB` or `MiB`, or alone for bytes, up to `256MiB` |
@@ -62,7 +64,7 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 
 **Processes.** After each execution, everything that the target left running is ended, also if it changed its session. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
 
-**Core dumps** are always suppressed, unlike in `repro`: a blind fuzzer can make a target crash thousands of times.
+**Core dumps** are always suppressed, unlike in `repro`: a fuzzer can make a target crash thousands of times.
 
 **Names.** The reports that are saved have addresses and not names, because the symbolizer costs another process for each crash. `repro` on a saved input gives the names.
 
@@ -104,6 +106,15 @@ output     target/campaign
 ```
 
 "Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
+
+**With coverage**, which no target has in this version, there is one line more, and each way of ending also says how many findings had nothing new:
+
+```text
+  SIGABRT (signal 6): 4 saved, 0 repeated, 2 over the limit, 624 with nothing new
+coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable
+```
+
+The entries are those of the queue, with the seeds. The positions are the places of the target that are counted, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The lines of progress have the same.
 
 ### Summary as JSON
 
@@ -150,13 +161,14 @@ The same campaign with `--format json`, in another output directory:
 - `stop` is `budget_spent` or `stop_requested`.
 - `first_timeout` is the number of the first execution that timed out, counted from 1, or `null`. From it on, the campaign may not repeat.
 - `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, and then `timed_out`, which has no `signal`. `signal_name` is `null` for a signal without a name.
+- With coverage, which no target has in this version, there is an object `coverage` with `entries`, `map_len`, `positions` (those that were seen), `unstable` and `stability_permille`, and each object of `findings` has `known_trace`, the findings that reached nothing new. Without it, both are left out.
 - `incomplete_sweeps` counts the executions after which some process of the target could not be ended at once. `cleanup_complete` is `false` if that was still so after the last one.
 - `log.complete` is `false` if the log could not be written up to the end. The exit code is then 4.
 - `warnings` has sentences for people. Programs should read the other fields.
 
 ## `splicefuzz lineage`
 
-`INPUT` is an input that a campaign saved, at its place in the output directory: `target/campaign/crashes/id:000004,sig:06`, or one in `queue/` or `hangs/`. The command follows its lineage to a seed, performs the recorded operations again, and compares the result with the file. It runs nothing.
+`INPUT` is an input that a campaign saved, at its place in the output directory: `target/campaign/crashes/id:000004,sig:06`, or one in `queue/` or `hangs/`. The command follows its lineage to a seed, performs the recorded operations again, and compares the result of each step with its file. It runs nothing.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -176,6 +188,8 @@ input      crashes/id:000004,sig:06, after 4 operations
   set-byte 4 ad
 rebuilt    5 bytes, equal to the stored file
 ```
+
+An input that was made from an entry that the campaign added has more steps. All of them are listed, from the seed down, each with its operations: a line `input` for each one in the text, and an object of `steps` in the JSON. Campaigns add entries only with coverage.
 
 Each operation has the text that it has in the record, whose grammar is in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. With `--format json`:
 

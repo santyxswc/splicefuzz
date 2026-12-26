@@ -14,8 +14,7 @@ use splicefuzz_core::{Signal, Verdict};
 
 /// @brief How the execution of a finding ended.
 ///
-/// Without coverage it is all that tells two findings apart. It says little
-/// about the cause: two bugs that end with the same signal have the same kind,
+/// It says little about the cause: two bugs that end with the same signal have the same kind,
 /// and one bug can end in several ways. Grouping by cause is the task of the
 /// triage, planned for a later version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -61,8 +60,7 @@ impl FindingKind {
 pub struct Finding<'a> {
     /// @brief How the execution ended.
     pub kind: FindingKind,
-    /// @brief The number of the execution, from 1. For a seed it is the number
-    /// of the entry plus one.
+    /// @brief The number of the execution, from 1.
     pub execution: u64,
     /// @brief The input, from the buffer of the campaign. It was never in memory
     /// that the target can write.
@@ -70,8 +68,9 @@ pub struct Finding<'a> {
     /// @brief Where the input comes from. The operations rebuild it from the
     /// bytes of its parent, with the maximum length of the mutator.
     ///
-    /// The campaign always gives a [`Lineage::Derived`]. A seed that is itself a
-    /// finding comes from its own entry, with an empty list of operations.
+    /// The campaign always gives a [`Lineage::Derived`]. An entry that is itself a
+    /// finding, when it is run as it is, comes from that entry with an empty list
+    /// of operations.
     /// [`Lineage::Seed`] is for the entries of the corpus.
     pub lineage: &'a Lineage,
     /// @brief What [`Executor::diagnostics`](crate::Executor::diagnostics) gave

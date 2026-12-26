@@ -15,7 +15,8 @@
 //! `splicefuzz-engine`: a pure crate depends only on pure crates, in its tests
 //! too, and these need a mutator, which depends on the engine.
 //!
-//! * [`SyntheticTarget`]: an executor whose verdicts come from a table.
+//! * [`SyntheticTarget`]: an executor whose verdicts come from a table, and
+//!   which can have coverage.
 //! * [`MemoryCorpus`], [`MemoryFindings`] and [`Recorder`]: keep what they are
 //!   given.
 //! * [`ManualClock`] and [`StopFlag`]: handles that the test keeps a copy of.
@@ -42,32 +43,43 @@ mod target;
 
 use std::fmt;
 
-use splicefuzz_engine::{Ports, Uniform};
+use splicefuzz_engine::{CoverageFeedback, Executor, Ports, Uniform};
 
 pub use memory::{
     ManualClock, MemoryCorpus, MemoryFindings, Recorder, SavedFinding, StopFlag, without_times,
 };
 pub use target::SyntheticTarget;
 
-/// @brief The ports of a campaign in memory, with a uniform scheduler.
-pub type MemoryPorts<X, M> =
-    Ports<X, MemoryCorpus, MemoryFindings, Uniform, M, Recorder, ManualClock, StopFlag>;
+/// @brief The ports of a campaign in memory, with the feedback that ships and a
+/// uniform scheduler.
+pub type MemoryPorts<X, M> = Ports<
+    X,
+    MemoryCorpus,
+    MemoryFindings,
+    CoverageFeedback,
+    Uniform,
+    M,
+    Recorder,
+    ManualClock,
+    StopFlag,
+>;
 
 /// @brief Puts the ports of a campaign together.
 ///
-/// @param executor The target.
+/// @param executor The target. The feedback has as many positions as it reports.
 ///
 /// @param seeds The entries of the corpus.
 ///
 /// @param mutator The mutator.
 ///
 /// @return The ports. The clock is at zero and no stop is requested.
-pub fn ports<X, M>(
+pub fn ports<X: Executor, M>(
     executor: X,
     seeds: impl IntoIterator<Item = impl Into<Vec<u8>>>,
     mutator: M,
 ) -> MemoryPorts<X, M> {
     Ports {
+        feedback: CoverageFeedback::new(executor.map_len()),
         executor,
         corpus: MemoryCorpus::new(seeds),
         findings: MemoryFindings::default(),

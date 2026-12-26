@@ -43,6 +43,7 @@ fn the_same_input_is_recorded_once_for_each_kind() {
         recorded: 2,
         duplicates: 1,
         over_limit: 0,
+        known_trace: 0,
     };
     assert_eq!(expected.dropped(), 1);
     assert_eq!(
@@ -63,6 +64,7 @@ fn a_full_bucket_drops_and_counts() {
         recorded: 2,
         duplicates: 1,
         over_limit: 2,
+        known_trace: 0,
     };
     assert_eq!(counts, Some(expected));
     assert_eq!(expected.dropped(), 3);
@@ -82,4 +84,23 @@ fn the_memory_is_bounded() {
         assert_eq!(bucket.counts.recorded, 2);
         assert_eq!(bucket.counts.over_limit, 98);
     }
+}
+
+#[test]
+fn what_reached_nothing_new_is_counted_apart() {
+    let mut policy = FindingPolicy::new(TWO);
+    policy.drop_known(FindingKind::TimedOut);
+    assert!(
+        policy.admit(FindingKind::TimedOut, b"a"),
+        "it takes no room"
+    );
+    policy.drop_known(FindingKind::TimedOut);
+    let expected = FindingCounts {
+        recorded: 1,
+        known_trace: 2,
+        ..FindingCounts::default()
+    };
+    let counts = policy.counts().get(&FindingKind::TimedOut).copied();
+    assert_eq!(counts, Some(expected));
+    assert_eq!(expected.dropped(), 2);
 }

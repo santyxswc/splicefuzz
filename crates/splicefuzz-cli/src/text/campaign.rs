@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use splicefuzz::{
-    FindingCounts, FindingKind, FuzzReport, LineageReport, Reproducibility, StopReason, signal_name,
+    Coverage, FindingCounts, FindingKind, FuzzReport, LineageReport, Reproducibility, StopReason,
+    signal_name,
 };
 
 use super::{bytes, path, tenths};
@@ -29,10 +30,17 @@ type Findings = BTreeMap<FindingKind, FindingCounts>;
 ///
 /// @param entries How many seeds the queue has.
 ///
+/// @param map_len How many positions the executor reports.
+///
 /// @return The line, with its line feed.
-pub fn started(seed: u64, entries: u32) -> String {
+pub fn started(seed: u64, entries: u32, map_len: usize) -> String {
     let seeds = plural(entries.into(), "seed");
-    format!("started    --seed {seed}, {seeds} in the queue\n")
+    let map = if map_len == 0 {
+        String::new()
+    } else {
+        format!(", {map_len} positions in the map")
+    };
+    format!("started    --seed {seed}, {seeds} in the queue{map}\n")
 }
 
 /// @brief Writes a line that says how a campaign is going.
@@ -41,14 +49,44 @@ pub fn started(seed: u64, entries: u32) -> String {
 ///
 /// @param findings The findings so far.
 ///
+/// @param coverage What was reached so far, if the campaign has coverage.
+///
 /// @param elapsed The time so far.
 ///
 /// @return The line, with its line feed.
-pub fn progress(executions: u64, findings: &Findings, elapsed: Duration) -> String {
+pub fn progress(
+    executions: u64,
+    findings: &Findings,
+    coverage: Option<&Coverage>,
+    elapsed: Duration,
+) -> String {
+    let coverage = coverage.map_or_else(String::new, |coverage| format!(", {}", reached(coverage)));
     format!(
-        "progress   {}, {}\n",
+        "progress   {}, {}{coverage}\n",
         pace(executions, elapsed),
         totals(findings)
+    )
+}
+
+/// @brief Writes what a campaign has reached.
+///
+/// @param coverage The numbers.
+///
+/// @return The words.
+fn reached(coverage: &Coverage) -> String {
+    let entries = if coverage.entries == 1 {
+        "entry"
+    } else {
+        "entries"
+    };
+    let stability = coverage.stability();
+    format!(
+        "{} {entries}, {} of {} positions seen, {}.{}% stable",
+        coverage.entries,
+        coverage.positions,
+        coverage.map_len,
+        stability / 10,
+        stability % 10
     )
 }
 
@@ -80,13 +118,21 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         ),
     ];
     for (kind, counts) in &summary.findings {
+        let known = if summary.coverage.is_some() {
+            format!(", {} with nothing new", counts.known_trace)
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "  {}: {} saved, {} repeated, {} over the limit",
+            "  {}: {} saved, {} repeated, {} over the limit{known}",
             ending(*kind),
             counts.recorded,
             counts.duplicates,
             counts.over_limit
         ));
+    }
+    if let Some(coverage) = &summary.coverage {
+        lines.push(format!("coverage   {}", reached(coverage)));
     }
     let again = format!("--seed {} --budget {}x", report.seed, summary.executions);
     lines.push(match summary.reproducibility {

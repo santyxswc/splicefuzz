@@ -14,11 +14,12 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use serde_json::Value;
+use splicefuzz_core::coverage::{Buckets, Novelty};
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{
-    Budget, CampaignConfig, Event, EventSink as _, FindingCounts, FindingKind, Origin,
-    ProgressInterval, Reproducibility, StopReason, Summary,
+    Budget, Calibration, CalibrationOutcome, CampaignConfig, Coverage, Event, EventSink as _,
+    FindingCounts, FindingKind, Origin, ProgressInterval, Reproducibility, StopReason, Summary,
 };
 use splicefuzz_monitor::{JsonLines, SCHEMA};
 
@@ -62,6 +63,7 @@ fn findings() -> (BTreeMap<FindingKind, FindingCounts>, &'static str) {
         recorded,
         duplicates,
         over_limit,
+        known_trace: 0,
     };
     let findings = BTreeMap::from([
         (FindingKind::TimedOut, counts(1, 0, 0)),
@@ -83,7 +85,13 @@ fn findings() -> (BTreeMap<FindingKind, FindingCounts>, &'static str) {
 #[test]
 fn the_first_event_has_the_seed_and_the_configuration() {
     let mut config = CampaignConfig::new(u64::MAX, Budget::Executions(2000));
-    let started = |config| line(&Event::Started { config, entries: 3 });
+    let started = |config| {
+        line(&Event::Started {
+            config,
+            entries: 3,
+            map_len: 0,
+        })
+    };
     assert_eq!(
         started(config),
         expected(concat!(
@@ -170,6 +178,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
         line(&Event::Progress {
             executions: 1000,
             findings: findings.clone(),
+            coverage: None,
             elapsed: Duration::from_micros(1_234_567),
         }),
         expected(&format!(
@@ -181,6 +190,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
         findings,
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
+        coverage: None,
         elapsed: Duration::MAX,
     };
     assert_eq!(
@@ -194,6 +204,127 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
     assert!(
         line(&Event::Finished(summary)).contains(r#""stop":"stop_requested","first_timeout":77,"#)
     );
+}
+
+#[test]
+fn a_campaign_with_coverage_says_what_it_reaches() {
+    let mut config = CampaignConfig::new(1, Budget::Executions(2000));
+    config.buckets = Buckets::V5;
+    let started = line(&Event::Started {
+        config,
+        entries: 3,
+        map_len: 4096,
+    });
+    assert!(
+        started.ends_with(concat!(
+            r#""deterministic":true,"coverage":{"map_len":4096,"buckets":"v5","#,
+            r#""calibration_runs":5}}"#
+        )),
+        "{started}"
+    );
+    config.buckets = Buckets::Classic;
+    let started = line(&Event::Started {
+        config,
+        entries: 3,
+        map_len: 1,
+    });
+    assert!(started.contains(r#""buckets":"classic""#), "{started}");
+
+    let coverage = Coverage {
+        entries: 12,
+        map_len: 4096,
+        positions: 300,
+        unstable: 1,
+    };
+    let findings = BTreeMap::from([(
+        FindingKind::TimedOut,
+        FindingCounts {
+            recorded: 1,
+            duplicates: 2,
+            over_limit: 3,
+            known_trace: 4,
+        },
+    )]);
+    let known = concat!(
+        r#""findings":[{"kind":"timed_out","saved":1,"duplicates":2,"over_limit":3,"#,
+        r#""known_trace":4}]"#
+    );
+    let reached = concat!(
+        r#""coverage":{"entries":12,"map_len":4096,"positions":300,"unstable":1,"#,
+        r#""stability_permille":996}"#
+    );
+    assert_eq!(
+        line(&Event::Progress {
+            executions: 10,
+            findings: findings.clone(),
+            coverage: Some(coverage),
+            elapsed: Duration::ZERO,
+        }),
+        expected(&format!(
+            r#""event":"progress","executions":10,{known},{reached},"elapsed_us":0"#
+        ))
+    );
+    let summary = Summary {
+        executions: 10,
+        findings,
+        stop: StopReason::BudgetSpent,
+        reproducibility: Reproducibility::Kept,
+        coverage: Some(coverage),
+        elapsed: Duration::ZERO,
+    };
+    assert_eq!(
+        line(&Event::Finished(summary)),
+        expected(&format!(
+            r#""event":"finished","executions":10,{known},"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
+        ))
+    );
+}
+
+#[test]
+fn an_entry_is_told_when_it_is_added_and_when_it_is_calibrated() {
+    for (novelty, name) in [
+        (Novelty::Nothing, "nothing"),
+        (Novelty::NewBucket, "new_bucket"),
+        (Novelty::NewPosition, "new_position"),
+    ] {
+        assert_eq!(
+            line(&Event::EntryAdded {
+                entry: EntryId::new(9),
+                parent: EntryId::new(4),
+                operations: 3,
+                execution: 77,
+                novelty,
+                positions: 120,
+            }),
+            expected(&format!(
+                r#""event":"entry_added","entry":9,"parent":4,"operations":3,"execution":77,"novelty":"{name}","positions":120"#
+            ))
+        );
+    }
+    for (outcome, text) in [
+        (CalibrationOutcome::Stable, r#""stable""#),
+        (CalibrationOutcome::Unstable, r#""unstable""#),
+        (CalibrationOutcome::Unfinished, r#""unfinished""#),
+        (
+            CalibrationOutcome::Finding(FindingKind::TimedOut),
+            r#""finding","verdict":{"kind":"timed_out"}"#,
+        ),
+    ] {
+        assert_eq!(
+            line(&Event::Calibrated(Calibration {
+                entry: EntryId::new(9),
+                execution: 81,
+                runs: 5,
+                reached: 40,
+                unstable: 2,
+                outcome,
+                positions: 121,
+            })),
+            expected(&format!(
+                r#""event":"entry_calibrated","entry":9,"execution":81,"runs":5,"reached":40,"unstable":2,"outcome":{text},"positions":121"#
+            ))
+        );
+    }
 }
 
 #[test]

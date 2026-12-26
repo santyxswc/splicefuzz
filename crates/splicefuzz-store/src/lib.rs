@@ -13,7 +13,8 @@
 //! * [`Campaign`] creates the output directory and writes in it. The engine
 //!   stores its findings through it, as a
 //!   [`FindingSink`](splicefuzz_engine::FindingSink).
-//! * [`Queue`] is the [`Corpus`](splicefuzz_engine::Corpus) of the engine.
+//! * [`Queue`] is the [`Corpus`](splicefuzz_engine::Corpus) of the engine, and
+//!   writes the entries that a campaign adds.
 //! * [`OutputDirectory`] reads one, and [`OutputDirectory::rebuild`] makes a
 //!   saved input again from its seed.
 //!

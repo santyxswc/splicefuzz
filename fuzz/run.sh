@@ -27,7 +27,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- asan_report lineage_record mutation_replay
+[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -41,6 +41,13 @@ for target in "$@"; do
             dictionary=$fuzz/dictionaries/asan.dict
             # The longest fixture has 30 KiB.
             max_len=40000
+            ;;
+        coverage_map)
+            # Binary too. The longest map has 255 positions, so there is room for
+            # several traces of it.
+            seeds=
+            dictionary=
+            max_len=2000
             ;;
         lineage_record)
             seeds=$fuzz/../crates/splicefuzz-core/tests/fixtures/lineage

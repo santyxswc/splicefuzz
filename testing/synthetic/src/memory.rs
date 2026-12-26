@@ -21,15 +21,19 @@ use splicefuzz_engine::{
 use crate::{Calls, Injected};
 use splicefuzz_contract::ports::{Inspect, Seen};
 
-/// @brief A corpus in memory that remembers what was read.
+/// @brief A corpus in memory that remembers what was read and what was added.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryCorpus {
     /// @brief The entries, in the order of their identifiers.
     entries: Vec<Vec<u8>>,
     /// @brief Every read that succeeded, in order.
     pub reads: Vec<EntryId>,
-    /// @brief The calls so far.
+    /// @brief Where each entry that was added comes from, in order.
+    pub added: Vec<Lineage>,
+    /// @brief The reads so far.
     calls: Calls,
+    /// @brief The additions so far.
+    additions: Calls,
 }
 
 impl MemoryCorpus {
@@ -53,6 +57,17 @@ impl MemoryCorpus {
     #[must_use]
     pub fn fails_at(mut self, call: u64) -> Self {
         self.calls.failing = Some(call);
+        self
+    }
+
+    /// @brief Makes one addition fail.
+    ///
+    /// @param call Its number, from 1.
+    ///
+    /// @return The corpus.
+    #[must_use]
+    pub fn fails_to_add_at(mut self, call: u64) -> Self {
+        self.additions.failing = Some(call);
         self
     }
 
@@ -101,6 +116,24 @@ impl Corpus for MemoryCorpus {
         input.extend_from_slice(&self.bytes(entry)[half..]);
         self.reads.push(entry);
         Ok(())
+    }
+
+    /// @brief Copies an input after the last entry.
+    ///
+    /// @param input The input.
+    ///
+    /// @param lineage Where it comes from.
+    ///
+    /// @return Its identifier.
+    ///
+    /// @retval `Err(Injected)` It is the addition that has to fail. Nothing was
+    /// kept.
+    fn add(&mut self, input: &[u8], lineage: &Lineage) -> Result<EntryId, Injected> {
+        self.additions.next()?;
+        let entry = EntryId::new(self.entry_count());
+        self.entries.push(input.to_vec());
+        self.added.push(lineage.clone());
+        Ok(entry)
     }
 }
 
@@ -223,10 +256,12 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
             Event::Progress {
                 executions,
                 findings,
+                coverage,
                 elapsed: _,
             } => Event::Progress {
                 executions,
                 findings,
+                coverage,
                 elapsed: Duration::ZERO,
             },
             Event::Finished(summary) => Event::Finished(Summary {
@@ -236,6 +271,8 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
             Event::Started { .. }
             | Event::SeedRun { .. }
             | Event::ReproducibilityLost { .. }
+            | Event::EntryAdded { .. }
+            | Event::Calibrated(_)
             | Event::FindingRecorded { .. } => event,
         })
         .collect()

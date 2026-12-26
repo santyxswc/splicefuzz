@@ -18,7 +18,7 @@ fn the_synthetic_target_keeps_the_contract() {
     let report = check(&Synthetic::new(|target, _: &_| target));
     println!("{report}");
     report.assert_kept();
-    assert_eq!(report.ran(), 29);
+    assert_eq!(report.ran(), 32);
     assert_eq!(
         report.skipped(),
         [
@@ -36,7 +36,7 @@ fn the_synthetic_target_keeps_the_contract() {
     let text = report.to_string();
     let lines = text.lines().filter(|line| line.starts_with("skipped "));
     assert_eq!(lines.filter(|line| line.ends_with(REASON)).count(), 8);
-    assert!(text.ends_with("29 cases run, 0 broken, 8 skipped"));
+    assert!(text.ends_with("32 cases run, 0 broken, 8 skipped"));
     assert!(
         report
             .cases

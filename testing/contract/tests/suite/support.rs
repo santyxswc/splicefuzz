@@ -65,7 +65,11 @@ where
         let target = SyntheticTarget::new()
             .completes(UNKNOWN, |_| true)
             .waits(&self.clock, deadline)
-            .keeps(LIMITS.diagnostics);
+            .keeps(LIMITS.diagnostics)
+            .loops(b'E')
+            .loops(b'C')
+            .loops(b'S')
+            .loops(0);
         let target = match program {
             Program::Missing => target.fails_at(1),
             Program::Contract => table(&LIMITS).into_iter().fold(target, |target, row| {

@@ -13,9 +13,9 @@ use std::fmt::Display;
 use std::io::{self, Write};
 
 use serde::Serialize;
-use splicefuzz_engine::{Event, EventSink, Origin};
+use splicefuzz_engine::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
 
-use crate::json::{self, Amount, Ending, Findings, escaped, microseconds};
+use crate::json::{self, Amount, Coverage, Ending, Findings, escaped, microseconds};
 
 /// @brief Name and version of the format of a line.
 pub const SCHEMA: &str = "splicefuzz.event/1";
@@ -49,6 +49,9 @@ enum Body {
         max_findings: usize,
         /// @brief Whether no decision looks at the clock.
         deterministic: bool,
+        /// @brief The coverage. Left out if the executor reports none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coverage: Option<Announced>,
     },
     /// @brief A file that was given as a seed is not used.
     SeedSkipped {
@@ -81,12 +84,50 @@ enum Body {
         /// entry itself.
         operations: usize,
     },
+    /// @brief An input is an entry of the queue now.
+    EntryAdded {
+        /// @brief The entry.
+        entry: u32,
+        /// @brief The entry it was made from.
+        parent: u32,
+        /// @brief How many operations were done to it.
+        operations: usize,
+        /// @brief The execution.
+        execution: u64,
+        /// @brief How new what it reached was.
+        novelty: &'static str,
+        /// @brief Positions that were reached so far.
+        positions: usize,
+    },
+    /// @brief An entry was run several times.
+    EntryCalibrated {
+        /// @brief The entry.
+        entry: u32,
+        /// @brief The execution of its last run.
+        execution: u64,
+        /// @brief How many times it was run.
+        runs: u32,
+        /// @brief Positions that it reached.
+        reached: usize,
+        /// @brief Those that changed between runs.
+        unstable: usize,
+        /// @brief What was concluded.
+        outcome: &'static str,
+        /// @brief How the last run ended, if it is a finding.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        verdict: Option<Ending>,
+        /// @brief Positions that were reached so far, by any entry.
+        positions: usize,
+    },
     /// @brief How the campaign is going.
     Progress {
         /// @brief Executions so far.
         executions: u64,
         /// @brief The findings of each kind.
         findings: Vec<Findings>,
+        /// @brief What was reached. Left out without coverage.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coverage: Option<Coverage>,
         /// @brief The time in microseconds.
         elapsed_us: u64,
     },
@@ -100,9 +141,49 @@ enum Body {
         stop: &'static str,
         /// @brief The execution from which on it may not repeat.
         first_timeout: Option<u64>,
+        /// @brief What was reached. Left out without coverage.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coverage: Option<Coverage>,
         /// @brief The time in microseconds.
         elapsed_us: u64,
     },
+}
+
+/// @brief What is known about the coverage before anything is run.
+#[derive(Serialize)]
+struct Announced {
+    /// @brief Positions of the map.
+    map_len: usize,
+    /// @brief The table of the buckets.
+    buckets: &'static str,
+    /// @brief How many times each entry is run when it enters.
+    calibration_runs: u32,
+}
+
+impl From<&Calibration> for Body {
+    /// @brief Describes a calibration.
+    ///
+    /// @param calibration The calibration.
+    ///
+    /// @return What its line says.
+    fn from(calibration: &Calibration) -> Self {
+        let (outcome, verdict) = match calibration.outcome {
+            CalibrationOutcome::Stable => ("stable", None),
+            CalibrationOutcome::Unstable => ("unstable", None),
+            CalibrationOutcome::Finding(kind) => ("finding", Some(kind.into())),
+            CalibrationOutcome::Unfinished => ("unfinished", None),
+        };
+        Self::EntryCalibrated {
+            entry: calibration.entry.number(),
+            execution: calibration.execution,
+            runs: calibration.runs,
+            reached: calibration.reached,
+            unstable: calibration.unstable,
+            outcome,
+            verdict,
+            positions: calibration.positions,
+        }
+    }
 }
 
 impl From<&Event> for Body {
@@ -113,13 +194,22 @@ impl From<&Event> for Body {
     /// @return What its line says.
     fn from(event: &Event) -> Self {
         match event {
-            Event::Started { config, entries } => Self::Started {
+            Event::Started {
+                config,
+                entries,
+                map_len,
+            } => Self::Started {
                 seed: config.seed.to_string(),
                 entries: *entries,
                 budget: Amount::of_budget(config.budget),
                 progress: config.progress.into(),
                 max_findings: config.max_findings_per_kind.get(),
                 deterministic: config.is_deterministic(),
+                coverage: (*map_len > 0).then(|| Announced {
+                    map_len: *map_len,
+                    buckets: json::buckets(config.buckets),
+                    calibration_runs: config.calibration_runs.get(),
+                }),
             },
             Event::SeedRun { entry, verdict } => Self::SeedRun {
                 entry: entry.number(),
@@ -144,18 +234,37 @@ impl From<&Event> for Body {
                     operations,
                 }
             }
+            Event::EntryAdded {
+                entry,
+                parent,
+                operations,
+                execution,
+                novelty,
+                positions,
+            } => Self::EntryAdded {
+                entry: entry.number(),
+                parent: parent.number(),
+                operations: *operations,
+                execution: *execution,
+                novelty: json::novelty(*novelty),
+                positions: *positions,
+            },
+            Event::Calibrated(calibration) => calibration.into(),
             Event::Progress {
                 executions,
                 findings,
+                coverage,
                 elapsed,
             } => Self::Progress {
                 executions: *executions,
-                findings: json::findings(findings),
+                findings: json::findings(findings, coverage.is_some()),
+                coverage: coverage.map(Into::into),
                 elapsed_us: microseconds(*elapsed),
             },
             Event::Finished(summary) => Self::Finished {
                 executions: summary.executions,
-                findings: json::findings(&summary.findings),
+                findings: json::findings(&summary.findings, summary.coverage.is_some()),
+                coverage: summary.coverage.map(Into::into),
                 stop: json::stop(summary.stop),
                 first_timeout: json::first_timeout(summary.reproducibility),
                 elapsed_us: microseconds(summary.elapsed),

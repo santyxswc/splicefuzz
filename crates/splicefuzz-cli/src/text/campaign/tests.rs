@@ -19,6 +19,7 @@ fn findings() -> Findings {
         recorded,
         duplicates,
         over_limit,
+        known_trace: 0,
     };
     let crash = |number| FindingKind::Crashed {
         signal: Signal::new(number).unwrap(),
@@ -40,6 +41,7 @@ fn report() -> FuzzReport {
             findings: findings(),
             stop: StopReason::BudgetSpent,
             reproducibility: Reproducibility::Kept,
+            coverage: None,
             elapsed: Duration::from_millis(2543),
         },
         target: "/t\x1b".into(),
@@ -106,14 +108,52 @@ fn colour_marks_the_findings() {
 
 #[test]
 fn the_progress_is_one_line() {
-    assert_eq!(started(7, 1), "started    --seed 7, 1 seed in the queue\n");
     assert_eq!(
-        progress(1000, &findings(), Duration::from_millis(500)),
+        started(7, 1, 0),
+        "started    --seed 7, 1 seed in the queue\n"
+    );
+    assert_eq!(
+        progress(1000, &findings(), None, Duration::from_millis(500)),
         "progress   1000 executions in 0.5 s (2000 per second), \
          10 findings saved, 33 more not saved\n"
     );
     assert_eq!(
-        progress(1, &Findings::new(), Duration::ZERO),
+        progress(1, &Findings::new(), None, Duration::ZERO),
         "progress   1 execution in 0.0 s, no findings\n"
+    );
+}
+
+#[test]
+fn a_campaign_with_coverage_says_what_it_reached() {
+    let mut coverage = Coverage {
+        entries: 12,
+        map_len: 4096,
+        positions: 1000,
+        unstable: 15,
+    };
+    let mut report = report();
+    report.summary.coverage = Some(coverage);
+    let timeouts = report.summary.findings.get_mut(&FindingKind::TimedOut);
+    timeouts.unwrap().known_trace = 6;
+    let text = fuzz(&report, Style::PLAIN);
+    assert!(
+        text.contains(
+            "\n  timeout: 1 saved, 0 repeated, 1 over the limit, 6 with nothing new\n\
+             coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable\n\
+             repeat     "
+        ),
+        "{text}"
+    );
+
+    coverage.entries = 1;
+    coverage.unstable = 0;
+    assert_eq!(
+        progress(1, &Findings::new(), Some(&coverage), Duration::ZERO),
+        "progress   1 execution in 0.0 s, no findings, \
+         1 entry, 1000 of 4096 positions seen, 100.0% stable\n"
+    );
+    assert_eq!(
+        started(7, 2, 4096),
+        "started    --seed 7, 2 seeds in the queue, 4096 positions in the map\n"
     );
 }
