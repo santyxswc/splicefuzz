@@ -1,6 +1,6 @@
 # Repeating a campaign
 
-**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.2.0.
+**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.2.0 and what was added after it.
 
 It does not hold if an execution times out, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
 
@@ -52,7 +52,7 @@ The test `the_same_seed_leaves_the_same_tree`, in [`crates/splicefuzz-cli/tests/
 
 - **The seed**, `--seed`. If none is given, the system gives one. It is in the first line on the standard error, in the log, in the summary and in `splicefuzz/parameters`.
 - **The seed files**, with their names. The bytes of the names decide the order, and the order decides the number of each seed in the queue. Renaming a file can change the campaign. Their dates and permissions do not count, as long as they can be read.
-- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, the budget, the deadline of an execution, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
+- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, the table of the buckets, how many times an entry is calibrated, the budget, the deadline of an execution, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
 - **A budget in executions.** A budget in time ends at a different execution in each run. What was done up to there still repeats: the line `repeat` of the summary gives the number of executions, and with it as the budget the campaign saves the same inputs. Only the line `budget-executions` of the parameters differs. The same is true of a campaign that was stopped with Ctrl-C.
 - **The target.** What it does has to be a function of its input. A program that was compiled again with another compiler or another C library is another target.
 
@@ -73,7 +73,17 @@ repeat     not exactly: execution 2 timed out, and what follows it may differ
 
 What was saved before that execution repeats. What came after it may or may not. An execution that almost timed out leaves no sign: in another run it can go over the deadline. If a target is slow, give it a longer `--timeout`.
 
-**A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. The inputs it is given are still the same in each run, because in this version nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ.
+**A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. The inputs it is given are still the same in each run, because `splicefuzz fuzz` has no coverage yet, and then nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ. With coverage more depends on the target: see [below](#with-coverage).
+
+### With coverage
+
+The engine can use coverage, and the executor of `splicefuzz fuzz` reports none yet. This is what holds for an executor that does, such as the one of the tests.
+
+What the target reaches decides which inputs are kept, and so what is made next. **If the trace of an input is always the same, the campaign repeats**: the same entries, findings and events, in the same order. The test `two_equal_campaigns_tell_the_same_story` compares two whole campaigns.
+
+If some positions of the trace change between runs of one input, the campaign can differ from there on. Calibration looks for them: each entry is run 5 times when it enters, and the positions that were not the same are not judged any more. That makes the campaign depend less on them. It does not make it repeat, because a position counts until it is found out. The sign is the stability in the summary and in the log. With 100.0 % no such position was seen, and with less the campaign may not repeat.
+
+The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them.
 
 **Another version of splicefuzz.** This is what is promised:
 
@@ -81,7 +91,7 @@ What was saved before that execution repeats. What came after it may or may not.
 | --- | --- |
 | The values of the random generator for a seed | They do not change. The test `pinned_values` in [`rng.rs`](../crates/splicefuzz-core/tests/suite/rng.rs) holds them |
 | What an operation in a lineage record means | It does not change. A later version can add operations |
-| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and coverage will. Two tests hold a known result, so that a change is never an accident |
+| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and so can what is kept with coverage. Two tests hold a known result, so that a change is never an accident |
 | The layout of the output directory | Not promised before 1.0. If it changes, so does the number in `splicefuzz/format` |
 
 To repeat a campaign, use the version that is in its `splicefuzz/parameters`.
@@ -133,7 +143,7 @@ input      crashes/id:000005,sig:06, after 8 operations
 rebuilt    57 bytes, equal to the stored file
 ```
 
-It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. It does not run the target.
+It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. An input that comes from an entry that the campaign added has more steps, one for each entry on the way. It does not run the target.
 
 **If they differ**, the exit code is 4 and the message names the input that does not agree. This is the same input with one byte added to its file:
 

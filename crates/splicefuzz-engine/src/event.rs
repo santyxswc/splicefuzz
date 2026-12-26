@@ -13,9 +13,10 @@ use alloc::collections::BTreeMap;
 use core::time::Duration;
 
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::EntryId;
 
-use crate::{CampaignConfig, FindingCounts, FindingKind, Summary};
+use crate::{CampaignConfig, Coverage, FindingCounts, FindingKind, Summary};
 
 /// @brief Something that happened in a campaign.
 ///
@@ -25,18 +26,22 @@ use crate::{CampaignConfig, FindingCounts, FindingKind, Summary};
 /// [`Event::Finished`], and one without entries emits nothing.
 ///
 /// @note No event has bytes that the target chose. What it has of an execution
-/// is numbers that the executor observed.
+/// is numbers that the executor observed, or counted in the trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// @brief The campaign is about to run its first seed.
     Started {
-        /// @brief The configuration, which has the seed.
+        /// @brief The configuration, which has the seed and the table of the
+        /// buckets.
         config: CampaignConfig,
         /// @brief How many entries the corpus has.
         entries: u32,
+        /// @brief How many positions the executor reports. With zero the campaign
+        /// is blind.
+        map_len: usize,
     },
-    /// @brief A seed was run. There is one for each entry, unless the campaign
-    /// ends before.
+    /// @brief A seed was run for the first time. There is one for each entry that
+    /// the campaign starts with, unless it ends before.
     SeedRun {
         /// @brief The entry.
         entry: EntryId,
@@ -59,6 +64,25 @@ pub enum Event {
         /// @brief Where the input comes from.
         origin: Origin,
     },
+    /// @brief An input reached something new and is an entry now. Without coverage
+    /// there is none. The seeds have no such event.
+    EntryAdded {
+        /// @brief The new entry.
+        entry: EntryId,
+        /// @brief The one that it was made from.
+        parent: EntryId,
+        /// @brief How many operations were performed on it.
+        operations: usize,
+        /// @brief The number of the execution.
+        execution: u64,
+        /// @brief How new what it reached was.
+        novelty: Novelty,
+        /// @brief Positions that were reached so far, with those of this entry.
+        positions: usize,
+    },
+    /// @brief An entry was run several times: a seed that completed, or a new
+    /// entry. Without coverage there is none.
+    Calibrated(Calibration),
     /// @brief The state of the campaign, at the pace of
     /// [`CampaignConfig::progress`].
     Progress {
@@ -66,6 +90,8 @@ pub enum Event {
         executions: u64,
         /// @brief The findings of each kind that was seen.
         findings: BTreeMap<FindingKind, FindingCounts>,
+        /// @brief What was reached. `None` if the executor reports no coverage.
+        coverage: Option<Coverage>,
         /// @brief What the clock says. It is an observation, and it differs when
         /// the campaign is repeated.
         elapsed: Duration,
@@ -74,10 +100,47 @@ pub enum Event {
     Finished(Summary),
 }
 
+/// @brief What running an entry several times showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Calibration {
+    /// @brief The entry.
+    pub entry: EntryId,
+    /// @brief The number of its last run.
+    pub execution: u64,
+    /// @brief How many times it was run in all.
+    pub runs: u32,
+    /// @brief Positions that at least one of the runs reached, without a run that
+    /// was a finding.
+    pub reached: usize,
+    /// @brief Those that were not the same in all of these runs. They are not
+    /// judged from now on. Some may have been known from another entry.
+    pub unstable: usize,
+    /// @brief The conclusion.
+    pub outcome: CalibrationOutcome,
+    /// @brief Positions that the campaign has reached so far.
+    pub positions: usize,
+}
+
+/// @brief The conclusion of a [`Calibration`]. Whatever it is, the entry stays
+/// and can be mutated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibrationOutcome {
+    /// @brief All the runs reached the same.
+    Stable,
+    /// @brief Some position changed between runs.
+    Unstable,
+    /// @brief A run crashed or timed out, and it was the last one. The entry is
+    /// unstable in what matters most: the same input completes and does not.
+    /// The run was treated as any other finding.
+    Finding(FindingKind),
+    /// @brief The campaign ended before the last run.
+    Unfinished,
+}
+
 /// @brief Where the input of a finding comes from, without the operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// @brief It is an entry of the corpus as it was given.
+    /// @brief It is a seed, which was run for the first time.
     Seed {
         /// @brief The entry.
         entry: EntryId,
@@ -86,7 +149,8 @@ pub enum Origin {
     Derived {
         /// @brief The entry.
         parent: EntryId,
-        /// @brief How many operations were performed on it.
+        /// @brief How many operations were performed on it. There are none if the
+        /// entry itself ended so when it was calibrated.
         operations: usize,
     },
 }

@@ -10,6 +10,7 @@
 //! @brief Exit codes, signals and sanitizers.
 
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::Trace;
 use splicefuzz_e2e::SYMBOLIZER;
 use splicefuzz_engine::Executor as _;
 use splicefuzz_exec::sanitizer_options::Symbolize;
@@ -112,11 +113,17 @@ fn the_results_of_one_run_do_not_reach_the_next() {
     assert_eq!(executor.diagnostics(), b"");
     assert_eq!(executor.last_sweep(), None);
     assert_eq!(executor.last_pid(), None);
-    assert_eq!(executor.run(b"first").unwrap().verdict, completed(5));
+    assert_eq!(
+        executor.run(b"first", &mut Trace::new()).unwrap().verdict,
+        completed(5)
+    );
     assert_eq!(executor.diagnostics(), b"first");
     assert!(executor.last_sweep().unwrap().complete);
     let first = executor.last_pid().unwrap();
-    assert_eq!(executor.run(b"").unwrap().verdict, completed(0));
+    assert_eq!(
+        executor.run(b"", &mut Trace::new()).unwrap().verdict,
+        completed(0)
+    );
     assert_eq!(executor.diagnostics(), b"");
     assert_ne!(executor.last_pid(), Some(first));
 }
@@ -137,7 +144,7 @@ fn a_target_without_end_times_out() {
         };
         let timeout = settings.timeout;
         let mut executor = ForkExec::new(command(name, &[]), settings).unwrap();
-        let execution = executor.run(b"").unwrap();
+        let execution = executor.run(b"", &mut Trace::new()).unwrap();
         assert_eq!(execution.verdict, Verdict::TimedOut, "{name}");
         assert!(execution.elapsed >= timeout, "{name}");
     }

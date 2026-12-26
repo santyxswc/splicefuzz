@@ -14,7 +14,7 @@ use std::path::Path;
 
 use splicefuzz_core::lineage::{self, DecodeError, EntryId, Lineage};
 use splicefuzz_core::mutation::MutationOp;
-use splicefuzz_engine::Finding;
+use splicefuzz_engine::{Corpus as _, Finding};
 use splicefuzz_store::{OutputDirectory, SavedInput, Step, StoreError, StoreLimits};
 
 use crate::support::{Temporary, abort, campaign, chain, record_jello, set_first, unchanged};
@@ -28,7 +28,8 @@ fn queue(number: u32) -> SavedInput {
     SavedInput::Queue(EntryId::new(number))
 }
 
-/// @brief Adds an entry to the queue by hand. No code does it in this version.
+/// @brief Writes an entry of the queue by hand, as somebody who edits the
+/// directory does. Nothing checks it.
 ///
 /// @param out The output directory.
 ///
@@ -120,6 +121,35 @@ fn a_chain_of_several_steps_is_followed_to_the_seed() {
     let steps: Vec<_> = rebuilt.chain.iter().map(|step| step.input).collect();
     assert_eq!(steps, [queue(0), queue(2), queue(3), crash]);
     assert_eq!(rebuilt.chain[2].ops, ops(cut_last()));
+}
+
+#[test]
+fn a_very_long_chain_is_followed_without_recursion() {
+    let root = Temporary::new("rebuild-long");
+    let mut campaign = campaign(&root.path("out"));
+    let mut queue_of_campaign = campaign.queue();
+    // Entry 2 comes from entry 0, and each of the others from the one before.
+    let last = 2 + 3000;
+    for number in 2_u32..=last {
+        let parent = if number == 2 { 0 } else { number - 1 };
+        let value = number.to_le_bytes()[0];
+        let input = [value, b'e', b'l', b'l', b'o'];
+        let entry = queue_of_campaign.add(&input, &set_first(parent, value));
+        assert_eq!(entry.unwrap().number(), number);
+    }
+    let saved = campaign
+        .save(&Finding {
+            kind: abort(),
+            execution: 1,
+            input: b"Jello",
+            lineage: &set_first(last, b'J'),
+            diagnostics: b"",
+        })
+        .unwrap();
+    let rebuilt = campaign.output().rebuild(saved).unwrap();
+    assert_eq!(rebuilt.bytes, b"Jello");
+    assert_eq!(rebuilt.chain.len(), 3003);
+    assert_eq!(rebuilt.chain[0].input, queue(0));
 }
 
 #[test]

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+The engine can be guided by coverage. The executor of `splicefuzz fuzz` does not measure any yet, so **that command is still blind** and saves the same inputs as 0.2.0.
+
+### Added
+
+- `splicefuzz-core` has the module `coverage`: traces of counts, the two tables of buckets, `classic` and `v5`, and the map of what was seen. Comparing counts that were not put in buckets does not compile. It is fuzzed.
+- `splicefuzz-engine` keeps the inputs that reach something new, if the executor reports coverage. It mutates them like the seeds, runs each one 5 times when it enters to find what changes between runs, and saves a finding only if it reached something new. The new port `Feedback` judges the traces, and `CoverageFeedback` is the one that ships. There are events for each entry that is added and for each calibration, and the progress and the summary have the entries, the positions seen and the stability.
+- `splicefuzz-store` writes the entries that a campaign adds to `queue/`, with their lineage, as safely as a finding.
+- `splicefuzz fuzz --buckets classic|v5` chooses the table. It is stored in `splicefuzz/parameters` with the number of calibration runs, and changes nothing else until there is coverage.
+- The log and the summary of `fuzz` have fields for the coverage, which are left out if there is none.
+
+### Changed
+
+- `Executor` has the function `map_len`, and `run` takes the trace that it fills. `Ports` has the field `feedback`, and `Corpus` the function `add`. An executor without coverage returns 0 and leaves the trace empty.
+- The error for a lineage that names no parent says that the input is not a seed, because it can be about an entry of the queue too.
+
 ## [0.2.0] - 2026-12-25
 
 splicefuzz can fuzz now. It is a blind fuzzer: nothing guides it by coverage yet, so it only finds bugs that are close to the seeds. Its campaigns can be repeated from their seed. The target is still not confined.

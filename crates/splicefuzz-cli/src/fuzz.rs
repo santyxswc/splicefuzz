@@ -29,14 +29,20 @@ impl EventSink for Progress {
     /// @param event The event.
     fn emit(&mut self, event: &Event) {
         match event {
-            Event::Started { config, entries } => {
-                output::print_error(&text::started(config.seed, *entries));
-            }
+            Event::Started {
+                config,
+                entries,
+                map_len,
+            } => output::print_error(&text::started(config.seed, *entries, *map_len)),
             Event::Progress {
                 executions,
                 findings,
+                coverage,
                 elapsed,
-            } => output::print_error(&text::progress(*executions, findings, *elapsed)),
+            } => {
+                let text = text::progress(*executions, findings, coverage.as_ref(), *elapsed);
+                output::print_error(&text);
+            }
             // The log has the others.
             _ => {}
         }
@@ -62,6 +68,7 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         budget: arguments.budget,
         deterministic: arguments.deterministic,
         max_findings: arguments.max_findings,
+        buckets: arguments.buckets.into(),
         ..FuzzOptions::new(arguments.input, arguments.output, target)
     };
     // From here on a first Ctrl-C ends the campaign and not the program, also

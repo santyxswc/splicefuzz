@@ -18,7 +18,7 @@ use std::os::unix::ffi::OsStrExt as _;
 
 use splicefuzz_core::Escaped;
 use splicefuzz_engine::{Budget, CampaignConfig};
-use splicefuzz_monitor::json::microseconds;
+use splicefuzz_monitor::json::{self, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
 use super::FuzzOptions;
@@ -50,6 +50,8 @@ pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocCon
     line("max-block", havoc.max_block.to_string());
     line("max-stack", havoc.max_stack.to_string());
     line("max-findings", config.max_findings_per_kind.to_string());
+    line("buckets", json::buckets(config.buckets).to_owned());
+    line("calibration-runs", config.calibration_runs.to_string());
     line("budget-executions", executions);
     line("timeout-us", microseconds(options.timeout).to_string());
     line("target", escaped(&options.target));
@@ -66,6 +68,8 @@ pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocCon
 mod tests {
     use std::time::Duration;
 
+    use splicefuzz_core::coverage::Buckets;
+
     use super::*;
 
     #[test]
@@ -74,6 +78,7 @@ mod tests {
         options.args = vec!["@@".into(), "\x1b[31m\\".into(), "".into()];
         options.env = vec![("A".into(), "b=\r\u{202e}".into())];
         options.max_len = 64;
+        options.buckets = Buckets::V5;
         options.timeout = Duration::from_millis(1500);
         options.budget = Some(Budget::Executions(2000));
         let havoc = HavocConfig {
@@ -86,8 +91,8 @@ mod tests {
             text,
             format!(
                 "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
-                 max-stack 64\nmax-findings 8\nbudget-executions 2000\ntimeout-us 1500000\n\
-                 target a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
+                 max-stack 64\nmax-findings 8\nbuckets v5\ncalibration-runs 5\n\
+                 budget-executions 2000\ntimeout-us 1500000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
             )
         );

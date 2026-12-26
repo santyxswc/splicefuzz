@@ -13,6 +13,7 @@ use std::error::Error as _;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
+use splicefuzz_core::coverage::Trace;
 use splicefuzz_e2e::program;
 use splicefuzz_engine::Executor as _;
 use splicefuzz_exec::sanitizer_options::OptionsError;
@@ -35,7 +36,7 @@ fn a_program_that_cannot_be_executed_has_no_verdict() {
             args: Vec::new(),
         };
         let mut executor = ForkExec::new(target, patient()).unwrap();
-        let error = executor.run(b"").unwrap_err();
+        let error = executor.run(b"", &mut Trace::new()).unwrap_err();
         assert!(error.source().is_some());
         assert!(error.to_string().starts_with("cannot start "), "{error}");
         let ExecError::Start {
@@ -57,7 +58,7 @@ fn a_program_that_cannot_be_executed_has_no_verdict() {
 fn a_file_that_is_not_a_program_is_not_given_to_the_shell() {
     // It has the text `exit 0`, so a shell would turn it into a verdict.
     let mut executor = ForkExec::new(command("not-a-program", &[]), patient()).unwrap();
-    let error = executor.run(b"").unwrap_err();
+    let error = executor.run(b"", &mut Trace::new()).unwrap_err();
     let ExecError::Start {
         source: SpawnError::Execute(source),
         ..
@@ -72,9 +73,12 @@ fn a_file_that_is_not_a_program_is_not_given_to_the_shell() {
 #[test]
 fn a_failed_run_does_not_spoil_the_next_one() {
     let mut broken = ForkExec::new(command("missing", &[]), patient()).unwrap();
-    broken.run(b"").unwrap_err();
+    broken.run(b"", &mut Trace::new()).unwrap_err();
     let mut executor = ForkExec::new(command("exit-code", &["3"]), patient()).unwrap();
-    assert_eq!(executor.run(b"").unwrap().verdict, completed(3));
+    assert_eq!(
+        executor.run(b"", &mut Trace::new()).unwrap().verdict,
+        completed(3)
+    );
 }
 
 #[test]
@@ -105,7 +109,7 @@ fn a_capture_that_no_file_can_hold_is_an_error() {
         ..patient()
     };
     let mut executor = ForkExec::new(command("exit-code", &[]), settings).unwrap();
-    let error = executor.run(b"").unwrap_err();
+    let error = executor.run(b"", &mut Trace::new()).unwrap_err();
     assert!(matches!(
         error,
         ExecError::System {

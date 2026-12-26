@@ -6,8 +6,8 @@ This document describes the code that exists and the rules it is checked against
 
 | Crate | Layer | Contents |
 | --- | --- | --- |
-| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, blind for now, which decides what is a finding and which ones are saved. The ports it needs are described [below](#how-a-campaign-runs) |
+| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it, and no executor of a real target does yet. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
@@ -17,15 +17,15 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `fuzz`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
-| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings |
-| [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. Its own tests are those of `campaign` |
+| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries |
+| [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. The table can have coverage: a word that is compared byte by byte, loops, and positions that change between runs. Its own tests are those of `campaign` |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
 The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill.
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
-The program has four commands, and each one is a function of the facade. `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `doctor` looks at the host. The fuzzer is blind: there is no coverage yet, so it only finds bugs that are close to the seeds.
+The program has four commands, and each one is a function of the facade. `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `doctor` looks at the host. `fuzz` is blind: the engine can use coverage, but `ForkExec` reports none, so it only finds bugs that are close to the seeds. Coverage of real targets is planned for v0.3.0.
 
 ## How a target is run
 
@@ -44,7 +44,7 @@ A target that could not be started is an error and never a verdict. Nothing of t
 
 ## What every executor guarantees
 
-The trait `Executor` says which functions there are. These seven points say what they mean, so that one executor can replace another:
+The trait `Executor` says which functions there are. These ten points say what they mean, so that one executor can replace another:
 
 1. **Verdicts.** An exit code, a signal and a deadline each give their own verdict. A target that ends itself with SIGKILL crashed, and one that the executor killed at the deadline timed out. A target that could not be started is an error.
 2. **The input is the input.** The target receives exactly the bytes it was given, also when there are none.
@@ -53,8 +53,11 @@ The trait `Executor` says which functions there are. These seven points say what
 5. **Diagnostics.** They are what the last execution wrote to its standard error, up to a limit, and nothing from earlier ones. Zeros at the end may be missing: `ForkExec` takes the length from the contents, and cannot tell them from what was never written.
 6. **The input cannot be changed.** Whatever the target does to its input, the bytes of the caller and the next input are intact.
 7. **Nothing is left behind.** When the executor returns, no process of the target is alive, also if it changed its session. A target that creates processes faster than they are killed is a known gap, and is not tested as solved.
+8. **The trace has the length of the map.** After each execution the trace has exactly as many positions as `map_len` says, also after a crash or a timeout. An executor without coverage says zero and leaves the trace empty.
+9. **The trace is of this execution.** It has no count of an earlier one, and nothing of what the buffer had.
+10. **The same input has the same trace**, if the target is deterministic.
 
-The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs all the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. The synthetic target follows the table and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
+The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. `ForkExec` has no coverage, so it skips the cases of the points 9 and 10. The synthetic target follows the table, with coverage, and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
 
 ## How an input is repeated
 
@@ -68,6 +71,25 @@ These parts exist so that a campaign can be run again with the same result, and 
 
 A stored list of operations rebuilds its input in later versions too. Running a campaign again from its seed needs the same version, because the mutator can change.
 
+## How coverage is judged
+
+The target counts how many times it passed through each of its edges, one byte for each. That is a trace. The module [`coverage`](../crates/splicefuzz-core/src/coverage.rs) of `splicefuzz-core` says whether a trace has something new. It knows nothing about where the trace comes from: a position is only an index.
+
+**The state of a trace is in its type.** An executor fills a `Trace<Raw>`, which has counts. `classify` turns it into a `Trace<Classified>`, in which each count is one bit, its bucket. Only a classified trace can be compared with what was seen: to compare counts does not compile. The buffer goes round, from the executor to the comparison and back, so an execution allocates nothing.
+
+**Buckets.** Two counts of the same bucket are the same behaviour. There are two tables: `classic`, which is that of the original AFL and the default, and `v5`, that of AFL++ since its version 5.00c.
+
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `classic` | 1 | 2 | 3 | 4–7 | 8–15 | 16–31 | 32–127 | 128–255 |
+| `v5` | 1 | 2–3 | 4–7 | 8–15 | 16–31 | 32–63 | 64–127 | 128–255 |
+
+**What is new.** `Seen` has the buckets that were seen at each position. A trace has nothing new, a new bucket of a known position, or a new position, in that order. Judging and merging go through the map 8 bytes at a time and skip the words that are zero. A fuzz target compares them with a version that looks at one byte at a time. Two maps of different lengths are an error and never a guess.
+
+**Feedback.** The engine asks a port, `Feedback`, how new a trace is. The one that ships, `CoverageFeedback`, has three maps: for the executions that completed, for those that crashed and for those that timed out. What a crash reached is not news about an input that completes. A pair of feedbacks is a feedback, and the most novel answer wins. **Every trace that is judged is merged**, also if its input is not kept: a crash that is over the limit of its kind is not news when it comes again.
+
+**Unstable positions.** A position that is not the same in two runs of one input says nothing about that input. Such positions are cleared from every trace before it is judged, so they are never new. They are found by [calibration](#how-a-campaign-runs).
+
 ## How a campaign runs
 
 `campaign` is a function of the engine, so it cannot start a process, open a file, read a clock or ask the system for random numbers. It gets all of that through ports, which are traits:
@@ -75,8 +97,9 @@ A stored list of operations rebuilds its input in later versions too. Running a 
 | Port | What the campaign asks of it |
 | --- | --- |
 | `Executor` | To run the target on an input |
-| `Corpus` | How many seeds there are, and the bytes of one |
-| `Scheduler` | Which seed is mutated next. `Uniform` gives all the same probability |
+| `Corpus` | How many entries there are, the bytes of one, and to add one |
+| `Feedback` | How new what an execution reached is. It is not asked if the executor reports no coverage |
+| `Scheduler` | Which entry is mutated next. `Uniform` gives all the same probability |
 | `Mutator` | To change a copy of it |
 | `FindingSink` | To save a finding with its lineage |
 | `EventSink` | Nothing: it is told what happens |
@@ -84,28 +107,36 @@ A stored list of operations rebuilds its input in later versions too. Running a 
 | `StopSignal` | Whether somebody wants it to end |
 
 1. Every seed is run once, in order. One that crashes or times out is a finding and is not mutated. Its lineage names its own entry as the parent, with no operations, so it can be compared with it like any other finding. If none is left, the campaign ends with an error.
-2. Until the budget is spent or a stop is requested, the scheduler chooses a seed, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes is forgotten, because without coverage nothing says whether it did something new.
+2. Until the budget is spent or a stop is requested, the scheduler chooses an entry, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes becomes an entry if it reached something new, and can be chosen from then on. Without coverage nothing says so, and it is forgotten.
 3. The campaign returns a summary, which is also the last event.
 
-An error of a port ends the campaign and is never a finding.
+An error of a port ends the campaign and is never a finding. A trace of another length than the executor had announced is such an error.
+
+**An entry is calibrated when it enters**, if there is coverage: the seeds at the start, and the others when they are found. It is run until it was run 5 times in all, and the positions that differ from the first run are unstable from then on. A position that is reached half of the times looks stable in 5 runs once in 16, and each further run would halve that for the same price. What is missed has another chance with the next entry. These runs are executions like the others: they count for the budget and for the progress, and a stop is honored between them.
+
+A calibration run that crashes or times out is a finding of that entry, with no operations, and goes the same way as the others. It ends the calibration, because its trace ends where the target died. The entry stays and can be mutated: it completed at least once, and the event of the calibration says what happened.
+
+**Stability** is the part of the positions that were reached and are not unstable, in thousandths and rounded down. A low one means that the target depends on something other than its input.
+
+**With coverage, a finding also has to be new**: it is saved only if it reached something that no finding with the same ending had, and then the rule below applies. The others are counted.
 
 **Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, or a crash with a given signal. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
 
-**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. Then it calls `campaign` with `ForkExec`, the store, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
+**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. Then it calls `campaign` with `ForkExec`, the store, `CoverageFeedback`, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
 
-**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds count, or a duration. If both are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
+**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds and of the calibration count, or a duration. If both are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
 
 ## How a campaign is stored
 
-`splicefuzz-store` implements two ports. `Campaign` is the `FindingSink`. `Queue`, which it gives, is the `Corpus`: it has the seeds in memory, because one is read before each execution, and it is a value of its own because a campaign uses both ports at once. A test runs a whole campaign over the disk twice, compares the two directories, and rebuilds every finding. The tests in `splicefuzz_contract::ports` run on this implementation and on the one in memory. The layout, and what a reader can rely on, are in [`output-directory.md`](output-directory.md).
+`splicefuzz-store` implements two ports. `Campaign` is the `FindingSink`. `Queue`, which it gives, is the `Corpus`: it has the entries in memory, because one is read before each execution, and it is a value of its own because a campaign uses both ports at once. An entry that is added is written with its lineage before the campaign goes on, like a finding. The two values share the directory and the entries, so an entry can be the parent of a finding as soon as it is added. A test runs a whole campaign over the disk twice, compares the two directories, and rebuilds every finding. Another does it with coverage, and rebuilds the whole queue. The tests in `splicefuzz_contract::ports` run on this implementation and on the one in memory. The layout, and what a reader can rely on, are in [`output-directory.md`](output-directory.md).
 
-**A kill leaves no half-written file.** `Directory::create_file` writes to a temporary name, syncs, and renames without replacing. A test kills a process 100 times while it stores findings, and checks every file that has its final name. It does not simulate a power failure.
+**A kill leaves no half-written file.** `Directory::create_file` writes to a temporary name, syncs, and renames without replacing. A test kills a process 100 times while it stores findings and adds entries, and checks every file that has its final name. It does not simulate a power failure.
 
 **A new campaign is synced once.** To wait for the disk at each of thousands of seeds would take minutes. They are written with `Directory::create_file_unsynced`, which leaves out the syncs, and one `syncfs` makes all of them durable. Only then `splicefuzz/format` is created, and a directory without it is refused. One call covers every file and directory, so none can be forgotten; the price is that it also waits for what other programs wrote to the same file system. Another test kills the process 40 times while it creates a campaign with 1000 seeds, and checks that the campaign is complete or refused.
 
 **A path is resolved once.** The output directory is opened once, and everything else is relative to that descriptor, one name at a time and without following links. A link that somebody plants during the campaign is refused.
 
-**What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, performs the operations with `apply`, and compares each step with the stored file.
+**What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, which can be many entries away, performs the operations with `apply`, and compares each step with the stored file.
 
 ## What it costs
 

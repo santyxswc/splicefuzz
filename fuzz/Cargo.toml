@@ -1,5 +1,5 @@
-# Fuzz targets of the parsers that read hostile input, and of the operations that
-# such input asks for. A workspace of its own, because it needs the nightly
+# Fuzz targets of the parsers that read hostile input, of the operations that
+# such input asks for, and of the map of the coverage that a target writes. A workspace of its own, because it needs the nightly
 # toolchain and links libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
@@ -21,6 +21,13 @@ splicefuzz-triage = { path = "../crates/splicefuzz-triage" }
 [[bin]]
 name = "asan_report"
 path = "fuzz_targets/asan_report.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coverage_map"
+path = "fuzz_targets/coverage_map.rs"
 test = false
 doc = false
 bench = false

@@ -61,7 +61,11 @@ fn the_beginning_is_in_order() {
     assert_eq!(
         ports.events.events,
         [
-            Event::Started { config, entries: 3 },
+            Event::Started {
+                config,
+                entries: 3,
+                map_len: 0,
+            },
             Event::SeedRun {
                 entry: hang,
                 verdict: Verdict::TimedOut,
@@ -136,6 +140,7 @@ fn progress_comes_every_so_many_executions() {
         Event::Progress {
             executions: summary.executions,
             findings: summary.findings.clone(),
+            coverage: None,
             elapsed: summary.elapsed,
         }
     );
@@ -195,6 +200,7 @@ fn a_pair_of_sinks_gets_every_event() {
         executor: usual.executor,
         corpus: usual.corpus,
         findings: usual.findings,
+        feedback: usual.feedback,
         scheduler: usual.scheduler,
         mutator: usual.mutator,
         events: (usual.events.clone(), ((), usual.events)),

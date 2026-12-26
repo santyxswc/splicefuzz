@@ -4,15 +4,16 @@ The engine of [splicefuzz](https://github.com/santyxswc/splicefuzz), and the por
 
 It has two use cases:
 
-* `campaign` is the loop of the fuzzer. It runs the seeds, changes them until a budget is spent or somebody asks it to stop, and saves the inputs that make the target crash or time out. **It is blind for now:** it does not look at coverage. With a budget in executions, the same seed gives the same campaign, if the target depends only on its input and nothing times out.
+* `campaign` is the loop of the fuzzer. It runs the seeds, changes them until a budget is spent or somebody asks it to stop, and saves the inputs that make the target crash or time out. When the executor reports a trace of edge counts, it also keeps the inputs that reach something new, and mutates them in turn; with an executor that reports none, it is blind. With a budget in executions, the same seed gives the same campaign, if the target depends only on its input and nothing times out.
 * `repro` runs a target once and reads the sanitizer report it left.
 
-The ports are `Executor`, `Corpus`, `Scheduler`, `Mutator`, `FindingSink`, `EventSink`, `Clock` and `StopSignal`. An executor does not have to start a process:
+The ports are `Executor`, `Corpus`, `Feedback`, `Scheduler`, `Mutator`, `FindingSink`, `EventSink`, `Clock` and `StopSignal`. An executor does not have to start a process, and one that reports no coverage says that its map has no positions:
 
 ```rust
 use core::convert::Infallible;
 use core::time::Duration;
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor};
 
@@ -22,7 +23,12 @@ struct CrashesOnBang;
 impl Executor for CrashesOnBang {
     type Error = Infallible;
 
-    fn run(&mut self, input: &[u8]) -> Result<Execution, Infallible> {
+    fn map_len(&self) -> usize {
+        0
+    }
+
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Infallible> {
+        trace.reset(0);
         let verdict = match Signal::new(6) {
             Some(signal) if input.contains(&b'!') => Verdict::Crashed { signal },
             _ => Verdict::Completed { exit_code: 0 },

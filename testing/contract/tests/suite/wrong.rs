@@ -16,12 +16,14 @@ use std::time::Duration;
 
 use splicefuzz_contract::{Breach, Point, TOLERANCE, check};
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{Clock as _, Execution, Executor};
 use splicefuzz_synthetic::{Injected, ManualClock, SyntheticTarget};
 
 use crate::support::{LIMITS, Synthetic};
 
-/// @brief An executor that is right except for what a function does.
+/// @brief An executor that is right except for what a function does. It says
+/// nothing about coverage: [`WrongTrace`] is for that.
 struct Wrong<F> {
     /// @brief The right one.
     target: SyntheticTarget,
@@ -38,14 +40,24 @@ where
 {
     type Error = Injected;
 
+    /// @brief Tells that there is no coverage.
+    ///
+    /// @return Zero.
+    fn map_len(&self) -> usize {
+        0
+    }
+
     /// @brief Calls the function.
     ///
     /// @param input The input.
     ///
+    /// @param\[out\] trace Left without positions.
+    ///
     /// @return What it says.
     ///
     /// @retval `Err(_)` It says so.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, Injected> {
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
+        trace.reset(0);
         (self.run)(&mut self.target, input, &mut self.diagnostics)
     }
 
@@ -97,7 +109,7 @@ fn right(
     input: &[u8],
     diagnostics: &mut Vec<u8>,
 ) -> Result<Execution, Injected> {
-    let execution = target.run(input);
+    let execution = target.run(input, &mut Trace::new());
     diagnostics.clear();
     diagnostics.extend_from_slice(target.diagnostics());
     execution
@@ -183,7 +195,7 @@ fn an_input_that_loses_its_last_zero() {
 fn diagnostics_that_are_kept_from_the_run_before() {
     let failures = failures(|_| {
         |target: &mut SyntheticTarget, input: &[u8], diagnostics: &mut Vec<u8>| {
-            let execution = target.run(input);
+            let execution = target.run(input, &mut Trace::new());
             diagnostics.extend_from_slice(target.diagnostics());
             execution
         }
@@ -314,4 +326,147 @@ fn diagnostics_without_a_limit() {
 fn a_broken_contract_fails_the_test() {
     let subject = Synthetic::new(|target: SyntheticTarget, _: &_| target.keeps(usize::MAX));
     check(&subject).assert_kept();
+}
+
+/// @brief An executor that is right except for its traces.
+struct WrongTrace<F> {
+    /// @brief The right one.
+    target: SyntheticTarget,
+    /// @brief Changes the trace of each execution. It gets the one that a right
+    /// executor gives.
+    change: F,
+}
+
+impl<F: FnMut(&mut Trace<Raw>)> Executor for WrongTrace<F> {
+    type Error = Injected;
+
+    /// @brief Gives what the target says.
+    ///
+    /// @return The number of positions.
+    fn map_len(&self) -> usize {
+        self.target.map_len()
+    }
+
+    /// @brief Runs the target and changes its trace.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace Receives the wrong one.
+    ///
+    /// @return What the target says.
+    ///
+    /// @retval `Err(_)` It could not be started.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
+        let execution = self.target.run(input, trace)?;
+        (self.change)(trace);
+        Ok(execution)
+    }
+
+    /// @brief Gives the diagnostics of the target.
+    ///
+    /// @return The bytes.
+    fn diagnostics(&self) -> &[u8] {
+        self.target.diagnostics()
+    }
+}
+
+/// @brief Runs the battery on an executor with wrong traces.
+///
+/// @param wrong Makes the function that changes them, for each executor.
+///
+/// @return The point of each case that failed, and why.
+fn trace_failures<F: FnMut(&mut Trace<Raw>)>(wrong: impl Fn() -> F) -> Vec<(Point, Breach)> {
+    let report = check(&Synthetic::new(|target, _: &_| WrongTrace {
+        target,
+        change: wrong(),
+    }));
+    println!("{report}");
+    let broken = report.broken();
+    broken
+        .into_iter()
+        .map(|(point, _, breach)| (point, breach.clone()))
+        .collect()
+}
+
+/// @brief Replaces the counts of a trace, and its length.
+///
+/// @param\[out\] trace The trace.
+///
+/// @param counts The counts.
+fn replace(trace: &mut Trace<Raw>, counts: &[u8]) {
+    trace.reset(counts.len());
+    trace.counts_mut().copy_from_slice(counts);
+}
+
+#[test]
+fn a_trace_of_another_length() {
+    for change in [-1, 1] {
+        let failures = trace_failures(|| {
+            |trace: &mut Trace<Raw>| {
+                let mut counts = trace.counts().to_vec();
+                counts.resize(counts.len().checked_add_signed(change).unwrap(), 0);
+                replace(trace, &counts);
+            }
+        });
+        let breach = Breach::TraceLength {
+            expected: 4,
+            found: 4_usize.checked_add_signed(change).unwrap(),
+        };
+        assert_eq!(failures, [(Point::TraceLength, breach)]);
+    }
+}
+
+#[test]
+fn an_executor_without_coverage_skips_what_it_cannot_show() {
+    let report = check(&Synthetic::new(|target, _: &_| Wrong {
+        target,
+        run: right,
+        diagnostics: Vec::new(),
+    }));
+    let skipped = report.skipped();
+    assert!(skipped.contains(&"forgets the counts"));
+    assert!(skipped.contains(&"repeats an input"));
+    assert!(!skipped.contains(&"measures every trace"));
+}
+
+#[test]
+fn counts_that_are_kept_from_the_run_before() {
+    let failures = trace_failures(|| {
+        let mut all = vec![0_u8; 4];
+        move |trace: &mut Trace<Raw>| {
+            for (kept, count) in all.iter_mut().zip(trace.counts()) {
+                *kept = kept.saturating_add(*count);
+            }
+            replace(trace, &all);
+        }
+    });
+    let points: Vec<_> = failures.iter().map(|(point, _)| *point).collect();
+    assert_eq!(points, [Point::TraceOwn, Point::TraceSame]);
+    let differs = |(_, breach): &_| matches!(breach, Breach::TraceDiffers { .. });
+    assert!(failures.iter().all(differs), "{failures:?}");
+}
+
+#[test]
+fn counts_that_change_between_two_runs_of_an_input() {
+    let failures = trace_failures(|| {
+        let mut runs = 0_u8;
+        move |trace: &mut Trace<Raw>| {
+            // Not in the first run after another input: only the third in a row
+            // is different.
+            runs = runs.wrapping_add(1);
+            if runs % 4 == 3 {
+                trace.counts_mut()[2] ^= 0x80;
+            }
+        }
+    });
+    assert!(
+        failures.contains(&(Point::TraceSame, Breach::TraceDiffers { position: 2 })),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn coverage_that_is_promised_and_never_given() {
+    let failures = trace_failures(|| |trace: &mut Trace<Raw>| trace.counts_mut().fill(0));
+    assert_eq!(failures, [(Point::TraceOwn, Breach::NothingReached)]);
 }

@@ -1,19 +1,20 @@
 /*
  * @file corpus.rs
- * @brief The port through which a campaign reads its corpus.
+ * @brief The port through which a campaign reads its corpus and adds to it.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.2.0
  * @copyright Apache-2.0
  */
 
-//! @brief The port through which a campaign reads its corpus.
+//! @brief The port through which a campaign reads its corpus and adds to it.
 
 use alloc::vec::Vec;
 
-use splicefuzz_core::lineage::EntryId;
+use splicefuzz_core::lineage::{EntryId, Lineage};
 
-/// @brief The inputs that a campaign starts from.
+/// @brief The inputs that others are made from: the seeds, and what a campaign
+/// adds to them.
 ///
 /// The entries are numbered from 0, without gaps. The numbers decide the order
 /// in which the seeds are run and what a random choice means, so repeating a
@@ -21,19 +22,19 @@ use splicefuzz_core::lineage::EntryId;
 /// that reads a directory has to order it by something other than what the file
 /// system happens to give.
 ///
-/// @invariant Neither the number of entries nor the bytes of one change while a
-/// campaign runs.
+/// @invariant While a campaign runs, the bytes of an entry do not change, and
+/// the number of entries changes only with [`Corpus::add`].
 ///
 /// @note An entry is read again each time that it is mutated. An implementation
 /// over slow storage should keep the bytes in memory.
 pub trait Corpus {
-    /// @brief Why an entry could not be read.
+    /// @brief Why an entry could not be read or added.
     type Error: core::error::Error;
 
     /// @brief Counts the entries.
     ///
     /// @return How many there are. The valid identifiers are those below it. The
-    /// campaign asks once, before anything else.
+    /// ones that are there before the campaign starts are its seeds.
     fn entry_count(&self) -> u32;
 
     /// @brief Reads an entry.
@@ -54,4 +55,25 @@ pub trait Corpus {
     ///
     /// @post A later call for the same entry gives the same bytes.
     fn read(&mut self, entry: EntryId, input: &mut Vec<u8>) -> Result<(), Self::Error>;
+
+    /// @brief Adds an entry after the last one.
+    ///
+    /// The campaign decides what is worth keeping, so an implementation adds
+    /// everything that it gets, also an input that it has already.
+    ///
+    /// @param input The bytes of the entry.
+    ///
+    /// @param lineage Where it comes from: always a [`Lineage::Derived`], from an
+    /// entry that exists. The operations rebuild the input from the bytes of
+    /// that entry, with the maximum length of the mutator.
+    ///
+    /// @return Its identifier, which is what [`Corpus::entry_count`] gave before
+    /// the call. So every parent has a smaller number than what is made from it.
+    ///
+    /// @retval `Err(_)` It was not added, and the entries are the same as before.
+    /// The campaign ends without trying again.
+    ///
+    /// @post The entry can be read, and is saved as far as the implementation
+    /// promises: the campaign announces it right after.
+    fn add(&mut self, input: &[u8], lineage: &Lineage) -> Result<EntryId, Self::Error>;
 }

@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -266,6 +266,28 @@ fn the_target_gets_the_environment_and_the_standard_input() {
         "{parameters}"
     );
     assert!(parameters.ends_with("\nenv MARK=yes\n"), "{parameters}");
+}
+
+#[test]
+fn the_table_of_the_buckets_is_stored_and_changes_nothing_else_yet() {
+    let run = |name: &str, options: &str| {
+        let place = Place::new(name, &SEEDS);
+        let options = format!("--seed 4 --budget 200x --quiet {options}");
+        let text = stdout(&place.run(&options, "planted-signal"), 1);
+        assert!(!text.contains("\ncoverage "), "{text}");
+        let events = place.events();
+        assert!(events.iter().all(|event| event.get("coverage").is_none()));
+        let mut tree = place.tree();
+        let parameters = tree.remove(Path::new("splicefuzz/parameters")).unwrap();
+        (String::from_utf8(parameters).unwrap(), tree)
+    };
+    let (default, tree) = run("fuzz-buckets-default", "");
+    assert!(default.contains("\nbuckets classic\n"), "{default}");
+    let (classic, same) = run("fuzz-buckets-classic", "--buckets classic");
+    assert_eq!((&classic, &same), (&default, &tree));
+    let (v5, same) = run("fuzz-buckets-v5", "--buckets v5");
+    assert_eq!(v5, default.replace("\nbuckets classic\n", "\nbuckets v5\n"));
+    assert_eq!(same, tree, "the target reports no coverage");
 }
 
 #[test]

@@ -91,6 +91,7 @@ fn run(writer: impl Write) -> Option<ErrorKind> {
         executor: ports.executor,
         corpus: ports.corpus,
         findings: ports.findings,
+        feedback: ports.feedback,
         scheduler: ports.scheduler,
         mutator: ports.mutator,
         events: JsonLines::new(writer),

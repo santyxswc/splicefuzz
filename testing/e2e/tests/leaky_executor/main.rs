@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use splicefuzz_contract::{Breach, Limits, Point, Processes, Program, Subject, check, marked};
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_e2e::program;
 use splicefuzz_engine::{Execution, Executor};
 use splicefuzz_exec::{Arg, ExecError, ForkExec, Settings, Step, TargetCommand};
@@ -86,18 +87,28 @@ impl Leaky {
 impl Executor for Leaky {
     type Error = ExecError;
 
+    /// @brief Tells that there is no coverage.
+    ///
+    /// @return Zero.
+    fn map_len(&self) -> usize {
+        self.right.map_len()
+    }
+
     /// @brief Runs the target, and leaves its child if it has one and does not
     /// crash.
     ///
     /// @param input The input.
     ///
+    /// @param\[out\] trace Left without positions.
+    ///
     /// @return The execution.
     ///
     /// @retval `Err(_)` It could not be run.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, ExecError> {
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
+        trace.reset(0);
         self.diagnostics = None;
         if !matches!(input, [b'D', _, b'e' | b'h']) {
-            return self.right.run(input);
+            return self.right.run(input, trace);
         }
         let (execution, diagnostics) = self.leak(input).map_err(|source| ExecError::System {
             step: Step::Wait,
@@ -229,6 +240,6 @@ fn processes_that_are_left_behind() {
     for (_, _, breach) in broken {
         assert!(matches!(breach, Breach::Alive(pids) if pids.len() == 1));
     }
-    assert_eq!(report.ran(), 37);
+    assert_eq!(report.ran(), 38);
     assert_eq!(marked(&subject.mark), [0; 0]);
 }

@@ -9,24 +9,30 @@
 
 //! @brief The use case that fuzzes a target.
 
+mod calibration;
 mod config;
 mod error;
 
 use alloc::vec::Vec;
+use core::mem;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use splicefuzz_core::Verdict;
+use splicefuzz_core::coverage::{Classified, LengthMismatch, Novelty, Positions, Raw, Trace};
 use splicefuzz_core::lineage::{EntryId, Lineage};
+use splicefuzz_core::mutation::MutationOp;
 use splicefuzz_core::rng::Streams;
 
 use crate::policy::FindingPolicy;
 use crate::{
-    Clock, Corpus, Event, EventSink, Executor, Finding, FindingKind, FindingSink, Mutator, Origin,
-    Scheduler, StopSignal,
+    Clock, Corpus, Ending, Event, EventSink, Executor, Feedback, Finding, FindingKind, FindingSink,
+    Mutator, Origin, PositionCounts, Scheduler, StopSignal,
 };
 
-pub use config::{Budget, CampaignConfig, ProgressInterval, Reproducibility, StopReason, Summary};
+pub use config::{
+    Budget, CampaignConfig, Coverage, ProgressInterval, Reproducibility, StopReason, Summary,
+};
 pub use error::CampaignError;
 
 /// @brief Everything that a campaign works through.
@@ -34,13 +40,16 @@ pub use error::CampaignError;
 /// The campaign borrows it, so what the ports gathered can be looked at
 /// afterwards.
 #[derive(Debug)]
-pub struct Ports<X, C, F, S, M, V, K, T> {
+pub struct Ports<X, C, F, B, S, M, V, K, T> {
     /// @brief Runs the target: an [`Executor`].
     pub executor: X,
-    /// @brief Has the seeds: a [`Corpus`].
+    /// @brief Has the seeds and what is added to them: a [`Corpus`].
     pub corpus: C,
     /// @brief Saves the findings: a [`FindingSink`].
     pub findings: F,
+    /// @brief Says what is new: a [`Feedback`] for as many positions as the
+    /// executor reports. A blind campaign never asks it.
+    pub feedback: B,
     /// @brief Chooses what is mutated: a [`Scheduler`].
     pub scheduler: S,
     /// @brief Changes it: a [`Mutator`].
@@ -58,17 +67,31 @@ pub struct Ports<X, C, F, S, M, V, K, T> {
 pub type PortsError<X, C, F> =
     CampaignError<<X as Executor>::Error, <C as Corpus>::Error, <F as FindingSink>::Error>;
 
-/// @brief Fuzzes a target without looking at its coverage.
+/// @brief Fuzzes a target.
 ///
-/// First every seed is run once, in the order of the entries. One that crashes
-/// or times out is a finding, derived from its entry by no operations, and is not
-/// mutated. Then, until the budget is spent
-/// or a stop is requested, the scheduler chooses a seed, the mutator changes a
-/// copy of it, and the target is run on the result. A crash or a timeout is a
-/// finding. Everything else is forgotten.
+/// First every seed is run, in the order of the entries. One that crashes or
+/// times out is a finding, derived from its entry by no operations, and is not
+/// mutated. Then, until the budget is spent or a stop is requested, the
+/// scheduler chooses an entry, the mutator changes a copy of it, and the target
+/// is run on the result. A crash or a timeout is a finding.
 ///
-/// Findings are saved up to [`CampaignConfig::max_findings_per_kind`] for each
-/// [`FindingKind`], and never twice with the same input. The rest are counted.
+/// **With coverage**, which is when [`Executor::map_len`] is not zero, an input
+/// that completes and reaches something new becomes an entry, and can be chosen
+/// from then on. How new it is, the [`Feedback`] says. A finding is saved only
+/// if it reached something new too, among the findings that end in the same way.
+///
+/// Each entry is calibrated when it enters, the seeds too: it is run until it
+/// was run [`CampaignConfig::calibration_runs`] times, and the positions that
+/// are not the same in all the runs are not judged any more. These runs are
+/// executions like the others: they count for the budget and the progress, and a
+/// stop is honored between them. One that crashes or times out is a finding of
+/// that entry and ends its calibration. The entry stays.
+///
+/// **Without coverage** the campaign is blind. An input that completes is
+/// forgotten, and nothing is run twice on purpose.
+///
+/// Of the findings that are left, at most
+/// [`CampaignConfig::max_findings_per_kind`] are saved for each [`FindingKind`], and never twice with the same input. The rest are counted.
 /// This counts too much, as different inputs can reach one bug, and too little,
 /// as two bugs that end with the same signal share a limit.
 ///
@@ -77,8 +100,8 @@ pub type PortsError<X, C, F> =
 /// for the times in the events, and it decides something only if the budget or
 /// the progress is a duration. So with [`CampaignConfig::is_deterministic`], a
 /// target that depends only on its input, and no request to stop, two campaigns
-/// with the same configuration and corpus save the same findings in the same
-/// order, and emit the same events apart from the times. A timeout is the
+/// with the same configuration and corpus save the same entries and findings in
+/// the same order, and emit the same events apart from the times. A timeout is the
 /// exception, and [`Reproducibility`] tells whether there was one.
 ///
 /// @param ports What the campaign works through.
@@ -97,22 +120,33 @@ pub type PortsError<X, C, F> =
 ///
 /// @retval `Err(CampaignError::Corpus)` An entry could not be read.
 ///
+/// @retval `Err(CampaignError::Entry)` An input could not be added to the
+/// corpus.
+///
 /// @retval `Err(CampaignError::Findings)` A finding could not be saved.
+///
+/// @retval `Err(CampaignError::Trace)` The executor gave a trace of another
+/// length than it had announced.
+///
+/// @retval `Err(CampaignError::Feedback)` The feedback was made for a map of
+/// another length.
 ///
 /// @retval `Err(CampaignError::Scheduler)` The scheduler answered with a parent
 /// that does not exist.
 ///
-/// @note The buffers for the input and for the operations are used again for
-/// each execution. Once they have grown, the campaign itself allocates only to
-/// save a finding, for the first one of each kind, and for a progress event.
-pub fn campaign<X, C, F, S, M, V, K, T>(
-    ports: &mut Ports<X, C, F, S, M, V, K, T>,
+/// @note The buffers for the input, the operations and the traces are used again
+/// for each execution. Once they have grown, the campaign itself allocates only
+/// to save an entry or a finding, for the first finding of each kind, and for a
+/// progress event.
+pub fn campaign<X, C, F, B, S, M, V, K, T>(
+    ports: &mut Ports<X, C, F, B, S, M, V, K, T>,
     config: &CampaignConfig,
 ) -> Result<Summary, PortsError<X, C, F>>
 where
     X: Executor,
     C: Corpus,
     F: FindingSink,
+    B: Feedback,
     S: Scheduler,
     M: Mutator,
     V: EventSink,
@@ -123,9 +157,11 @@ where
     if entries == 0 {
         return Err(CampaignError::NoSeeds);
     }
+    let map_len = ports.executor.map_len();
     ports.events.emit(&Event::Started {
         config: *config,
         entries,
+        map_len,
     });
     let mut run = Run {
         ports,
@@ -135,6 +171,11 @@ where
         reproducibility: Reproducibility::Kept,
         last_progress: Duration::ZERO,
         input: Vec::new(),
+        map_len,
+        raw: Trace::new(),
+        last: no_trace(),
+        first: no_trace(),
+        changed: Positions::new(map_len),
     };
     let stop = run.fuzz(entries)?;
     let summary = Summary {
@@ -142,6 +183,7 @@ where
         findings: run.policy.counts(),
         stop,
         reproducibility: run.reproducibility,
+        coverage: run.coverage(),
         elapsed: ports.clock.elapsed(),
     };
     ports.events.emit(&Event::Finished(summary.clone()));
@@ -149,9 +191,9 @@ where
 }
 
 /// @brief The state of a campaign.
-struct Run<'a, X, C, F, S, M, V, K, T> {
+struct Run<'a, X, C, F, B, S, M, V, K, T> {
     /// @brief What it works through.
-    ports: &'a mut Ports<X, C, F, S, M, V, K, T>,
+    ports: &'a mut Ports<X, C, F, B, S, M, V, K, T>,
     /// @brief What it has to do.
     config: &'a CampaignConfig,
     /// @brief Decides which findings are saved.
@@ -166,13 +208,32 @@ struct Run<'a, X, C, F, S, M, V, K, T> {
     /// @brief The input that is run. The executor gets a reference that it
     /// cannot write through, and what is saved is this copy.
     input: Vec<u8>,
+    /// @brief Positions that the executor announced. Zero in a blind campaign.
+    map_len: usize,
+    /// @brief The buffer that the executor fills. It is empty between two
+    /// executions.
+    raw: Trace<Raw>,
+    /// @brief What the last execution reached.
+    last: Trace<Classified>,
+    /// @brief What the first run of the entry that is calibrated reached.
+    first: Trace<Classified>,
+    /// @brief The positions that changed since then.
+    changed: Positions,
 }
 
-impl<X, C, F, S, M, V, K, T> Run<'_, X, C, F, S, M, V, K, T>
+/// @brief Gives a trace without positions.
+///
+/// @return The trace, which takes no memory.
+fn no_trace() -> Trace<Classified> {
+    Trace::new().classify(&splicefuzz_core::coverage::Buckets::Classic)
+}
+
+impl<X, C, F, B, S, M, V, K, T> Run<'_, X, C, F, B, S, M, V, K, T>
 where
     X: Executor,
     C: Corpus,
     F: FindingSink,
+    B: Feedback,
     S: Scheduler,
     M: Mutator,
     V: EventSink,
@@ -196,20 +257,25 @@ where
             self.load(entry)?;
             let verdict = self.execute()?;
             self.ports.events.emit(&Event::SeedRun { entry, verdict });
-            match FindingKind::of(verdict) {
-                Some(kind) => {
-                    // Not `Lineage::Seed`, which only an entry has: the finding
-                    // is another input, equal to the entry.
-                    self.finding(kind, Origin::Seed { entry }, || Lineage::Derived {
-                        parent: entry,
-                        ops: Vec::new(),
-                    })?;
-                }
-                None => parents.push(entry),
+            if let Some(kind) = FindingKind::of(verdict) {
+                // Not `Lineage::Seed`, which only an entry has: the finding is
+                // another input, equal to the entry.
+                self.finding(kind, Origin::Seed { entry }, || Lineage::Derived {
+                    parent: entry,
+                    ops: Vec::new(),
+                })?;
+                self.report_progress();
+                continue;
             }
-            self.report_progress();
+            parents.push(entry);
+            // A seed is an entry whether or not it reaches something new, so
+            // the answer does not matter.
+            self.judge(Ending::Completed)?;
+            if let Some(reason) = self.settle(entry)? {
+                return Ok(reason);
+            }
         }
-        let Some(count) = NonZeroUsize::new(parents.len()) else {
+        let Some(mut count) = NonZeroUsize::new(parents.len()) else {
             return Err(CampaignError::NoUsableSeed { seeds: entries });
         };
 
@@ -235,7 +301,8 @@ where
             self.ports
                 .mutator
                 .mutate(&mut self.input, &mut mutation, &mut ops);
-            if let Some(kind) = FindingKind::of(self.execute()?) {
+            let verdict = self.execute()?;
+            if let Some(kind) = FindingKind::of(verdict) {
                 let origin = Origin::Derived {
                     parent,
                     operations: ops.len(),
@@ -244,13 +311,77 @@ where
                     parent,
                     ops: ops.clone(),
                 })?;
+                self.report_progress();
+                continue;
             }
-            // Otherwise the target completed, and the input is forgotten.
-            // Whether it did something new, and so becomes an entry, is a
-            // question for coverage. That is planned for v0.3.0 and is to be
-            // judged here. A blind campaign has nothing to judge by.
-            self.report_progress();
+            let novelty = self.judge(Ending::Completed)?;
+            if !novelty.is_new() {
+                // The input is forgotten, as every one that completes in a blind
+                // campaign.
+                self.report_progress();
+                continue;
+            }
+            let entry = self.add(parent, &ops, novelty)?;
+            parents.push(entry);
+            count = count.saturating_add(1);
+            if let Some(reason) = self.settle(entry)? {
+                return Ok(reason);
+            }
         }
+    }
+
+    /// @brief Adds the working buffer to the corpus.
+    ///
+    /// @param parent The entry that it was made from.
+    ///
+    /// @param ops What was done to it.
+    ///
+    /// @param novelty How new what it reached is.
+    ///
+    /// @return The new entry.
+    ///
+    /// @retval `Err(CampaignError::Entry { .. })` It cannot be added.
+    fn add(
+        &mut self,
+        parent: EntryId,
+        ops: &[MutationOp],
+        novelty: Novelty,
+    ) -> Result<EntryId, PortsError<X, C, F>> {
+        let execution = self.executions;
+        let lineage = Lineage::Derived {
+            parent,
+            ops: ops.to_vec(),
+        };
+        let entry = self
+            .ports
+            .corpus
+            .add(&self.input, &lineage)
+            .map_err(|source| CampaignError::Entry { execution, source })?;
+        self.ports.events.emit(&Event::EntryAdded {
+            entry,
+            parent,
+            operations: ops.len(),
+            execution,
+            novelty,
+            positions: self.ports.feedback.counts().seen,
+        });
+        Ok(entry)
+    }
+
+    /// @brief Does what is left to do after the first run of an entry that
+    /// completed: the calibration, if there is coverage, and the progress.
+    ///
+    /// @param entry The entry.
+    ///
+    /// @return Why the campaign ends, if it ends in the middle.
+    ///
+    /// @retval `Err(_)` The errors of the calibration.
+    fn settle(&mut self, entry: EntryId) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        if self.map_len == 0 {
+            self.report_progress();
+            return Ok(None);
+        }
+        self.calibrate(entry)
     }
 
     /// @brief Tells whether the campaign ends before the next execution.
@@ -291,17 +422,66 @@ where
     ///
     /// @retval `Err(CampaignError::Executor)` It did not take place, and is not
     /// counted.
+    ///
+    /// @retval `Err(CampaignError::Trace)` Its trace has another length than the
+    /// map.
+    ///
+    /// @post What it reached is in `last`.
     fn execute(&mut self) -> Result<Verdict, PortsError<X, C, F>> {
         let execution = self.executions.saturating_add(1);
+        // The executor of a wrong length must not find what the last one left.
+        self.raw = mem::replace(&mut self.last, no_trace()).recycle();
         // How long it took is not looked at: it would be a decision by time.
         let verdict = self
             .ports
             .executor
-            .run(&self.input)
+            .run(&self.input, &mut self.raw)
             .map_err(|source| CampaignError::Executor { execution, source })?
             .verdict;
         self.executions = execution;
+        let found = self.raw.len();
+        if found != self.map_len {
+            let expected = self.map_len;
+            return Err(CampaignError::Trace {
+                execution,
+                source: LengthMismatch { expected, found },
+            });
+        }
+        self.last = mem::take(&mut self.raw).classify(&self.config.buckets);
         Ok(verdict)
+    }
+
+    /// @brief Asks how new the last execution is.
+    ///
+    /// @param ending How it ended.
+    ///
+    /// @return The answer. In a blind campaign nothing is ever new.
+    ///
+    /// @retval `Err(CampaignError::Feedback)` The feedback is about another map.
+    fn judge(&mut self, ending: Ending) -> Result<Novelty, PortsError<X, C, F>> {
+        if self.map_len == 0 {
+            return Ok(Novelty::Nothing);
+        }
+        self.ports
+            .feedback
+            .judge(ending, &self.last)
+            .map_err(self.feedback_error())
+    }
+
+    /// @brief Counts what was reached so far.
+    ///
+    /// @return The counts, or `None` in a blind campaign.
+    fn coverage(&self) -> Option<Coverage> {
+        if self.map_len == 0 {
+            return None;
+        }
+        let PositionCounts { seen, unstable } = self.ports.feedback.counts();
+        Some(Coverage {
+            entries: self.ports.corpus.entry_count(),
+            map_len: self.map_len,
+            positions: seen,
+            unstable,
+        })
     }
 
     /// @brief Deals with an execution that is a finding: the last one.
@@ -316,6 +496,8 @@ where
     /// @return Nothing.
     ///
     /// @retval `Err(CampaignError::Findings)` It cannot be saved.
+    ///
+    /// @retval `Err(CampaignError::Feedback)` The feedback is about another map.
     fn finding(
         &mut self,
         kind: FindingKind,
@@ -328,6 +510,10 @@ where
             self.ports
                 .events
                 .emit(&Event::ReproducibilityLost { execution });
+        }
+        if self.map_len != 0 && !self.judge(kind.into())?.is_new() {
+            self.policy.drop_known(kind);
+            return Ok(());
         }
         if !self.policy.admit(kind, &self.input) {
             return Ok(());
@@ -371,6 +557,7 @@ where
         self.ports.events.emit(&Event::Progress {
             executions: self.executions,
             findings: self.policy.counts(),
+            coverage: self.coverage(),
             elapsed,
         });
     }

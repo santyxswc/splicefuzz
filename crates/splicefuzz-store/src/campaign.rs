@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::fs::File;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use splicefuzz_core::lineage::{self, EntryId, Lineage};
 use splicefuzz_engine::{Corpus, Finding, FindingKind, FindingSink};
@@ -23,16 +23,31 @@ use crate::layout::{FOLDERS, FORMAT, SavedInput, StoredFile};
 use crate::output::{OutputDirectory, PRIVATE, StoreLimits};
 use crate::seeds::Seed;
 
-/// @brief The queue of a campaign, in memory: the [`Corpus`] of the engine.
+/// @brief The queue of a campaign: the [`Corpus`] of the engine.
 ///
 /// An entry is read each time it is mutated, so it does not come from the disk,
-/// where somebody could also change it during the campaign. A copy of this value
-/// has the same entries and takes no memory for them. It does not borrow the
-/// [`Campaign`], which the engine needs at the same time to store findings.
+/// where somebody could also change it during the campaign: the bytes of every
+/// entry stay in memory. One that is added is also written to the disk.
+///
+/// A copy of this value is the same queue, and so is the one that the
+/// [`Campaign`] has. It does not borrow the campaign, which the engine needs at
+/// the same time to store findings.
 #[derive(Debug, Clone)]
 pub struct Queue {
     /// @brief The bytes of each entry. There are at most `u32::MAX`.
-    entries: Arc<[Vec<u8>]>,
+    entries: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// @brief Where the entries are written.
+    files: Arc<Files>,
+}
+
+impl Queue {
+    /// @brief Takes the entries.
+    ///
+    /// @return The entries. No change can leave them half done, so it does not
+    /// matter whether another thread ended while it had them.
+    fn entries(&self) -> MutexGuard<'_, Vec<Vec<u8>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Corpus for Queue {
@@ -42,7 +57,7 @@ impl Corpus for Queue {
     ///
     /// @return How many there are.
     fn entry_count(&self) -> u32 {
-        u32::try_from(self.entries.len()).unwrap_or(u32::MAX)
+        count(&self.entries())
     }
 
     /// @brief Copies an entry.
@@ -55,28 +70,198 @@ impl Corpus for Queue {
     ///
     /// @retval `Err(StoreError::UnknownEntry { .. })` There is no such entry.
     fn read(&mut self, entry: EntryId, input: &mut Vec<u8>) -> Result<(), StoreError> {
+        let entries = self.entries();
         let bytes = usize::try_from(entry.number())
             .ok()
-            .and_then(|index| self.entries.get(index))
+            .and_then(|index| entries.get(index))
             .ok_or(StoreError::UnknownEntry { entry })?;
         input.extend_from_slice(bytes);
         Ok(())
+    }
+
+    /// @brief Stores an input as an entry.
+    ///
+    /// The lineage is written before the input, as for a finding. Both are on
+    /// the disk when this returns.
+    ///
+    /// @param input The bytes.
+    ///
+    /// @param lineage Where they come from.
+    ///
+    /// @return Its identifier, which is also the number of its files.
+    ///
+    /// @retval `Err(StoreError::Full)` There are no numbers left.
+    ///
+    /// @retval `Err(StoreError::InputTooLong { .. })` The input is longer than
+    /// the maximum.
+    ///
+    /// @retval `Err(StoreError::NoParent { .. })` The lineage is
+    /// [`Lineage::Seed`]. The seeds are given when the campaign is created.
+    ///
+    /// @retval `Err(StoreError::UnknownParent { .. })` The parent is not in the
+    /// queue.
+    ///
+    /// @retval `Err(StoreError::Lineage { .. })` The record would not be read
+    /// back with the limits of the campaign.
+    ///
+    /// @retval `Err(_)` A file cannot be written, as in [`Campaign::save`].
+    ///
+    /// @post After an error the queue has the same entries. If it was an error of
+    /// writing, a file can be left, and then its name is taken: the queue cannot
+    /// grow any more, because an entry never has a number that is not the next
+    /// one.
+    fn add(&mut self, input: &[u8], lineage: &Lineage) -> Result<EntryId, StoreError> {
+        let mut entries = self.entries();
+        let entry = next_entry(entries.len())?;
+        let saved = SavedInput::Queue(entry);
+        let record = self.files.record(saved, input, lineage, count(&entries))?;
+        self.files
+            .write(StoredFile::Lineage(saved), record.as_bytes())?;
+        self.files.write(StoredFile::Input(saved), input)?;
+        entries.push(input.to_vec());
+        Ok(entry)
+    }
+}
+
+/// @brief Counts entries.
+///
+/// @param entries The entries.
+///
+/// @return How many there are. [`next_entry`] sees to it that they fit.
+fn count(entries: &[Vec<u8>]) -> u32 {
+    u32::try_from(entries.len()).unwrap_or(u32::MAX)
+}
+
+/// @brief Gives the identifier of the entry that follows the last one.
+///
+/// @param entries How many there are.
+///
+/// @return The identifier.
+///
+/// @retval `Err(StoreError::Full)` With one more, their number would not fit in
+/// 32 bits.
+fn next_entry(entries: usize) -> Result<EntryId, StoreError> {
+    match u32::try_from(entries) {
+        Ok(number) if number < u32::MAX => Ok(EntryId::new(number)),
+        _ => Err(StoreError::Full),
+    }
+}
+
+/// @brief The open directories of a campaign, in which its [`Queue`] and its
+/// [`Campaign`] write.
+#[derive(Debug)]
+struct Files {
+    /// @brief The same directory, for reading.
+    output: OutputDirectory,
+    /// @brief The directories of the layout, with their paths.
+    folders: Vec<(&'static str, Directory)>,
+}
+
+impl Files {
+    /// @brief Writes the lineage record of an input that is about to be stored,
+    /// and checks that both could be read back.
+    ///
+    /// @param input The input it would be.
+    ///
+    /// @param bytes Its bytes.
+    ///
+    /// @param lineage Where it comes from.
+    ///
+    /// @param entries How many entries the queue has.
+    ///
+    /// @return The record.
+    ///
+    /// @retval `Err(StoreError::InputTooLong { .. })` It is too long.
+    ///
+    /// @retval `Err(StoreError::NoParent { .. })` It says that it is a seed.
+    ///
+    /// @retval `Err(StoreError::UnknownParent { .. })` The queue does not have
+    /// its parent.
+    ///
+    /// @retval `Err(StoreError::Lineage { .. })` The limits do not allow the
+    /// record.
+    fn record(
+        &self,
+        input: SavedInput,
+        bytes: &[u8],
+        lineage: &Lineage,
+        entries: u32,
+    ) -> Result<String, StoreError> {
+        let limits = self.output.limits();
+        check_length(input, bytes, limits.max_input_len)?;
+        let Lineage::Derived { parent, .. } = *lineage else {
+            return Err(StoreError::NoParent { input });
+        };
+        if parent.number() >= entries {
+            return Err(StoreError::UnknownParent { input, parent });
+        }
+        let record = lineage::encode(lineage);
+        lineage::decode(record.as_bytes(), &limits.lineage)
+            .map_err(|source| StoreError::Lineage { input, source })?;
+        Ok(record)
+    }
+
+    /// @brief Creates a file that is on the disk when this returns.
+    ///
+    /// @param file The file.
+    ///
+    /// @param contents Its contents.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` The same as [`Files::write_with`].
+    fn write(&self, file: StoredFile, contents: &[u8]) -> Result<(), StoreError> {
+        self.write_with(file, contents, Directory::create_file)
+    }
+
+    /// @brief Creates a file.
+    ///
+    /// @param file The file.
+    ///
+    /// @param contents Its contents.
+    ///
+    /// @param create Creates it in its directory.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StoreError::Folder { .. })` Its directory cannot be opened.
+    ///
+    /// @retval `Err(StoreError::Replaced { .. })` Its directory is not the one
+    /// that was created.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` It cannot be created.
+    fn write_with(
+        &self,
+        file: StoredFile,
+        contents: &[u8],
+        create: fn(&Directory, &FileName, &[u8]) -> Result<(), DirectoryError>,
+    ) -> Result<(), StoreError> {
+        let folder = file.folder();
+        // Writing through the handle alone would be safe, but after a change of
+        // the path the findings would go where nobody looks for them.
+        let found = self.output.folder(&folder)?;
+        let ours = self
+            .folders
+            .iter()
+            .any(|(path, held)| *path == folder && held.is_same(&found));
+        if !ours {
+            return Err(StoreError::Replaced { folder });
+        }
+        create(&found, &file.name(), contents).map_err(|source| StoreError::Write { file, source })
     }
 }
 
 /// @brief The output directory of a campaign that is running.
 ///
 /// It is the [`FindingSink`] of the engine, and [`Campaign::queue`] gives the
-/// [`Corpus`]. Only this value writes in the directory. It holds the directories that it
-/// created open, so nothing is written if another one, or a link, takes the
+/// [`Corpus`]. Only these two write in the directory. They hold the directories
+/// that were created open, so nothing is written if another one, or a link, takes the
 /// place of one of them.
 #[derive(Debug)]
 pub struct Campaign {
-    /// @brief The same directory, for reading.
-    output: OutputDirectory,
-    /// @brief The directories of the layout, with their paths.
-    folders: Vec<(&'static str, Directory)>,
-    /// @brief The entries of the queue.
+    /// @brief Where everything is written.
+    files: Arc<Files>,
+    /// @brief The queue, whose entries can be parents.
     queue: Queue,
     /// @brief The number of the next crash.
     next_crash: u32,
@@ -183,32 +368,33 @@ impl Campaign {
             .into_iter()
             .map(|seed| (seed.name, seed.bytes))
             .unzip();
-        let campaign = Self {
-            output,
-            folders,
-            queue: Queue {
-                entries: bytes.into(),
-            },
-            next_crash: 0,
-            next_hang: 0,
-        };
+        let files = Files { output, folders };
         let unsynced = Directory::create_file_unsynced;
         let record = lineage::encode(&Lineage::Seed);
         let mut names = String::new();
-        let seeds = seed_names.iter().zip(campaign.queue.entries.iter());
+        let seeds = seed_names.iter().zip(&bytes);
         for (input, (name, bytes)) in entries().zip(seeds) {
-            campaign.write_with(StoredFile::Lineage(input), record.as_bytes(), unsynced)?;
-            campaign.write_with(StoredFile::Input(input), bytes, unsynced)?;
+            files.write_with(StoredFile::Lineage(input), record.as_bytes(), unsynced)?;
+            files.write_with(StoredFile::Input(input), bytes, unsynced)?;
             // Writing to a string does not fail.
             let _ = writeln!(names, "{:06} {} {name}", input.number(), bytes.len());
         }
-        campaign.write_with(StoredFile::Seeds, names.as_bytes(), unsynced)?;
+        files.write_with(StoredFile::Seeds, names.as_bytes(), unsynced)?;
         if let Some(parameters) = parameters {
-            campaign.write_with(StoredFile::Parameters, parameters.as_bytes(), unsynced)?;
+            files.write_with(StoredFile::Parameters, parameters.as_bytes(), unsynced)?;
         }
-        campaign.output.sync()?;
-        campaign.write(StoredFile::Format, FORMAT.as_bytes())?;
-        Ok(campaign)
+        files.output.sync()?;
+        files.write(StoredFile::Format, FORMAT.as_bytes())?;
+        let files = Arc::new(files);
+        Ok(Self {
+            queue: Queue {
+                entries: Arc::new(Mutex::new(bytes)),
+                files: Arc::clone(&files),
+            },
+            files,
+            next_crash: 0,
+            next_hang: 0,
+        })
     }
 
     /// @brief Gives the directory for reading.
@@ -216,13 +402,13 @@ impl Campaign {
     /// @return The directory, with the limits of this campaign.
     #[must_use]
     pub fn output(&self) -> &OutputDirectory {
-        &self.output
+        &self.files.output
     }
 
-    /// @brief Gives the entries of the queue, for the engine.
+    /// @brief Gives the queue, for the engine.
     ///
-    /// @return The entries. They are the same ones as on the disk when the
-    /// campaign was created.
+    /// @return The queue. An entry that is added through it can be the parent of
+    /// what this campaign saves.
     #[must_use]
     pub fn queue(&self) -> Queue {
         self.queue.clone()
@@ -236,7 +422,7 @@ impl Campaign {
     /// @retval `Err(StoreError::Write { .. })` It exists, also as a link, or it
     /// cannot be created.
     pub fn create_log(&self) -> Result<File, StoreError> {
-        self.output.create_log(StoredFile::Events)
+        self.files.output.create_log(StoredFile::Events)
     }
 
     /// @brief Stores an input that made the target crash or time out.
@@ -290,76 +476,23 @@ impl Campaign {
             ),
             FindingKind::TimedOut => (SavedInput::Hang(self.next_hang), &mut self.next_hang),
         };
-        let limits = self.output.limits();
-        check_length(input, finding.input, limits.max_input_len)?;
-        let Lineage::Derived { parent, .. } = *finding.lineage else {
-            return Err(StoreError::NoParent { input });
-        };
-        if parent.number() >= self.queue.entry_count() {
-            return Err(StoreError::UnknownParent { input, parent });
-        }
-        let record = lineage::encode(finding.lineage);
-        lineage::decode(record.as_bytes(), &limits.lineage)
-            .map_err(|source| StoreError::Lineage { input, source })?;
+        let entries = self.queue.entry_count();
+        let record = self
+            .files
+            .record(input, finding.input, finding.lineage, entries)?;
+        let maximum = self.files.output.limits().max_diagnostics_len;
         let diagnostics = finding
             .diagnostics
-            .get(..limits.max_diagnostics_len)
+            .get(..maximum)
             .unwrap_or(finding.diagnostics);
 
         *next = next.checked_add(1).ok_or(StoreError::Full)?;
-        self.write(StoredFile::Diagnostics(input), diagnostics)?;
-        self.write(StoredFile::Lineage(input), record.as_bytes())?;
-        self.write(StoredFile::Input(input), finding.input)?;
+        self.files
+            .write(StoredFile::Diagnostics(input), diagnostics)?;
+        self.files
+            .write(StoredFile::Lineage(input), record.as_bytes())?;
+        self.files.write(StoredFile::Input(input), finding.input)?;
         Ok(input)
-    }
-
-    /// @brief Creates a file that is on the disk when this returns.
-    ///
-    /// @param file The file.
-    ///
-    /// @param contents Its contents.
-    ///
-    /// @return Nothing.
-    ///
-    /// @retval `Err(_)` The same as [`Campaign::write_with`].
-    fn write(&self, file: StoredFile, contents: &[u8]) -> Result<(), StoreError> {
-        self.write_with(file, contents, Directory::create_file)
-    }
-
-    /// @brief Creates a file.
-    ///
-    /// @param file The file.
-    ///
-    /// @param contents Its contents.
-    ///
-    /// @param create Creates it in its directory.
-    ///
-    /// @return Nothing.
-    ///
-    /// @retval `Err(StoreError::Folder { .. })` Its directory cannot be opened.
-    ///
-    /// @retval `Err(StoreError::Replaced { .. })` Its directory is not the one
-    /// that was created.
-    ///
-    /// @retval `Err(StoreError::Write { .. })` It cannot be created.
-    fn write_with(
-        &self,
-        file: StoredFile,
-        contents: &[u8],
-        create: fn(&Directory, &FileName, &[u8]) -> Result<(), DirectoryError>,
-    ) -> Result<(), StoreError> {
-        let folder = file.folder();
-        // Writing through the handle alone would be safe, but after a change of
-        // the path the findings would go where nobody looks for them.
-        let found = self.output.folder(&folder)?;
-        let ours = self
-            .folders
-            .iter()
-            .any(|(path, held)| *path == folder && held.is_same(&found));
-        if !ours {
-            return Err(StoreError::Replaced { folder });
-        }
-        create(&found, &file.name(), contents).map_err(|source| StoreError::Write { file, source })
     }
 }
 
@@ -429,6 +562,18 @@ fn check_length(input: SavedInput, bytes: &[u8], maximum: u32) -> Result<(), Sto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_has_as_many_entries_as_numbers() {
+        assert_eq!(next_entry(0).unwrap(), EntryId::new(0));
+        let last = u32::MAX - 1;
+        let count = usize::try_from(last).unwrap();
+        assert_eq!(next_entry(count).unwrap(), EntryId::new(last));
+        for full in [count + 1, usize::MAX] {
+            let error = next_entry(full).unwrap_err();
+            assert!(matches!(error, StoreError::Full), "{error:?}");
+        }
+    }
 
     #[test]
     fn numbers_do_not_start_again() {

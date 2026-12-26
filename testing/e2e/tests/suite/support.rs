@@ -12,6 +12,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use splicefuzz_core::coverage::Trace;
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_e2e::program;
 use splicefuzz_engine::Executor as _;
@@ -75,7 +76,7 @@ pub fn patient() -> Settings {
 /// @return The verdict, and the executor with what it knows about the run.
 pub fn run(command: TargetCommand, settings: Settings, input: &[u8]) -> (Verdict, ForkExec) {
     let mut executor = ForkExec::new(command, settings).unwrap();
-    let execution = executor.run(input).unwrap();
+    let execution = executor.run(input, &mut Trace::new()).unwrap();
     (execution.verdict, executor)
 }
 

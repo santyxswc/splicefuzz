@@ -117,12 +117,13 @@ pub enum StoreError {
         /// @brief The reason.
         source: DecodeError,
     },
-    /// @brief A finding says that it is a seed. Only the entries of the queue
-    /// are: a seed that is a finding comes from its entry by no operations. If
-    /// it was about to be stored, nothing was written.
-    #[error("{input} is a finding, and its lineage names no parent")]
+    /// @brief An input that was made from another says that it is a seed. Only
+    /// the entries that the campaign started with are: a seed that is a finding
+    /// comes from its entry by no operations. If it was about to be stored,
+    /// nothing was written.
+    #[error("{input} is not a seed, and its lineage names no parent")]
     NoParent {
-        /// @brief The finding.
+        /// @brief The input.
         input: SavedInput,
     },
     /// @brief The campaign has no such entry in its queue.

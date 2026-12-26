@@ -16,8 +16,8 @@ use splicefuzz_contract::ports::{self as contract, Inspect, Seen};
 use splicefuzz_core::Signal;
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_engine::{
-    Budget, CampaignConfig, Corpus as _, Finding, FindingKind, FindingSink, Ports, Summary,
-    Uniform, campaign,
+    Budget, CampaignConfig, Corpus as _, CoverageFeedback, Executor as _, Finding, FindingKind,
+    FindingSink, Ports, Summary, Uniform, campaign,
 };
 use splicefuzz_mutators::{Havoc, HavocConfig};
 use splicefuzz_store::{Campaign, OutputDirectory, SavedInput, Seed, StoreError, StoreLimits};
@@ -163,8 +163,10 @@ fn an_entry_that_does_not_exist_is_an_error() {
 ///
 /// @param out The output directory.
 ///
+/// @param target The target, which crashes, times out, or has coverage.
+///
 /// @return What it did, and the store.
-fn fuzz(out: &Path) -> (Summary, Campaign) {
+fn fuzz(out: &Path, target: SyntheticTarget) -> (Summary, Campaign) {
     const MAX_LEN: u32 = 64;
     let limits = StoreLimits {
         max_input_len: MAX_LEN,
@@ -174,7 +176,8 @@ fn fuzz(out: &Path) -> (Summary, Campaign) {
     let seeds = seeds(&[b"GET /", b"key=value", b"\xffbad"]);
     let store = Campaign::create(out, seeds, limits).unwrap();
     let mut ports = Ports {
-        executor: SyntheticTarget::new()
+        feedback: CoverageFeedback::new(target.map_len()),
+        executor: target
             .crashes(11, |input| input.first().is_some_and(|byte| *byte >= 0x80))
             .crashes(6, |input| input.windows(2).any(|pair| pair == b"/\0"))
             .times_out(|input| input.len() > 50),
@@ -198,7 +201,7 @@ fn fuzz(out: &Path) -> (Summary, Campaign) {
 fn a_whole_campaign_is_rebuilt_from_its_seeds_and_repeats_on_disk() {
     let root = Temporary::new("ports-campaign");
     let out = root.path("one");
-    let (summary, store) = fuzz(&out);
+    let (summary, store) = fuzz(&out, SyntheticTarget::new());
 
     let findings: Vec<_> = ["crashes", "hangs"]
         .into_iter()
@@ -229,7 +232,49 @@ fn a_whole_campaign_is_rebuilt_from_its_seeds_and_repeats_on_disk() {
     assert_eq!(store.output().lineage(findings[0]).unwrap(), lineage);
 
     let again = root.path("two");
-    let (repeated, _) = fuzz(&again);
+    let (repeated, _) = fuzz(&again, SyntheticTarget::new());
+    assert_eq!(repeated, summary);
+    let [first, second] = [&out, &again].map(|out| {
+        let mut tree = tree(out);
+        tree.retain(|path, _| !path.starts_with("splicefuzz/diagnostics"));
+        tree
+    });
+    assert_eq!(first, second);
+}
+
+#[test]
+fn a_campaign_with_coverage_leaves_a_queue_that_is_rebuilt_from_its_seeds() {
+    let root = Temporary::new("ports-coverage");
+    let target = || {
+        SyntheticTarget::new()
+            .loops(b'=')
+            .loops(b'e')
+            .loops(b'/')
+            .flickers(2)
+    };
+    let out = root.path("one");
+    let (summary, store) = fuzz(&out, target());
+    let entries = inputs(&out, "queue");
+    let coverage = summary.coverage.unwrap();
+    assert_eq!(u32::try_from(entries.len()), Ok(coverage.entries));
+    assert!(entries.len() > 3 + 5, "{}", entries.len());
+
+    let mut longest = 0;
+    let findings = ["crashes", "hangs"].map(|folder| inputs(&out, folder));
+    for input in entries.iter().chain(findings.iter().flatten()) {
+        let rebuilt = store.output().rebuild(*input).unwrap();
+        let stored = fs::read(out.join(input.to_string())).unwrap();
+        assert_eq!(rebuilt.bytes, stored);
+        let SavedInput::Queue(first) = rebuilt.chain[0].input else {
+            panic!("the first step is an entry");
+        };
+        assert!(first.number() < 3, "the chain ends in a seed");
+        longest = longest.max(rebuilt.chain.len());
+    }
+    assert!(longest > 3, "{longest}");
+
+    let again = root.path("two");
+    let (repeated, _) = fuzz(&again, target());
     assert_eq!(repeated, summary);
     let [first, second] = [&out, &again].map(|out| {
         let mut tree = tree(out);

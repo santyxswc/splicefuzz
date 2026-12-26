@@ -105,15 +105,16 @@ impl Subject for Forked {
     }
 }
 
-/// @brief Runs the battery, which has to run every case.
+/// @brief Runs the battery, which has to run every case that is not about
+/// coverage.
 ///
 /// @param args The arguments of the target after the mark.
 fn keeps_the_contract(args: Vec<Arg>) {
     let report = check(&Forked::new(args));
     println!("{report}");
     report.assert_kept();
-    assert_eq!(report.ran(), 37);
-    assert_eq!(report.skipped(), [""; 0]);
+    assert_eq!(report.ran(), 38);
+    assert_eq!(report.skipped(), ["forgets the counts", "repeats an input"]);
 }
 
 #[test]

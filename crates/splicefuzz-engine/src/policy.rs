@@ -17,6 +17,10 @@
 //! * A bucket takes a limited number of inputs. The rest are dropped.
 //! * What is dropped is counted.
 //!
+//! With coverage the campaign asks first whether the execution reached something
+//! new for its ending. One that did not is only counted here, and the rule above
+//! is for the others.
+//!
 //! It counts too much, because different inputs that reach one bug are
 //! different findings. It also counts too little, because two bugs with the
 //! same signal share a bucket, and the first can fill it. Grouping by cause is
@@ -44,15 +48,20 @@ pub struct FindingCounts {
     /// @brief Those that were dropped because enough of the kind are saved. An
     /// input that comes twice is counted twice: it is not remembered.
     pub over_limit: u64,
+    /// @brief Those that were dropped because an execution with the same ending
+    /// had reached all that they did. It is always zero without coverage.
+    pub known_trace: u64,
 }
 
 impl FindingCounts {
     /// @brief Counts the findings that were not saved.
     ///
-    /// @return The sum of the two reasons.
+    /// @return The sum of the three reasons.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
-        self.duplicates.saturating_add(self.over_limit)
+        self.duplicates
+            .saturating_add(self.over_limit)
+            .saturating_add(self.known_trace)
     }
 }
 
@@ -106,6 +115,14 @@ impl FindingPolicy {
         };
         *count = count.saturating_add(1);
         admitted
+    }
+
+    /// @brief Counts a finding that reached nothing new, which is not saved.
+    ///
+    /// @param kind Its kind.
+    pub fn drop_known(&mut self, kind: FindingKind) {
+        let count = &mut self.buckets.entry(kind).or_default().counts.known_trace;
+        *count = count.saturating_add(1);
     }
 
     /// @brief Gives the counts.

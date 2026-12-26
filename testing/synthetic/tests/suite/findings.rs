@@ -127,8 +127,9 @@ fn what_is_over_the_limit_is_counted_and_not_saved() {
         recorded,
         duplicates,
         over_limit,
+        known_trace,
     } = summary.findings[&crash(11)];
-    assert_eq!(recorded, 8);
+    assert_eq!((recorded, known_trace), (8, 0));
     assert!(over_limit > 1900, "{over_limit}");
     // The rest were equal to the seed: the mutations undid each other.
     let unchanged = 2000 - (recorded + duplicates + over_limit);

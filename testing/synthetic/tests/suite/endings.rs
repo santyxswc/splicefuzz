@@ -232,6 +232,7 @@ fn a_scheduler_with_a_bug_is_an_error_and_not_a_panic() {
         executor: usual.executor,
         corpus: usual.corpus,
         findings: usual.findings,
+        feedback: usual.feedback,
         scheduler: OffByOne,
         mutator: usual.mutator,
         events: (),

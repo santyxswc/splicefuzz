@@ -12,6 +12,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::mutation::MutationOp;
 use splicefuzz_core::rng::Rng;
 use splicefuzz_core::{Signal, Verdict};
@@ -86,16 +87,70 @@ pub struct Before<X, H> {
 impl<X: Executor, H: FnMut(&[u8])> Executor for Before<X, H> {
     type Error = X::Error;
 
+    /// @brief Asks the executor.
+    ///
+    /// @return How many positions it reports.
+    fn map_len(&self) -> usize {
+        self.executor.map_len()
+    }
+
     /// @brief Calls the function and runs the target.
     ///
     /// @param input The input.
     ///
+    /// @param\[out\] trace Receives what the executor gives.
+    ///
     /// @return What the executor gives.
     ///
     /// @retval `Err(_)` The error of the executor.
-    fn run(&mut self, input: &[u8]) -> Result<Execution, X::Error> {
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, X::Error> {
         (self.hook)(input);
-        self.executor.run(input)
+        self.executor.run(input, trace)
+    }
+
+    /// @brief Gives the diagnostics of the executor.
+    ///
+    /// @return The bytes.
+    fn diagnostics(&self) -> &[u8] {
+        self.executor.diagnostics()
+    }
+}
+
+/// @brief Changes what an executor says after each execution.
+pub struct After<X, H> {
+    /// @brief The executor.
+    pub executor: X,
+    /// @brief The function. It gets the input, the verdict and the trace.
+    pub hook: H,
+}
+
+impl<X, H> Executor for After<X, H>
+where
+    X: Executor,
+    H: FnMut(&[u8], &mut Verdict, &mut Trace<Raw>),
+{
+    type Error = X::Error;
+
+    /// @brief Asks the executor.
+    ///
+    /// @return How many positions it reports.
+    fn map_len(&self) -> usize {
+        self.executor.map_len()
+    }
+
+    /// @brief Runs the target and calls the function.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace Receives what the function leaves.
+    ///
+    /// @return What the function leaves.
+    ///
+    /// @retval `Err(_)` The error of the executor.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, X::Error> {
+        let mut execution = self.executor.run(input, trace)?;
+        (self.hook)(input, &mut execution.verdict, trace);
+        Ok(execution)
     }
 
     /// @brief Gives the diagnostics of the executor.
