@@ -15,5 +15,7 @@ mod directory;
 mod file;
 mod memfd;
 mod probe;
+mod shared;
 mod spawn;
 mod support;
+mod tool;

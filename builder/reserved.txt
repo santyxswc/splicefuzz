@@ -8,4 +8,4 @@
 splicefuzz-mutators|0.2|havoc and the other mutators, which record the operations they apply.
 splicefuzz-store|0.2|the corpus, the findings and their lineage on disk, written atomically.
 splicefuzz-monitor|0.2|what a campaign reports while it runs, as JSON Lines.
-splicefuzz-proto|0.4|the messages of the control channel between the fuzzer and the runtime inside the target.
+splicefuzz-proto|0.3|what the fuzzer and the runtime inside its target share: layouts, decoders and the source of the runtime.

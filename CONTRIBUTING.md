@@ -76,9 +76,11 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags
 ./dev.sh cargo xtask unsafe-ledger --check          # docs/unsafe.md is up to date
+./dev.sh cargo xtask proto-header --check           # the C header of the protocol is up to date
+./dev.sh cargo xtask runtime                        # strict warnings and static analysis of the C runtime
 ```
 
-The last three are the project's own, and [`docs/architecture.md`](docs/architecture.md) explains what they check. When unsafe code changes, `./dev.sh cargo xtask unsafe-ledger` writes `docs/unsafe.md` again; commit it with the change.
+The last five are the project's own, and [`docs/architecture.md`](docs/architecture.md) explains what they check. When unsafe code changes, `./dev.sh cargo xtask unsafe-ledger` writes `docs/unsafe.md` again, and when a layout of the protocol changes, `./dev.sh cargo xtask proto-header` writes the C header; commit them with the change.
 
 A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.toml`. If its layer is `pure`, build it for a target without a standard library too:
 
@@ -125,6 +127,12 @@ The code that reads hostile input, such as what the target writes or a lineage r
 ```sh
 ./dev.sh fetch fuzz
 ./dev.sh nightly sh fuzz/run.sh 60
+```
+
+The accesses to the memory that a target shares are also run in Miri, on ordinary memory:
+
+```sh
+./dev.sh nightly cargo miri test --locked --package splicefuzz-os --lib shared
 ```
 
 `fuzz/run.sh` copies the fixtures of the parsers into `fuzz/corpus/` as seeds. The names of targets after the seconds run only those. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the code they test, and longer once a week; it attaches the reproducers to a failed run.

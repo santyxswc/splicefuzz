@@ -41,6 +41,20 @@ pub struct Arguments {
 /// @brief The commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// @brief `splicefuzz cc`.
+    #[command(
+        about = "Compile and link a C target with clang, with the instrumentation that reports its \
+                 coverage",
+        after_help = exit::CC_HELP
+    )]
+    Cc(CcArguments),
+    /// @brief `splicefuzz c++`.
+    #[command(
+        name = "c++",
+        about = "The same as cc, with clang++ for C++",
+        after_help = exit::CC_HELP
+    )]
+    Cxx(CcArguments),
     /// @brief `splicefuzz fuzz`.
     #[command(
         about = "Run a target on random changes of the seeds, and save the inputs that make it \
@@ -66,6 +80,28 @@ pub enum Command {
         after_help = exit::HELP
     )]
     Doctor(DoctorArguments),
+}
+
+/// @brief The arguments of `splicefuzz cc` and of `splicefuzz c++`.
+#[derive(Debug, Args)]
+pub struct CcArguments {
+    /// @brief Whether AddressSanitizer is added.
+    #[arg(long, help = "Add AddressSanitizer")]
+    pub asan: bool,
+    /// @brief Whether UndefinedBehaviorSanitizer is added.
+    #[arg(
+        long,
+        help = "Add UndefinedBehaviorSanitizer, and end the program at the first error"
+    )]
+    pub ubsan: bool,
+    /// @brief The arguments of the compiler.
+    #[arg(
+        last = true,
+        required = true,
+        value_name = "ARGUMENT",
+        help = "The arguments of the compiler, passed on as they are"
+    )]
+    pub arguments: Vec<OsString>,
 }
 
 /// @brief The arguments of `splicefuzz fuzz`.

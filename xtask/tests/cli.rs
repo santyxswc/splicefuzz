@@ -329,3 +329,81 @@ fn layers_reports_a_failure_of_cargo() {
         "{errors}"
     );
 }
+
+/// @brief Path of the C header of the protocol in a repository.
+const PROTOCOL: &str = "crates/splicefuzz-proto/runtime/splicefuzz-protocol.h";
+
+#[test]
+fn proto_header_is_written_and_compared() {
+    let repository = Repository::new(
+        "proto-header",
+        &[("crates/splicefuzz-proto/runtime/README.md", "")],
+    );
+    let stale = format!(
+        "xtask: proto-header: {PROTOCOL} is missing or out of date, run cargo xtask proto-header\n"
+    );
+    let check = || repository.run(&["proto-header", "--check"]);
+    let (code, _, errors) = check();
+    assert_eq!((code, errors.as_str()), (Some(1), stale.as_str()));
+
+    let (code, output, _) = repository.run(&["proto-header"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(output, format!("proto-header: written to {PROTOCOL}\n"));
+    let (code, output, _) = check();
+    assert_eq!(
+        (code, output.as_str()),
+        (Some(0), "proto-header: up to date\n")
+    );
+
+    let path = repository.0.join(PROTOCOL);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replacen("4096", "8192", 1)).unwrap();
+    let (code, _, errors) = check();
+    assert_eq!((code, errors.as_str()), (Some(1), stale.as_str()));
+
+    let (code, _, errors) = repository.run(&["proto-header", "--force"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("usage: cargo xtask proto-header [--check]"));
+}
+
+#[test]
+fn proto_header_needs_the_directory_of_the_runtime() {
+    let repository = Repository::new("no-runtime", &[("README.md", "text")]);
+    let (code, _, errors) = repository.run(&["proto-header"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains(PROTOCOL), "{errors}");
+}
+
+#[test]
+fn runtime_says_which_tool_failed() {
+    let repository = Repository::new("bad-runtime", &[("README.md", "text")]);
+    let run = |path: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("runtime")
+            .env("CARGO_MANIFEST_DIR", repository.0.join("xtask"))
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let errors = run(Path::new("/nonexistent"));
+    assert!(
+        errors.starts_with("xtask: runtime: cannot run clang: "),
+        "{errors}"
+    );
+    // Whatever clang is there, the file that it has to compile is not.
+    let path = std::env::var_os("PATH").unwrap();
+    if std::env::split_paths(&path).any(|directory| directory.join("clang").is_file()) {
+        let errors = run(Path::new(&path));
+        assert!(
+            errors.contains("xtask: runtime: clang -std=c11"),
+            "{errors}"
+        );
+    }
+    let (code, _, errors) = repository.run(&["runtime", "fast"]);
+    assert_eq!(
+        (code, errors.as_str()),
+        (Some(1), "xtask: runtime takes no arguments\n")
+    );
+}

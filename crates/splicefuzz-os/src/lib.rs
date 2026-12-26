@@ -17,6 +17,8 @@
 //!   file of limited size that receives its standard error.
 //! * [`spawn`]: starting a target, waiting for it with a deadline, and ending
 //!   everything that it left behind.
+//! * [`shared`]: memory that the target writes and the fuzzer copies out of.
+//! * [`tool`]: running a program that the user trusts, such as a compiler.
 //! * [`probe`]: what the kernel and the host offer.
 //! * [`file`](mod@file): reading a file that can be a trap, and finding a program.
 //! * [`directory`]: an open directory that no later change of a path can
@@ -25,7 +27,8 @@
 //! * [`random`]: a number that nobody can guess, to start a campaign from.
 //!
 //! The target is hostile (ADR 0009). Everything that comes back from it is
-//! data without trust: its exit status, and the bytes of the capture.
+//! data without trust: its exit status, the bytes of the capture, and what is in
+//! the shared memory.
 //!
 //! On any other operating system the crate is empty (ADR 0010).
 
@@ -36,5 +39,7 @@ pub mod file;
 pub mod memfd;
 pub mod probe;
 pub mod random;
+pub mod shared;
 pub mod signal;
 pub mod spawn;
+pub mod tool;

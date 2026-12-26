@@ -31,6 +31,18 @@ pub enum Exit {
     Infrastructure = 4,
 }
 
+/// @brief The codes of the commands that run a compiler, for their help.
+pub const CC_HELP: &str = "\
+Under the name splicefuzz-cc or splicefuzz-c++, such as a link to this program,
+every argument is one of the compiler, and SPLICEFUZZ_ASAN=1 and
+SPLICEFUZZ_UBSAN=1 add the sanitizers. SPLICEFUZZ_CLANG and SPLICEFUZZ_CLANGXX
+name another compiler than clang and clang++.
+
+Exit codes: the one of the compiler. If it could not do its work:
+  2  The arguments or a variable were refused
+  3  The compiler is missing, cannot be executed or is not clang
+  4  The system failed or a file could not be written";
+
 /// @brief The same codes, for the help.
 pub const HELP: &str = "\
 Exit codes:

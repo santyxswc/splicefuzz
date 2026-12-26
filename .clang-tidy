@@ -1,0 +1,24 @@
+# Rules for the C runtime. `cargo xtask runtime` runs them.
+#
+# Left out: numbers without a name, because the layout is made of them; and the
+# check of includes, which does not know which header of the C library is meant
+# for a user. The two of cert are other names of bugprone-reserved-identifier.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -misc-include-cleaner,
+  -readability-magic-numbers
+WarningsAsErrors: "*"
+HeaderFilterRegex: "splicefuzz-.*"
+CheckOptions:
+  # What the C library asks a program to define, and what clang calls.
+  bugprone-reserved-identifier.AllowedIdentifiers: "_GNU_SOURCE;_FILE_OFFSET_BITS;__sanitizer_cov_.*"

@@ -17,6 +17,7 @@
 //! dumps with its host, and the host would store them.
 
 mod campaign;
+mod cc;
 mod doctor;
 mod endings;
 mod fuzz;

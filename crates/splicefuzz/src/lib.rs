@@ -13,6 +13,8 @@
 //! the files, finds the programs and starts the processes, and leaves the
 //! decisions to the crates below.
 //!
+//! * [`cc()`]: compiles a target with the instrumentation that reports its
+//!   coverage.
 //! * [`fuzz()`]: runs a target on random changes of the seeds, and saves the
 //!   inputs that make it crash or hang.
 //! * [`lineage()`]: rebuilds one of those inputs from its seed.
@@ -21,7 +23,7 @@
 //! * [`doctor()`]: says what this host offers.
 //!
 //! The fuzzer is blind for now: it does not look at the coverage of the target,
-//! so it only finds what is close to the seeds. The target is hostile (ADR 0009)
+//! also if [`cc()`] compiled it, so it only finds what is close to the seeds. The target is hostile (ADR 0009)
 //! and this version does not confine it: run only what you would run without
 //! splicefuzz, or do it in a disposable machine.
 //!
@@ -30,9 +32,9 @@
 //! as it came, inside types that escape it when they are displayed, except where
 //! the documentation of a field warns.
 //!
-//! @warning All of them except [`lineage()`] make this process the one that adopts the orphans of
+//! @warning All of them except [`lineage()`] and [`cc()`] make this process the one that adopts the orphans of
 //! its descendants, and kill the children that splicefuzz did not start. Do not
-//! start others from the same process. See [`ForkExec`](splicefuzz_exec::ForkExec).
+//! start others from the same process, and [`cc()`] starts a compiler. See [`ForkExec`](splicefuzz_exec::ForkExec).
 
 // The code that ships must not panic. The tests of the modules are compiled
 // apart, and a panic is how they fail.
@@ -51,6 +53,7 @@
     )
 )]
 
+pub mod cc;
 pub mod doctor;
 mod error;
 pub mod fuzz;
@@ -58,6 +61,7 @@ pub mod lineage;
 pub mod repro;
 mod target;
 
+pub use cc::{CcOptions, Language, cc};
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
 pub use fuzz::{FuzzOptions, FuzzReport, StopOnSignal, fuzz};

@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 proc-macro2 = { version = "1.0.106", default-features = false, features = ["span-locations"] }
 serde_json = { version = "1.0.149", default-features = false, features = ["std"] }
+splicefuzz-proto = { path = "../crates/splicefuzz-proto" }
 syn = { version = "3.0.8", default-features = false, features = ["full", "parsing", "visit"] }
 
 [lints]

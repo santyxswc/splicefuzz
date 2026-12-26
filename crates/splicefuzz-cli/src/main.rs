@@ -33,6 +33,7 @@
 )]
 
 mod args;
+mod cc;
 mod doctor;
 mod exit;
 mod fuzz;
@@ -46,17 +47,24 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use clap::error::ErrorKind;
-use splicefuzz::Escaped;
+use splicefuzz::{Escaped, Language};
 
 use crate::args::{Arguments, Command};
 use crate::exit::Exit;
 
-/// @brief Runs the command given in the arguments.
+/// @brief Runs the command given in the arguments, or the compiler if that is
+/// what the name of the program asks for.
 ///
 /// @return The exit code. See [`Exit`].
 fn main() -> ExitCode {
+    let mut words = std::env::args_os();
+    if let Some(language) = words.next().as_deref().and_then(cc::language) {
+        return cc::run_as_compiler(language, words.collect());
+    }
     let exit = match Arguments::try_parse() {
         Ok(arguments) => match arguments.command {
+            Command::Cc(options) => return cc::run(Language::C, options),
+            Command::Cxx(options) => return cc::run(Language::Cxx, options),
             Command::Fuzz(options) => fuzz::run(options),
             Command::Lineage(options) => lineage::run(&options),
             Command::Repro(options) => repro::run(options),

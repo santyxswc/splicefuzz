@@ -188,11 +188,13 @@ dependencies = [
  "serde",
  "serde_json",
  "splicefuzz-core",
+ "splicefuzz-e2e",
  "splicefuzz-engine",
  "splicefuzz-exec",
  "splicefuzz-monitor",
  "splicefuzz-mutators",
  "splicefuzz-os",
+ "splicefuzz-proto",
  "splicefuzz-store",
  "splicefuzz-triage",
  "thiserror",
@@ -234,6 +236,7 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-exec",
+ "splicefuzz-proto",
  "splicefuzz-store",
 ]
 
@@ -282,6 +285,13 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "rustix",
+ "splicefuzz-core",
+]
+
+[[package]]
+name = "splicefuzz-proto"
+version = "0.2.0"
+dependencies = [
  "splicefuzz-core",
 ]
 
@@ -373,6 +383,7 @@ version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "serde_json",
+ "splicefuzz-proto",
  "syn",
 ]
 

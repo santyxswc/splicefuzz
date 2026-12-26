@@ -6,10 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The engine can be guided by coverage. The executor of `splicefuzz fuzz` does not measure any yet, so **that command is still blind** and saves the same inputs as 0.2.0.
+The engine can be guided by coverage. A target can be compiled so that it reports its coverage. The executor of `splicefuzz fuzz` does not read it yet, so **that command is still blind** and saves the same inputs as 0.2.0.
 
 ### Added
 
+- `splicefuzz cc` and `splicefuzz c++`, which run clang with the instrumentation that reports the coverage of a target, and link a small runtime into every program. `--asan` and `--ubsan` add the sanitizers. Under the names `splicefuzz-cc` and `splicefuzz-c++` the program can be the compiler of a build system. `splicefuzz fuzz` does not read the coverage yet.
+- The runtime, in C. It counts the hits of each edge in memory of the fuzzer, so a crash loses nothing, and says how many edges a program has before its `main` runs. Without a fuzzer the program behaves as before.
+- `docs/protocol.md`, which specifies the memory that the two sides share.
+- `splicefuzz-proto`, a new `no_std` crate with the layouts of that memory, the decoders of what the target writes in it, which treat it as hostile and are fuzzed, and the source of the runtime.
+- `splicefuzz-os` has memory that is shared with a target and never seen through a reference (`shared`), and a way to run a program that the user trusts (`tool`).
+- `splicefuzz`, the library, has the function `cc`.
+- `splicefuzz doctor` says whether clang accepts the options of the coverage.
 - `splicefuzz-core` has the module `coverage`: traces of counts, the two tables of buckets, `classic` and `v5`, and the map of what was seen. Comparing counts that were not put in buckets does not compile. It is fuzzed.
 - `splicefuzz-engine` keeps the inputs that reach something new, if the executor reports coverage. It mutates them like the seeds, runs each one 5 times when it enters to find what changes between runs, and saves a finding only if it reached something new. The new port `Feedback` judges the traces, and `CoverageFeedback` is the one that ships. There are events for each entry that is added and for each calibration, and the progress and the summary have the entries, the positions seen and the stability.
 - `splicefuzz-store` writes the entries that a campaign adds to `queue/`, with their lineage, as safely as a finding.

@@ -137,6 +137,40 @@ pub enum Error {
         /// @brief The reason.
         source: DirectoryError,
     },
+    /// @brief The compiler has a name without a slash, and no directory of
+    /// `PATH` has a program with that name.
+    #[error("there is no compiler {} in PATH", Escaped::truncated(.0.as_bytes(), SHOWN))]
+    CompilerNotFound(OsString),
+    /// @brief The compiler could not be run. If it ran and failed, its exit code
+    /// is the result and not an error.
+    #[error("cannot run the compiler {}", Escaped::truncated(compiler.as_os_str().as_bytes(), SHOWN))]
+    Compiler {
+        /// @brief The compiler.
+        compiler: PathBuf,
+        /// @brief The reason.
+        source: io::Error,
+    },
+    /// @brief The private directory for the runtime, or a file in it, could not
+    /// be written.
+    #[error("cannot write {}", Escaped::truncated(path.as_os_str().as_bytes(), SHOWN))]
+    Scratch {
+        /// @brief The directory or the file.
+        path: PathBuf,
+        /// @brief The reason.
+        source: io::Error,
+    },
+    /// @brief The compiler does not compile the runtime, so nothing was linked.
+    #[error(
+        "{} did not compile the runtime of splicefuzz, and ended with {code}: it has to be clang, \
+         with the headers of the C library for the machine of the target",
+        Escaped::truncated(compiler.as_os_str().as_bytes(), SHOWN)
+    )]
+    Runtime {
+        /// @brief The compiler.
+        compiler: PathBuf,
+        /// @brief Its exit code.
+        code: u8,
+    },
 }
 
 /// @brief Explains that a directory has no usable seed.
@@ -194,7 +228,10 @@ impl Error {
                 CampaignError::Executor { source, .. } => execution_class(source),
                 _ => ErrorClass::Infrastructure,
             },
-            Self::TargetNotFound(_) => ErrorClass::Environment,
+            Self::TargetNotFound(_)
+            | Self::CompilerNotFound(_)
+            | Self::Compiler { .. }
+            | Self::Runtime { .. } => ErrorClass::Environment,
             // The path leads to something that is not there or is something
             // else, unless the system could not even look.
             Self::NotSaved(StoreError::Read {
@@ -218,6 +255,7 @@ impl Error {
             | Self::Random(_)
             | Self::Signals(_)
             | Self::Rebuild { .. }
+            | Self::Scratch { .. }
             | Self::NewFile { .. } => ErrorClass::Infrastructure,
         }
     }
@@ -281,6 +319,43 @@ mod tests {
         ];
         for (error, class) in cases {
             assert_eq!(error.class(), class, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_compiler_it_is_the_host_and_without_a_place_it_is_the_system() {
+        let source = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let compiler = || PathBuf::from("/cl\x1bang");
+        let cases = [
+            (
+                Error::CompilerNotFound("cl\x1bang".into()),
+                ErrorClass::Environment,
+            ),
+            (
+                Error::Compiler {
+                    compiler: compiler(),
+                    source: source(),
+                },
+                ErrorClass::Environment,
+            ),
+            (
+                Error::Runtime {
+                    compiler: compiler(),
+                    code: 1,
+                },
+                ErrorClass::Environment,
+            ),
+            (
+                Error::Scratch {
+                    path: compiler(),
+                    source: source(),
+                },
+                ErrorClass::Infrastructure,
+            ),
+        ];
+        for (error, class) in cases {
+            assert_eq!(error.class(), class, "{error:?}");
+            assert!(error.to_string().contains(r"cl\x1bang"), "{error}");
         }
     }
 

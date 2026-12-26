@@ -15,6 +15,11 @@ splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
 splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
 splicefuzz-store = { path = "../../crates/splicefuzz-store" }
 
+# The instrumented programs are compiled by the wrapper that a user has.
+[build-dependencies]
+splicefuzz = { path = "../../crates/splicefuzz" }
+splicefuzz-proto = { path = "../../crates/splicefuzz-proto" }
+
 [dev-dependencies]
 splicefuzz = { path = "../../crates/splicefuzz" }
 splicefuzz-contract = { path = "../contract" }

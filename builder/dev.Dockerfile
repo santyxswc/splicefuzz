@@ -22,7 +22,8 @@ RUN apt-get update \
 # the fingerprint of the key that signed the index. The repository keeps only
 # the last build of each major, so the major is what is pinned. llvm-23
 # provides llvm-ar and llvm-symbolizer; the sanitizers of this build look for
-# the second at /usr/bin/llvm-symbolizer-23.
+# the second at /usr/bin/llvm-symbolizer-23. clang-tidy-23 checks the C runtime
+# (`cargo xtask runtime`).
 # hadolint ignore=DL3008
 RUN key=/etc/apt/keyrings/apt.llvm.org.asc \
     && fingerprint=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 \
@@ -35,7 +36,8 @@ RUN key=/etc/apt/keyrings/apt.llvm.org.asc \
     && echo "deb [signed-by=$key] https://apt.llvm.org/trixie/ llvm-toolchain-trixie-23 main" \
         >/etc/apt/sources.list.d/llvm.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends clang-23 libclang-rt-23-dev lld-23 llvm-23 \
+    && apt-get install -y --no-install-recommends clang-23 clang-tidy-23 libclang-rt-23-dev lld-23 \
+        llvm-23 \
     && rm -rf /var/lib/apt/lists/*
 
 # The Windows and macOS targets are for `cargo check` of the crates that do not
