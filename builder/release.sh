@@ -22,6 +22,11 @@ umask 022
 # the version as in `itoa-1.0.19`, a space, and the reason to accept it.
 without_license=''
 
+# The other names that the command has in the archive, as links to it. Under
+# them it takes the arguments of a compiler, for a build system that only knows
+# the variables CC and CXX.
+compiler_names='splicefuzz-cc splicefuzz-c++'
+
 # Prints the usage text.
 usage() {
     cat <<'USAGE'
@@ -33,7 +38,7 @@ usage: builder/release.sh <command> [arguments]
   check-tag TAG      fail unless TAG is the version of the workspace and its
                      commit is in origin/main
   build TARGET DIR   build and package TARGET twice, compare, check the
-                     binary, and write it and its archive to DIR
+                     binary and the unpacked archive, and write both to DIR
   sbom TARGET DIR    write to DIR the bill of materials of the binary that
                      build left there
 
@@ -197,12 +202,56 @@ package() {
     name=splicefuzz-$version-$1
     mkdir -p "$4/$name/licenses"
     cp "$2" "$4/$name/splicefuzz"
+    for link in $compiler_names; do
+        ln -s splicefuzz "$4/$name/$link"
+    done
     cp LICENSE README.md "$4/$name/"
     collect_licenses "$1" "$3" "$4/$name/licenses"
     tar --create --format=ustar --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
         --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
         --directory="$4" --file="$4/$name.tar" "$name"
     gzip -n -9 <"$4/$name.tar" >"$4/$name.tar.gz"
+}
+
+# Checks that an archive can be used as a compiler once it is unpacked. The
+# arguments are the archive, the target, the binary that it should have and a
+# directory that does not exist.
+check_archive() {
+    mkdir "$4"
+    tar --extract --gzip --file="$1" --directory="$4"
+    unpacked=$4/splicefuzz-$version-$2
+    for link in $compiler_names; do
+        [ "$(readlink "$unpacked/$link")" = splicefuzz ] || die "$link is not a link to splicefuzz"
+        cmp "$3" "$unpacked/$link" || die "$link does not lead to the binary"
+    done
+    echo "release: the archive has the links $compiler_names"
+
+    case $2 in
+        "$(uname -m)"-*) ;;
+        *) return 0 ;;
+    esac
+    # This needs no compiler: echo prints the arguments that one would get.
+    for link in $compiler_names; do
+        given=$(SPLICEFUZZ_ASAN='' SPLICEFUZZ_UBSAN='' SPLICEFUZZ_CLANG=echo \
+            SPLICEFUZZ_CLANGXX=echo "$unpacked/$link" -c program.c) || die "$link failed"
+        case $given in
+            *"-fsanitize-coverage="*" -c program.c") ;;
+            *) die "$link does not add the coverage: $given" ;;
+        esac
+    done
+    echo "release: under those names it takes the arguments of a compiler"
+
+    # clang is not needed to build a release, so it can be missing.
+    if ! command -v clang >/dev/null; then
+        echo "release: no program was compiled with the archive, there is no clang"
+        return 0
+    fi
+    SPLICEFUZZ_ASAN='' SPLICEFUZZ_UBSAN='' SPLICEFUZZ_CLANG=clang "$unpacked/splicefuzz-cc" \
+        -O2 -o "$4/program" targets/roadblocks/magic-bytes.c || die "splicefuzz-cc cannot compile a program"
+    # It fails if the program does not say how many edges it has.
+    "$unpacked/splicefuzz" showmap --no-core --no-symbolize LICENSE -- "$4/program" ||
+        die "the program that splicefuzz-cc compiled has no coverage"
+    echo "release: splicefuzz-cc compiles a program that reports its coverage"
 }
 
 # Where cargo-auditable has to be. Cargo mixes the path of the program that
@@ -255,6 +304,7 @@ build() {
     cmp "$work/package-first/$archive" "$work/package-second/$archive" ||
         die "the two archives differ"
     echo "release: the two archives are identical"
+    check_archive "$work/package-first/$archive" "$target" "$first" "$work/unpacked"
     cp "$first" "$out/splicefuzz-$target"
     cp "$work/package-first/$archive" "$out/"
 }

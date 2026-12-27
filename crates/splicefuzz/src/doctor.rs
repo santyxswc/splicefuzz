@@ -389,7 +389,7 @@ fn symbolizer(path: Option<PathBuf>) -> Check {
             name,
             Status::Ok,
             path.as_os_str().as_bytes(),
-            "`repro` gives it to the sanitizer, so that reports have functions and lines.",
+            "`repro` gives it to the sanitizer and `showmap` asks it, so that both have functions and lines.",
         ),
         None => Check::new(
             name,

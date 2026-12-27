@@ -67,6 +67,8 @@ The result should be the line of that archive in `SHA256SUMS`. If only the archi
 
 One thing outside the sources takes part in the result: the path of `cargo-auditable`. Cargo mixes the path of a program that wraps the compiler into the symbol names of the crates of the workspace, so the same sources give a slightly different binary when the tool is installed somewhere else. The script refuses to build unless it is at `/usr/local/bin/cargo-auditable`, which is where the development image and the release workflow have it.
 
+From 0.3.0 on, the archive has two symbolic links, `splicefuzz-cc` and `splicefuzz-c++`. They are relative, they lead to the binary next to them, and they are in the bytes that the checksum and the signature cover. The script unpacks what it built and checks that both take the arguments of a compiler. Where there is a clang, it also compiles a program through `splicefuzz-cc` and reads its coverage.
+
 The archive also has a `licenses/` directory, with the license files of every third-party crate that takes part in building the binary. The script stops if a crate has none. The notices of the Rust standard library and of musl, which are linked in too, are not there yet.
 
 The binary carries the list of the crates it was compiled from, so tools such as `cargo audit bin` can check it for known vulnerabilities long after the release.
@@ -102,15 +104,15 @@ The advisories are checked again every week, because one can be published agains
 
 ### The dependencies in numbers
 
-`Cargo.lock` names 26 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
+`Cargo.lock` names 28 third-party crates. `cargo vet` compares them with the audits published by six organizations: Bytecode Alliance, Embark Studios, Google, ISRG, Mozilla and Zcash.
 
 | State | Crates |
 | --- | --- |
-| Fully audited | 4 (`errno`, `heck`, `quote` and `windows-link`) |
+| Fully audited | 5 (`errno`, `heck`, `quote`, `rand_core` and `windows-link`) |
 | Audited from an exempted version onward | 1 (`serde_json`) |
-| Exempted | 21 |
+| Exempted | 22 |
 
-That makes 22 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. Of the 26 crates, 16 end up in the binary, and `errno` is the only one of those that is fully audited. The other three audited crates run only during the build, or are only for Windows.
+That makes 23 exemptions in `supply-chain/config.toml`. **An exemption is not an audit:** it records that the crate was accepted without one. Of the 28 crates, 16 end up in the binary, and `errno` is the only one of those that is fully audited. The other four audited crates run only during the build or in the tests, or are only for Windows.
 
 ## Against known frameworks
 
@@ -137,7 +139,7 @@ Practices of [SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) version 1
 | PS.3 Archive and protect each release | Bill of materials and provenance kept with each release |
 | PW.4 Reuse well-secured software | Admission rules, audits, waiting period |
 | PW.6 Configure the build to improve security | `unsafe` forbidden outside one crate, overflow checks in release builds, position-independent static binary |
-| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, tests against hostile programs, and a [list of the unsafe code](unsafe.md) with its reasons |
+| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, static analysis of the C runtime, tests against hostile programs, and a [list of the unsafe code](unsafe.md) with its reasons |
 | RV.1 Identify vulnerabilities on an ongoing basis | Weekly check of advisories, [private reports](../SECURITY.md) |
 
 ### OpenSSF Scorecard
@@ -148,7 +150,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parser of sanitizer reports, the decoder of lineage records and the mutations are fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | The parsers of sanitizer reports and of the answers of the symbolizer, the decoders of lineage records and of the shared memory, the comparison of coverage and the mutations are fuzzed in CI with cargo-fuzz (`fuzz/`) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
@@ -159,7 +161,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 - **Most dependencies are unaudited.** See the numbers above.
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
-- **The compiler of the test programs is pinned by its major version only.** clang comes from the repository of the LLVM project, which keeps just the last build of each one. It takes no part in the released binary, which has no C code of its own and is linked with the linker of the Rust toolchain.
+- **The compiler of the test programs is pinned by its major version only.** clang comes from the repository of the LLVM project, which keeps just the last build of each one. It takes no part in the released binary, which is linked with the linker of the Rust toolchain. The binary carries the C runtime as source, and `splicefuzz cc` compiles it on the machine of the user, with the clang of the user.
 - **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. The first version that it will publish is 0.2.0: it refuses 0.1.0, where a crate still has a name that was abandoned. Until then, the archive on the GitHub releases page is the only published form.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.

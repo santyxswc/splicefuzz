@@ -48,7 +48,7 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 
 ## `splicefuzz cc`
 
-It runs clang with what the coverage of a target needs. `splicefuzz c++` is the same with `clang++`. Everything after `--` goes to the compiler as it is and in its order.
+It needs clang 14 or newer in `PATH`, and does not come with one. It runs clang with what the coverage of a target needs. `splicefuzz c++` is the same with `clang++`. Everything after `--` goes to the compiler as it is and in its order.
 
 ```sh
 splicefuzz cc --asan -- -O1 -o parser parser.c
@@ -63,13 +63,23 @@ The program that comes out has the [runtime of splicefuzz](protocol.md) in it. W
 
 ### In a build system
 
-Under the name `splicefuzz-cc` or `splicefuzz-c++`, the program takes every argument as one of the compiler. A link is enough:
+Under the name `splicefuzz-cc` or `splicefuzz-c++`, the program takes every argument as one of the compiler. So it can be what a build system has in `CC` and `CXX`:
 
 ```sh
-ln -s "$(command -v splicefuzz)" ~/.local/bin/splicefuzz-cc
-ln -s "$(command -v splicefuzz)" ~/.local/bin/splicefuzz-c++
+CC=splicefuzz-cc CXX=splicefuzz-c++ ./configure
 SPLICEFUZZ_ASAN=1 make CC=splicefuzz-cc CXX=splicefuzz-c++
 ```
+
+If the names are not in `PATH`, an absolute path does the same, as in `CC=/opt/splicefuzz/splicefuzz-cc`.
+
+**Where the names come from.** From 0.3.0 on, the archive of a [release](../README.md#install-and-verify) has both next to `splicefuzz`, as relative links to it. Keep the three together, or link to them from somewhere else. `cargo install` gives one program, `splicefuzz`, and the names are made by hand, in its directory:
+
+```sh
+ln -s splicefuzz ~/.cargo/bin/splicefuzz-cc
+ln -s splicefuzz ~/.cargo/bin/splicefuzz-c++
+```
+
+Any other link with one of the two names works too.
 
 | Variable | Meaning |
 | --- | --- |
@@ -167,11 +177,12 @@ There is one warning if the target loaded an instrumented library after its star
 
 ### Example
 
-The program is [`testing/programs/planted-overflow.c`](../testing/programs/planted-overflow.c), which copies a line of any length into a block of 16 bytes. It is so simple that it needs no coverage, and it is compiled without `splicefuzz cc`, so the campaign is blind. In `target/seeds` there is a file `a` with the word `hello`, and a directory `old`.
+The program is [`testing/programs/planted-overflow.c`](../testing/programs/planted-overflow.c), which copies a line of any length into a block of 16 bytes. It is so simple that it needs no coverage, and it is compiled without `splicefuzz cc`, so the campaign is blind. The directory of seeds has a file `a` with the word `hello`, and a directory `old`.
 
 ```sh
+./dev.sh sh -c 'mkdir -p target/greetings/old && echo hello > target/greetings/a'
 ./dev.sh clang -g -fsanitize=address testing/programs/planted-overflow.c -o target/planted-overflow
-./dev.sh cargo run --quiet --package splicefuzz-cli -- fuzz --blind -i target/seeds -o target/campaign \
+./dev.sh cargo run --quiet --package splicefuzz-cli -- fuzz --blind -i target/greetings -o target/campaign \
     --seed 7 --budget 2000x --deterministic --max-findings 4 -- target/planted-overflow @@
 ```
 
@@ -317,8 +328,7 @@ It runs a target once on an input, and lists the edges that the input reached. T
 `INPUT`, `TARGET`, `@@`, the standard input, the environment, the core dumps and what is printed are as in [`repro`](#splicefuzz-repro), and so are `--timeout`, `--max-len`, `--env`, `--no-core` and `--format`. `--max-edges` is as in [`fuzz`](#splicefuzz-fuzz). `--no-symbolize` leaves out the names.
 
 ```sh
-mkdir -p target/roadblock
-printf BOXX > target/roadblock/word
+./dev.sh sh -c 'mkdir -p target/roadblock && printf BOXX > target/roadblock/word'
 ./dev.sh cargo run --quiet --package splicefuzz-cli -- cc -- \
     -O2 -o target/roadblock/magic-bytes targets/roadblocks/magic-bytes.c
 ./dev.sh cargo run --quiet --package splicefuzz-cli -- showmap target/roadblock/word -- target/roadblock/magic-bytes
@@ -433,44 +443,44 @@ The program is [`testing/programs/heap-overflow.c`](../testing/programs/heap-ove
 
 ```sh
 ./dev.sh clang -g -fsanitize=address testing/programs/heap-overflow.c -o target/heap-overflow
-./dev.sh cargo run --quiet --package splicefuzz-cli -- repro --no-core README.md -- target/heap-overflow
+./dev.sh cargo run --quiet --package splicefuzz-cli -- repro --no-core LICENSE -- target/heap-overflow
 ```
 
 The output, without the memory map at the end of the report:
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    22.4 ms
-input      README.md (6670 bytes)
+elapsed    22.2 ms
+input      LICENSE (11358 bytes)
 target     /work/target/heap-overflow
 report     AddressSanitizer: heap-buffer-overflow
-access     write of 1 byte at 0x7bd1527e0020
+access     write of 1 byte at 0x7b3b421e0020
 stack
   #0   main /work/testing/programs/heap-overflow.c:18:22
   #1   /lib/x86_64-linux-gnu/libc.so.6+0x29ca7
   #2   __libc_start_main /lib/x86_64-linux-gnu/libc.so.6+0x29d64
   #3   _start /work/target/heap-overflow+0x2d350
-standard error: 2631 bytes
+standard error: 2633 bytes
   | =================================================================
-  | ==14==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7bd1527e0020 at pc 0x55be948c8728 bp 0x7ffde6be8850 sp 0x7ffde6be8848
-  | WRITE of size 1 at 0x7bd1527e0020 thread T0
-  |     #0 0x55be948c8727 in main /work/testing/programs/heap-overflow.c:18:22
-  |     #1 0x7fb153577ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
-  |     #2 0x7fb153577d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
-  |     #3 0x55be947d5350 in _start (/work/target/heap-overflow+0x2d350) (BuildId: 0f7a78c7e868e464cf91ab2eed6416e614a32462)
+  | ==397==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7b3b421e0020 at pc 0x563b3e879728 bp 0x7fff6a0b7cc0 sp 0x7fff6a0b7cb8
+  | WRITE of size 1 at 0x7b3b421e0020 thread T0
+  |     #0 0x563b3e879727 in main /work/testing/programs/heap-overflow.c:18:22
+  |     #1 0x7f1b42f9bca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+  |     #2 0x7f1b42f9bd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+  |     #3 0x563b3e786350 in _start (/work/target/heap-overflow+0x2d350) (BuildId: 0f7a78c7e868e464cf91ab2eed6416e614a32462)
   |
-  | 0x7bd1527e0020 is located 0 bytes after 16-byte region [0x7bd1527e0010,0x7bd1527e0020)
+  | 0x7b3b421e0020 is located 0 bytes after 16-byte region [0x7b3b421e0010,0x7b3b421e0020)
   | allocated by thread T0 here:
-  |     #0 0x55be948854d8 in malloc (/work/target/heap-overflow+0xdd4d8) (BuildId: 0f7a78c7e868e464cf91ab2eed6416e614a32462)
-  |     #1 0x55be948c86cf in main /work/testing/programs/heap-overflow.c:14:28
-  |     #2 0x7fb153577ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+  |     #0 0x563b3e8364d8 in malloc (/work/target/heap-overflow+0xdd4d8) (BuildId: 0f7a78c7e868e464cf91ab2eed6416e614a32462)
+  |     #1 0x563b3e8796cf in main /work/testing/programs/heap-overflow.c:14:28
+  |     #2 0x7f1b42f9bca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
   |
   | SUMMARY: AddressSanitizer: heap-buffer-overflow /work/testing/programs/heap-overflow.c:18:22 in main
 ```
 
 ### JSON
 
-With `--format json` the output is one object. This is the same run, with only the first frame of the first stack and the beginning of `diagnostics.text`:
+With `--format json` the output is one object. This is another run of the same command, with only the first frame of the first stack and the beginning of `diagnostics.text`:
 
 ```json
 {
@@ -482,24 +492,24 @@ With `--format json` the output is one object. This is the same run, with only t
   },
   "finding": true,
   "contradictory": false,
-  "elapsed_us": 24608,
+  "elapsed_us": 21665,
   "input": {
-    "path": "README.md",
-    "size": 6670
+    "path": "LICENSE",
+    "size": 11358
   },
   "target": "/work/target/heap-overflow",
-  "pid": 14,
+  "pid": 406,
   "cleanup_complete": true,
   "sanitizer": {
     "status": "asan",
     "report": {
-      "pid": 14,
+      "pid": 406,
       "reports_seen": 1,
       "kind": "heap-buffer-overflow",
       "access": "write",
       "access_size": 1,
-      "address": "0x7c19e71e0020",
-      "pc": "0x55c9c8518728",
+      "address": "0x7c0c519e0020",
+      "pc": "0x55651cdac728",
       "thread": 0,
       "hints": {
         "address_in_zero_page": false,
@@ -513,7 +523,7 @@ With `--format json` the output is one object. This is the same run, with only t
           "frames": [
             {
               "index": 0,
-              "pc": "0x55c9c8518727",
+              "pc": "0x55651cdac727",
               "function": "main",
               "file": "/work/testing/programs/heap-overflow.c",
               "line": 18,
@@ -540,7 +550,7 @@ With `--format json` the output is one object. This is the same run, with only t
   },
   "warnings": [],
   "diagnostics": {
-    "size": 2631,
+    "size": 2633,
     "near_limit": false,
     "text": "============================================================..."
   }
@@ -603,7 +613,7 @@ ok       asan_runtime: /usr/lib/llvm-23/lib/clang/23/lib/linux/libclang_rt.asan-
 ok       ubsan_runtime: /usr/lib/llvm-23/lib/clang/23/lib/linux/libclang_rt.ubsan_standalone-x86_64.a
          A target cannot be linked with -fsanitize=undefined without it.
 ok       llvm_symbolizer: /usr/lib/llvm-23/bin/llvm-symbolizer
-         `repro` gives it to the sanitizer, so that reports have functions and lines.
+         `repro` gives it to the sanitizer and `showmap` asks it, so that both have functions and lines.
 ```
 
 With `--format json` there is an object for each check, always the same ones in the same order. This is the first:

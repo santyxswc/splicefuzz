@@ -99,7 +99,7 @@ Another job compiles and fuzzes a target with clang 14, the oldest supported one
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
 
-A change in `builder/release.sh`, or in the code that starts processes, is also tried on the static binary that a release publishes. The variable makes the tests of the command use it:
+A change in `builder/release.sh`, or in the code that starts processes, is also tried on the static binary that a release publishes. The build also checks that the unpacked archive works as a compiler. The variable makes the tests of the command use the binary:
 
 ```sh
 ./dev.sh env SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)" \

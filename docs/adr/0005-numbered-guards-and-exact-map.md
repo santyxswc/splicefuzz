@@ -94,3 +94,14 @@ A fixed map of 64 KiB remains available as an option, only so that the ablation 
 * S. Gan et al., "CollAFL: Path Sensitive Fuzzing", IEEE Symposium on Security and Privacy, 2018.
 * `memfd_create(2)` and `fcntl(2)`, "File Sealing", in the Linux manual pages.
 * [ADR 0009](0009-target-is-hostile.md), on why the fuzzer judges a copy of the map.
+
+## Notes
+
+**Note of 0.3.0 (2026-12-26).** The protocol is specified in [`protocol.md`](../protocol.md). It settles what this record left open:
+
+* **The greeting has no channel.** The fuzzer starts the target with a region that has only a header, of 4096 bytes. The runtime writes in it how many guards there are, and ends the process before `main`. No message is needed. The constructors of the libraries of the target have already run by then.
+* **One byte for each guard, and the exact size.** The region has the header, position 0 and one position for each guard. It is not rounded up to a power of two. The default maximum is 1048576 guards.
+* **The table of addresses is a second region.** Only `showmap` asks for it, with a second greeting, so a campaign does not pay for it.
+* **The region is replaced if a process of the target could not be ended**, because that process could still write in it.
+
+The fixed map of 64 KiB for the ablation does not exist yet.

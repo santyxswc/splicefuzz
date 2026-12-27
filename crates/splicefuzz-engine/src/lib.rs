@@ -76,3 +76,8 @@ pub use policy::FindingCounts;
 pub use repro::{ReportOutcome, Reproduction, repro};
 pub use scheduler::{Scheduler, Uniform};
 pub use showmap::{Place, Reached, Shown, Symbolizer, showmap};
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

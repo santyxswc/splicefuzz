@@ -76,3 +76,11 @@ The runtime will be compiled with `-Wall -Wextra -Wconversion -Werror`, checked 
 
 * [ADR 0004](0004-instrumentation-with-stock-clang.md), on the callbacks the runtime implements.
 * `signal-safety(7)` in the Linux manual pages.
+
+## Notes
+
+**Note of 0.3.0 (2026-12-26).** The runtime numbers the edges, counts them and answers the greeting. It does not fork for each input, has no persistent loop, provides no `main` for `LLVMFuzzerTestOneInput` and records no comparisons yet.
+
+* The source is in the crate `splicefuzz-proto`, next to the layouts that it shares with the fuzzer, so that it is in the package that is published. The generated header has the layouts of the shared memory, because there are no messages yet.
+* `splicefuzz cc` compiles it each time that it links a program. Of the flags of the user, it only takes the ones that choose the machine or say where its files are.
+* CI covers the oldest supported clang, which is 14, with one target. The strict warnings, the analyzer and all the tests are for clang 23.

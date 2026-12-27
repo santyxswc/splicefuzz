@@ -25,3 +25,8 @@ pub use coverage::{CoverageMode, GreetingError, TargetGuards};
 pub use fork_exec::{Arg, ExecError, ForkExec, SanitizerPolicy, Settings, Step, TargetCommand};
 pub use splicefuzz_os::spawn::{CoreDumps, Protection, SpawnError, Sweep};
 pub use symbolizer::{LlvmSymbolizer, SymbolizerError};
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

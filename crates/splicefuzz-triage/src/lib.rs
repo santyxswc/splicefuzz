@@ -77,3 +77,8 @@ pub use error::{HeaderPart, LimitKind, ParseError};
 pub use limits::Limits;
 pub use symbols::{Symbol, SymbolsError, parse_symbols};
 pub use text::Text;
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

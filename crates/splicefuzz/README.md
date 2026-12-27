@@ -1,13 +1,15 @@
 # splicefuzz
 
-The library behind the [`splicefuzz`](https://github.com/santyxswc/splicefuzz) command, a coverage-guided fuzzer for C and C++ programs that is being written from scratch. It works on Linux only.
+The library behind the [`splicefuzz`](https://github.com/santyxswc/splicefuzz) command, a coverage-guided fuzzer for C and C++ programs. It works on Linux only.
 
-**The fuzzer is blind for now.** It does not look at the coverage of the target yet, so it only finds bugs that are close to the seeds. What it does have is that a campaign can be repeated from its seed, and each input it saves can be rebuilt.
+The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled. With `CoverageMode::Off` it is blind: it takes any program, and only finds the bugs that are close to the seeds. A campaign can be repeated from its seed, and each input it saves can be rebuilt.
 
 | Function | What it does |
 | --- | --- |
-| `fuzz` | Runs a target on random changes of the seeds, and saves the inputs that make it crash or hang |
-| `lineage` | Rebuilds one of those inputs from its seed, and compares it with the stored file |
+| `cc` | Compiles a target with clang and the instrumentation that reports its coverage, and links the runtime |
+| `fuzz` | Runs a target on random changes of the seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang |
+| `showmap` | Runs a target once on an input, and lists the edges that it reached, with function, file and line |
+| `lineage` | Rebuilds a saved input from its seed, and compares it with the stored file |
 | `repro` | Runs a target once on an input, says how it ended and reads the AddressSanitizer report it left |
 | `doctor` | Says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers |
 
@@ -32,5 +34,5 @@ The results implement `serde::Serialize` and serialize to the objects that [the 
 ## Before using it
 
 * **The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Run only programs you trust, or do it in a disposable machine.
-* **Do not start other processes from the same one.** `fuzz`, `repro` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start.
-* **A report is text that the target wrote.** It can be forged. Only the verdict comes from the operating system.
+* **Do not start other processes from the same one.** `fuzz`, `showmap`, `repro` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start. `cc` starts a compiler, so do not call it from that process either.
+* **A report is text that the target wrote.** It can be forged. Only the verdict comes from the operating system. The coverage is what the target says too.

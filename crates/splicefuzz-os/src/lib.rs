@@ -43,3 +43,8 @@ pub mod shared;
 pub mod signal;
 pub mod spawn;
 pub mod tool;
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

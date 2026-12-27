@@ -1,6 +1,6 @@
 # splicefuzz-mutators
 
-The mutators of [splicefuzz](https://github.com/santyxswc/splicefuzz), a coverage-guided fuzzer for C and C++ programs that is being written from scratch: how a new input is made out of an existing one.
+The mutators of [splicefuzz](https://github.com/santyxswc/splicefuzz), a coverage-guided fuzzer for C and C++ programs: how a new input is made out of an existing one.
 
 There is one so far, `Havoc`. It performs a random number of small random operations on an input (flip a bit, add to an integer, delete, copy or insert a block) and records each operation it performed. The record is data: applied to the original input, it gives the mutated bytes again. That is how splicefuzz rebuilds a saved input from the seed it descends from.
 
