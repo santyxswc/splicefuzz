@@ -18,6 +18,7 @@
 
 mod campaign;
 mod cc;
+mod cmin;
 mod doctor;
 mod endings;
 mod executors;

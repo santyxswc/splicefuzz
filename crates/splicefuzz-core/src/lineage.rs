@@ -33,6 +33,7 @@
 //!
 //! operation      = flip-bit / xor-byte / set-byte / add / set / delete
 //!                / insert-copy / insert-run / overwrite-copy / overwrite-run
+//!                / insert-bytes / overwrite-bytes
 //! flip-bit       = %s"flip-bit" SP offset SP bit
 //! xor-byte       = %s"xor-byte" SP offset SP byte        ; not 00
 //! set-byte       = %s"set-byte" SP offset SP byte
@@ -43,6 +44,8 @@
 //! insert-run     = %s"insert-run" SP offset SP length SP byte
 //! overwrite-copy = %s"overwrite-copy" SP offset SP source SP length
 //! overwrite-run  = %s"overwrite-run" SP offset SP length SP byte
+//! insert-bytes   = %s"insert-bytes" SP offset SP 1*byte
+//! overwrite-bytes = %s"overwrite-bytes" SP offset SP 1*byte
 //!
 //! offset         = u32
 //! source         = u32
@@ -56,11 +59,21 @@
 //! ```
 //!
 //! What each operation does is documented in [`MutationOp`], whose variants have
-//! the same names. One that is displayed gives its line, without the end.
+//! the same names. One that is displayed gives its line, without the end, which
+//! can be long: [`MutationOp::shown`] is the form for a person.
+//!
+//! The last two carry bytes that are not in the parent. The record has no length
+//! for them, because the line says it, so there is no number to believe before the
+//! bytes are there. An input that was joined from two is a `delete` of the end of
+//! its parent and an `insert-bytes` with the end of the other one. The record has
+//! one parent and does not name the other entry: whoever rebuilds the input does
+//! not need it, and a second name would look like a second thing to keep.
 //!
 //! **How it grows.** A new operation is a new word, and an older decoder refuses
 //! it by name. The meaning of a word never changes. The number of the version
 //! only changes if a record of version 1 could no longer be read as it is.
+//! `insert-bytes` and `overwrite-bytes` came with splicefuzz 0.5.0. An earlier one
+//! says `unknown operation` and the number of the line.
 //!
 //! @example
 //!
@@ -90,6 +103,7 @@
 mod decode;
 mod encode;
 mod error;
+mod shown;
 
 use alloc::vec::Vec;
 
@@ -98,6 +112,7 @@ use crate::mutation::MutationOp;
 pub use decode::decode;
 pub use encode::encode;
 pub use error::{DecodeError, Field, LineError};
+pub use shown::ShownOp;
 
 /// @brief First word of a record, with the space before the version.
 const MAGIC: &str = "splicefuzz-lineage ";
@@ -153,6 +168,9 @@ pub enum Lineage {
 /// @note [`encode`] has no limits. Whoever writes records and wants to read them
 /// with these has to bound the operations of each input.
 ///
+/// @note The default values leave room for tokens and none for a whole input.
+/// [`Limits::carrying`] adds it.
+///
 /// @example
 ///
 /// ```
@@ -167,10 +185,42 @@ pub struct Limits {
     /// `max_operations` lines of the longest operation.
     pub max_record_len: usize,
     /// @brief Bytes of a line, without its end. 128 by default. The longest
-    /// operation of this version takes 47.
+    /// operation that carries no bytes takes 47, and one that carries 50 fits.
     pub max_line_len: usize,
     /// @brief Operations of the list. 4096 by default.
     pub max_operations: usize,
+}
+
+impl Limits {
+    /// @brief Adds the room that carried bytes take.
+    ///
+    /// Each byte is two digits. A line may then carry as many bytes as given, and
+    /// the whole record as many more than before.
+    ///
+    /// @param bytes How many, such as the maximum length of an input.
+    ///
+    /// @return The new limits.
+    ///
+    /// @example
+    ///
+    /// ```
+    /// use splicefuzz_core::lineage::Limits;
+    ///
+    /// let limits = Limits::default().carrying(1000);
+    /// assert_eq!(limits.max_line_len, 128 + 2000);
+    /// assert_eq!(limits.max_record_len, (1 << 18) + 2000);
+    /// ```
+    #[must_use]
+    pub fn carrying(self, bytes: u32) -> Self {
+        let digits = usize::try_from(bytes)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(2);
+        Self {
+            max_record_len: self.max_record_len.saturating_add(digits),
+            max_line_len: self.max_line_len.saturating_add(digits),
+            max_operations: self.max_operations,
+        }
+    }
 }
 
 impl Default for Limits {

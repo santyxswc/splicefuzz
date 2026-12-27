@@ -76,6 +76,10 @@ argument @@
 
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number, so the records of an input form a **chain** that ends in a seed: a finding can come from entry 40, that one from entry 12, and that one from the seed 3. A reader refuses a record that names a later entry or the entry itself, a parent that is not there, and a finding that ends the chain itself. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
+Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `overwrite-bytes`. They exist since 0.5.0, for the words of a dictionary and for the end of another input. The record names one parent and not where those bytes came from, because rebuilding does not need it. **No campaign writes them yet**: `fuzz` uses neither a dictionary nor splicing in this version, so its records are those of 0.4.0. The library `splicefuzz-store` writes them if it is given them.
+
+**The number in `format` stays 1, and so does the one in the first line of a record.** Everything that 0.4.0 wrote is read as before. The other way round, `splicefuzz lineage` of 0.4.0 refuses a record with one of these operations and says `unknown operation` with the number of the line, with the exit code 4. It rebuilds the other inputs of the directory. It never gives wrong bytes, and that is what the number is for.
+
 **`splicefuzz/diagnostics/`** has the start of what the target wrote on its standard error, up to a limit that is 1 MiB by default. It is what the new process wrote that confirmed the finding. For a crash that was not reproduced, it is what the process that died had written since its last input came. The target controls these bytes: they can have escape sequences for the terminal.
 
 ## The log
@@ -136,7 +140,7 @@ The file system has to support renaming without replacing (`RENAME_NOREPLACE`). 
 
 A directory can have been edited, or come from somebody else, so nothing in it is trusted. Only regular files are read, without following links and up to a limit. A lineage record is decoded strictly.
 
-The limits are not part of the format. The library reads inputs of up to 1 MiB by default, and a larger limit gives the same bytes: the limit only says when an operation is refused, and none of the recorded ones was. `splicefuzz lineage` reads with 256 MiB, which is the most that `--max-len` accepts.
+The limits are not part of the format. The library reads inputs of up to 1 MiB by default, and a larger limit gives the same bytes: the limit only says when an operation is refused, and none of the recorded ones was. A record can have 256 KiB, and two bytes more for each byte that an input can have, because an operation can carry a whole input. `splicefuzz lineage` reads with 256 MiB, which is the most that `--max-len` accepts.
 
 **Rebuilding** an input follows its parents to a seed, and performs the operations from there. After each step the result is compared with the stored file, and the first difference is an error that names the input. This shows that the record and the files agree. It does not show that the seed is the original one: whoever changes a seed and everything that was made from it is not noticed.
 

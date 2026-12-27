@@ -34,6 +34,7 @@
 
 mod args;
 mod cc;
+mod cmin;
 mod doctor;
 mod exit;
 mod fuzz;
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
             Command::Lineage(options) => lineage::run(&options),
             Command::Repro(options) => repro::run(options),
             Command::Showmap(options) => showmap::run(options),
+            Command::Cmin(options) => cmin::run(options),
             Command::Doctor(options) => doctor::run(&options),
         },
         Err(error) => explain(&error),

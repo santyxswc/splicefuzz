@@ -16,7 +16,10 @@
 use alloc::vec::Vec;
 use core::num::{NonZeroI8, NonZeroU8, NonZeroU32};
 
-use splicefuzz_core::mutation::{Bit, IntegerLayout, IntegerValue, MutationOp, apply};
+use splicefuzz_core::dictionary::Dictionary;
+use splicefuzz_core::mutation::{
+    Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply,
+};
 use splicefuzz_core::rng::Rng;
 use splicefuzz_engine::Mutator;
 
@@ -70,6 +73,10 @@ impl Default for HavocConfig {
 /// is at that moment. An empty input can only grow, one at the maximum length
 /// cannot grow, and none becomes empty.
 ///
+/// With a dictionary two more operations are possible: writing a random token
+/// over a random place, and inserting one. Without it, or with one that has no
+/// token, every draw is the same as before there were dictionaries.
+///
 /// @note The same generator and input give the same result in one version of
 /// the crate. Another version can have other operations or weights. What it
 /// produced can still be rebuilt, from the operations and not from the seed.
@@ -77,6 +84,8 @@ impl Default for HavocConfig {
 pub struct Havoc {
     /// @brief The bounds.
     config: HavocConfig,
+    /// @brief The words that it can write, if there are some.
+    dictionary: Option<Dictionary>,
 }
 
 /// @brief What an operation does, before its parameters are drawn.
@@ -102,6 +111,10 @@ enum Kind {
     OverwriteCopy,
     /// @brief [`MutationOp::OverwriteRun`].
     OverwriteRun,
+    /// @brief [`MutationOp::OverwriteBytes`] with a token.
+    OverwriteToken,
+    /// @brief [`MutationOp::InsertBytes`] with a token.
+    InsertToken,
 }
 
 /// @brief How often each operation is chosen, relative to the others that are
@@ -113,9 +126,12 @@ enum Kind {
 /// * Removing weighs as much as the two ways of inserting together, so a stack
 ///   makes an input neither longer nor shorter on average, away from the limits.
 /// * Runs of one byte get the least: they erase what was there.
+/// * The two of a dictionary have 4 more together, one operation of six. They are
+///   the last ones and are not possible without tokens, so they change nothing
+///   for who has none.
 ///
 /// No measurement stands behind the numbers yet.
-const WEIGHTS: [(Kind, u32); 10] = [
+const WEIGHTS: [(Kind, u32); 12] = [
     (Kind::FlipBit, 3),
     (Kind::XorByte, 2),
     (Kind::SetByte, 1),
@@ -126,6 +142,8 @@ const WEIGHTS: [(Kind, u32); 10] = [
     (Kind::InsertRun, 1),
     (Kind::OverwriteCopy, 1),
     (Kind::OverwriteRun, 1),
+    (Kind::OverwriteToken, 2),
+    (Kind::InsertToken, 2),
 ];
 
 /// @brief Largest number that is added to an integer or subtracted from it.
@@ -145,7 +163,55 @@ impl Havoc {
     /// @return The mutator. It keeps nothing from one call to the next.
     #[must_use]
     pub const fn new(config: HavocConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            dictionary: None,
+        }
+    }
+
+    /// @brief Creates the mutator with words to write.
+    ///
+    /// @param config Its bounds.
+    ///
+    /// @param dictionary The words.
+    ///
+    /// @return The mutator.
+    ///
+    /// @example
+    ///
+    /// ```
+    /// use splicefuzz_core::dictionary::{DictionaryLimits, parse};
+    /// use splicefuzz_core::rng::Rng;
+    /// use splicefuzz_engine::Mutator as _;
+    /// use splicefuzz_mutators::{Havoc, HavocConfig};
+    ///
+    /// let dictionary = parse(b"\"Content-Length\"", 0, &DictionaryLimits::default())?;
+    /// let mut havoc = Havoc::with_dictionary(HavocConfig::default(), dictionary);
+    /// let mut rng = Rng::from_seed(1);
+    /// let found = (0..100).any(|_| {
+    ///     let mut input = b"GET /".to_vec();
+    ///     havoc.mutate(&mut input, &mut rng, &mut Vec::new());
+    ///     input.windows(14).any(|bytes| bytes == b"Content-Length")
+    /// });
+    /// assert!(found);
+    /// # Ok::<(), splicefuzz_core::dictionary::DictionaryError>(())
+    /// ```
+    #[must_use]
+    pub const fn with_dictionary(config: HavocConfig, dictionary: Dictionary) -> Self {
+        Self {
+            config,
+            dictionary: Some(dictionary),
+        }
+    }
+
+    /// @brief Gives the tokens that fit somewhere.
+    ///
+    /// @param len How many bytes there are for one.
+    ///
+    /// @return The tokens. There are none without a dictionary.
+    fn tokens(&self, len: u32) -> &[CarriedBytes] {
+        let dictionary = self.dictionary.as_ref();
+        dictionary.map_or(&[], |dictionary| dictionary.fitting(len))
     }
 
     /// @brief Tells whether an operation is possible.
@@ -155,7 +221,7 @@ impl Havoc {
     /// @param len Length of the input.
     ///
     /// @return Whether there are parameters with which it is accepted.
-    const fn is_possible(&self, kind: Kind, len: u32) -> bool {
+    fn is_possible(&self, kind: Kind, len: u32) -> bool {
         match kind {
             Kind::FlipBit
             | Kind::XorByte
@@ -167,6 +233,10 @@ impl Havoc {
             Kind::Delete | Kind::OverwriteCopy => len > 1,
             Kind::InsertCopy => len > 0 && len < self.config.max_len,
             Kind::InsertRun => len < self.config.max_len,
+            Kind::OverwriteToken => !self.tokens(len).is_empty(),
+            Kind::InsertToken => !self
+                .tokens(self.config.max_len.saturating_sub(len))
+                .is_empty(),
         }
     }
 
@@ -276,6 +346,17 @@ impl Havoc {
                     value: filler(rng, input),
                 }
             }
+            Kind::OverwriteToken => {
+                let bytes = token(rng, self.tokens(len))?;
+                MutationOp::OverwriteBytes {
+                    offset: position(rng, len, bytes.len().get())?,
+                    bytes,
+                }
+            }
+            Kind::InsertToken => MutationOp::InsertBytes {
+                bytes: token(rng, self.tokens(self.config.max_len.checked_sub(len)?))?,
+                offset: position(rng, len, 0)?,
+            },
         })
     }
 
@@ -354,6 +435,18 @@ fn power_of_two(rng: &mut Rng, limit: NonZeroU32) -> NonZeroU32 {
 fn position(rng: &mut Rng, len: u32, width: u32) -> Option<u32> {
     let last = len.checked_sub(width)?;
     Some(rng.below_u32(NonZeroU32::MIN.saturating_add(last)))
+}
+
+/// @brief Draws a token, each with the same probability.
+///
+/// @param rng The generator.
+///
+/// @param tokens The ones that fit.
+///
+/// @return The token, or `None` if there are none.
+fn token(rng: &mut Rng, tokens: &[CarriedBytes]) -> Option<CarriedBytes> {
+    let count = tokens.len().try_into().ok()?;
+    tokens.get(rng.index(count)).cloned()
 }
 
 /// @brief Draws a layout among those that fit in the input.

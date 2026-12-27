@@ -13,7 +13,7 @@ use alloc::string::{String, ToString as _};
 use core::fmt;
 
 use super::{Lineage, MAGIC, VERSION};
-use crate::mutation::{IntegerLayout, IntegerValue, MutationOp};
+use crate::mutation::{CarriedBytes, IntegerLayout, IntegerValue, MutationOp};
 
 /// @brief Writes the record of a lineage.
 ///
@@ -52,6 +52,9 @@ impl fmt::Display for Record<'_> {
 impl fmt::Display for MutationOp {
     /// @brief Writes the operation as in a record: its word and its parameters,
     /// without the end of the line. It is printable ASCII.
+    ///
+    /// @note It has all the bytes that the operation carries.
+    /// [`MutationOp::shown`] cuts them.
     ///
     /// @param f Destination.
     ///
@@ -93,8 +96,30 @@ impl fmt::Display for MutationOp {
             MutationOp::OverwriteRun { offset, len, value } => {
                 write!(f, "overwrite-run {offset} {len} {value:02x}")
             }
+            MutationOp::InsertBytes { offset, ref bytes } => {
+                write!(f, "insert-bytes {offset} ")?;
+                hexadecimal(bytes, f)
+            }
+            MutationOp::OverwriteBytes { offset, ref bytes } => {
+                write!(f, "overwrite-bytes {offset} ")?;
+                hexadecimal(bytes, f)
+            }
         }
     }
+}
+
+/// @brief Writes carried bytes, two digits for each one.
+///
+/// @param bytes The bytes.
+///
+/// @param f Destination.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The destination did not accept them.
+fn hexadecimal(bytes: &CarriedBytes, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let mut bytes = bytes.as_slice().iter();
+    bytes.try_for_each(|byte| write!(f, "{byte:02x}"))
 }
 
 /// @brief Gives the word of a layout. The decoder looks it up here too.

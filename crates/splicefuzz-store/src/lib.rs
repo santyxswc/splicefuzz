@@ -10,6 +10,8 @@
 //! @brief The files of a campaign: the seeds it reads and the directory it writes.
 //!
 //! * [`load_seeds`] reads a directory that somebody else may have written.
+//! * [`load_dictionary`] reads a dictionary with the same care.
+//! * [`CorpusDirectory`] writes a directory that has inputs and nothing else.
 //! * [`Campaign`] creates the output directory and writes in it. The engine
 //!   stores its findings through it, as a
 //!   [`FindingSink`](splicefuzz_engine::FindingSink).
@@ -63,12 +65,16 @@
 //! ```
 
 mod campaign;
+mod corpus;
+mod dictionary;
 mod error;
 mod layout;
 mod output;
 mod seeds;
 
 pub use campaign::{Campaign, Queue};
+pub use corpus::{CorpusDirectory, CorpusError, is_plain};
+pub use dictionary::{DictionaryLoadError, load_dictionary};
 pub use error::StoreError;
 pub use layout::{SavedInput, StoredFile};
 pub use output::{OutputDirectory, Rebuilt, Step, StoreLimits};

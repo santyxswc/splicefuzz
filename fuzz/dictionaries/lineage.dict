@@ -13,10 +13,17 @@ set_byte="\x0aset-byte "
 add="\x0aadd "
 set="\x0aset "
 delete="\x0adelete "
+insert_bytes="\x0ainsert-bytes "
 insert_copy="\x0ainsert-copy "
 insert_run="\x0ainsert-run "
+overwrite_bytes="\x0aoverwrite-bytes "
 overwrite_copy="\x0aoverwrite-copy "
 overwrite_run="\x0aoverwrite-run "
+
+# Carried bytes, and digits that are not valid
+carried=" 00ff"
+upper=" FF"
+odd=" 0"
 
 # Layouts
 u8="u8 "

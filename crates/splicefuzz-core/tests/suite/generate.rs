@@ -12,7 +12,7 @@
 use std::num::{NonZeroI8, NonZeroU8, NonZeroU32};
 
 use splicefuzz_core::lineage::{EntryId, Lineage};
-use splicefuzz_core::mutation::{Bit, IntegerLayout, IntegerValue, MutationOp};
+use splicefuzz_core::mutation::{Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp};
 use splicefuzz_core::rng::Rng;
 
 /// @brief Draws a number. Half of them are small, and the others can be any,
@@ -42,7 +42,7 @@ pub fn operation(rng: &mut Rng) -> MutationOp {
     let [value, high, choice, ..] = rng.next_u64().to_le_bytes();
     let wide = number(rng);
     let narrow = u16::from_le_bytes([value, high]);
-    match rng.next_u64() % 10 {
+    match rng.next_u64() % 12 {
         0 => MutationOp::FlipBit {
             offset,
             bit: Bit::new(value % 8).unwrap(),
@@ -79,7 +79,18 @@ pub fn operation(rng: &mut Rng) -> MutationOp {
             source,
             len,
         },
-        _ => MutationOp::OverwriteRun { offset, len, value },
+        9 => MutationOp::OverwriteRun { offset, len, value },
+        kind => {
+            // At most what fits in a line with the default limits.
+            let mut bytes = vec![value; 1 + usize::from(choice % 50)];
+            rng.fill(&mut bytes);
+            let bytes = CarriedBytes::new(bytes).unwrap();
+            if kind == 10 {
+                MutationOp::InsertBytes { offset, bytes }
+            } else {
+                MutationOp::OverwriteBytes { offset, bytes }
+            }
+        }
     }
 }
 

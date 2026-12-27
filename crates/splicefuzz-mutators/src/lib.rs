@@ -14,7 +14,17 @@
 //! parameters. What an operation does to the bytes is decided by
 //! [`apply`](splicefuzz_core::mutation::apply), and by nothing here.
 //!
-//! * [`Havoc`]: a random number of random operations, one after another.
+//! * [`Havoc`]: a random number of random operations, one after another. It can be
+//!   given a dictionary.
+//!
+//! The other two are pieces of a campaign and not mutators, because each needs
+//! something that the port does not give:
+//!
+//! * [`splice()`]: joins the start of an input and the end of another one.
+//! * [`walk`]: every small change of a kind, one at a time and none at random.
+//!
+//! The campaigns of this version use [`Havoc`] without a dictionary, and neither
+//! of the other two.
 //!
 //! @example
 //!
@@ -54,10 +64,13 @@ extern crate alloc;
 
 mod boundary;
 mod havoc;
+mod splice;
+pub mod walk;
 
 use core::num::NonZeroU32;
 
 pub use havoc::{Havoc, HavocConfig};
+pub use splice::splice;
 
 /// @brief Makes a constant that is not zero.
 ///

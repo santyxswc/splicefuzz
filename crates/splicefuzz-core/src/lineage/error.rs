@@ -80,7 +80,7 @@ pub enum LineError {
     ExtraField,
     /// @brief A field does not have its form. For a number that is decimal
     /// without leading zeros, for a byte two lower-case hexadecimal digits, for
-    /// a delta a sign and a number, and for a layout one of its words.
+    /// carried bytes the digits of each one without a space, for a delta a sign and a number, and for a layout one of its words.
     Malformed {
         /// @brief The field.
         field: Field,
@@ -115,6 +115,8 @@ pub enum Field {
     Layout,
     /// @brief What is added to an integer.
     Delta,
+    /// @brief The bytes that an operation carries.
+    Bytes,
 }
 
 impl fmt::Display for Field {
@@ -134,6 +136,7 @@ impl fmt::Display for Field {
             Self::Value => "value",
             Self::Layout => "layout",
             Self::Delta => "delta",
+            Self::Bytes => "bytes",
         })
     }
 }

@@ -15,12 +15,13 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - The target runs in one of three ways. A program with its own `main` is started once and makes a copy of itself for each input (a *forkserver*). A harness of libFuzzer runs many inputs in one process (*persistent*). With `--executor forkexec`, each input has a new process.
 - What a target that stays alive says about itself is not enough for a finding: each crash and each timeout is run again in a new process, which has the last word. A crash that does not happen there is saved apart, with the inputs that came before it.
 - `splicefuzz showmap` lists the edges that one input reaches, with function, file and line.
+- `splicefuzz cmin`, which is not in a release yet, copies to a new directory a few files of a corpus that together reach exactly what all of them do.
 - `splicefuzz lineage` rebuilds a saved input from the seed it comes from, and shows each operation.
 - `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the AddressSanitizer report it left.
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
 
-What it does not do yet: it gives every input of the queue the same chance, does not trim or minimize inputs, does not group crashes by cause, and does not look at comparisons, so a word that is compared all at once stops it. All of that is [planned](#versions).
+What it does not do yet: it gives every input of the queue the same chance, does not trim or minimize inputs, does not use dictionaries or splicing, although the library has both, does not group crashes by cause, and does not look at comparisons, so a word that is compared all at once stops it. All of that is [planned](#versions).
 
 **The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
 

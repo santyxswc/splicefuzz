@@ -207,7 +207,7 @@ pub fn lineage(report: &LineageReport) -> String {
             step.input,
             plural(count, "operation")
         ));
-        lines.extend(step.ops.iter().map(|op| format!("  {op}")));
+        lines.extend(step.ops.iter().map(|op| format!("  {}", op.shown())));
     }
     lines.push(format!(
         "rebuilt    {}, equal to the stored file",
@@ -223,13 +223,6 @@ pub fn lineage(report: &LineageReport) -> String {
 ///
 /// @return The words.
 fn ending(kind: FindingKind) -> String {
-    let name = |signal: Signal| {
-        let number = signal.number();
-        signal_name(signal).map_or_else(
-            || format!("signal {number}"),
-            |name| format!("{name} (signal {number})"),
-        )
-    };
     match kind {
         FindingKind::Crashed { signal } => name(signal),
         FindingKind::TimedOut => "timeout".to_owned(),
@@ -237,6 +230,19 @@ fn ending(kind: FindingKind) -> String {
             format!("{}, not reproduced in a new process", name(signal))
         }
     }
+}
+
+/// @brief Names a signal.
+///
+/// @param signal The signal.
+///
+/// @return Its name and its number.
+pub(super) fn name(signal: Signal) -> String {
+    let number = signal.number();
+    signal_name(signal).map_or_else(
+        || format!("signal {number}"),
+        |name| format!("{name} (signal {number})"),
+    )
 }
 
 /// @brief Adds the findings of all kinds.
@@ -288,7 +294,7 @@ fn pace(executions: u64, elapsed: Duration) -> String {
 /// @param noun The word, for one of them.
 ///
 /// @return The words.
-fn plural(count: u64, noun: &str) -> String {
+pub(super) fn plural(count: u64, noun: &str) -> String {
     let end = if count == 1 { "" } else { "s" };
     format!("{count} {noun}{end}")
 }

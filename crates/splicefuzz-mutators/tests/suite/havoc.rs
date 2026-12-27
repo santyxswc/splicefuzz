@@ -12,13 +12,15 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::lineage::{EntryId, Lineage, encode};
-use splicefuzz_core::mutation::{IntegerLayout, IntegerValue, MutationOp, apply_all};
+use splicefuzz_core::mutation::{CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply_all};
 use splicefuzz_core::rng::Rng;
 use splicefuzz_engine::Mutator as _;
 use splicefuzz_mutators::{Havoc, HavocConfig};
 
-/// @brief Mutates an input and checks everything that holds for any input.
+/// @brief Mutates an input without a dictionary, and checks everything that holds
+/// for any input.
 ///
 /// @param config The bounds.
 ///
@@ -28,11 +30,31 @@ use splicefuzz_mutators::{Havoc, HavocConfig};
 ///
 /// @return The new input and the operations.
 fn mutate(config: HavocConfig, seed: u64, original: &[u8]) -> (Vec<u8>, Vec<MutationOp>) {
+    check(&Havoc::new(config), config, seed, original)
+}
+
+/// @brief Mutates an input and checks everything that holds for any input.
+///
+/// @param havoc The mutator.
+///
+/// @param config Its bounds.
+///
+/// @param seed Seed of the generator.
+///
+/// @param original The input.
+///
+/// @return The new input and the operations.
+fn check(
+    havoc: &Havoc,
+    config: HavocConfig,
+    seed: u64,
+    original: &[u8],
+) -> (Vec<u8>, Vec<MutationOp>) {
     let run = || {
         let mut rng = Rng::from_seed(seed);
         let mut input = original.to_vec();
         let mut applied = Vec::new();
-        Havoc::new(config).mutate(&mut input, &mut rng, &mut applied);
+        havoc.clone().mutate(&mut input, &mut rng, &mut applied);
         (input, applied, rng)
     };
     let (input, applied, rng) = run();
@@ -102,6 +124,8 @@ fn kind(op: &MutationOp) -> &'static str {
         MutationOp::InsertRun { .. } => "insert-run",
         MutationOp::OverwriteCopy { .. } => "overwrite-copy",
         MutationOp::OverwriteRun { .. } => "overwrite-run",
+        MutationOp::InsertBytes { .. } => "insert-bytes",
+        MutationOp::OverwriteBytes { .. } => "overwrite-bytes",
     }
 }
 
@@ -179,7 +203,7 @@ fn what_was_applied_before_is_kept() {
         offset: 9,
         value: 9,
     };
-    let mut applied = vec![earlier];
+    let mut applied = vec![earlier.clone()];
     let mut input = b"abc".to_vec();
     Havoc::new(HavocConfig::default()).mutate(&mut input, &mut Rng::from_seed(4), &mut applied);
     assert!(applied.len() > 1);
@@ -303,4 +327,97 @@ insert-run 4 7 00
 "
     );
     assert_eq!(input, b"G\0\0\0\0\0\0\0\0\0\0\0\0\0\0T\0\0\x01\x001");
+}
+
+/// @brief Makes a dictionary.
+///
+/// @param words Its tokens.
+///
+/// @return The dictionary.
+fn dictionary(words: &[&[u8]]) -> Dictionary {
+    let tokens = words.iter().map(|word| CarriedBytes::new(*word).unwrap());
+    Dictionary::new(tokens.collect())
+}
+
+#[test]
+fn a_dictionary_without_tokens_changes_nothing() {
+    let mut rng = Rng::from_seed(6);
+    let config = config(64, 16, 64);
+    let empty = Havoc::with_dictionary(config, dictionary(&[]));
+    // Nor does one whose tokens never fit.
+    let long = Havoc::with_dictionary(config, dictionary(&[&[b'x'; 65]]));
+    for seed in 0..2000 {
+        let input = random_input(&mut rng, usize::try_from(seed % 65).unwrap());
+        let expected = mutate(config, seed, &input);
+        assert_eq!(check(&empty, config, seed, &input), expected);
+        assert_eq!(check(&long, config, seed, &input), expected);
+    }
+}
+
+#[test]
+fn the_operations_rebuild_the_input_with_a_dictionary_too() {
+    let words = dictionary(&[b"a", b"if", b"\0\0\0\0", b"Content-Length", &[7; 40]]);
+    let mut rng = Rng::from_seed(7);
+    for len in 0..=48 {
+        for seed in 0..40 {
+            let input = random_input(&mut rng, len);
+            let exact = u32::try_from(len).unwrap();
+            for max_len in [0, exact, exact + 1, exact + 3, 64, 4096] {
+                let config = config(max_len, 16, 64);
+                let havoc = Havoc::with_dictionary(config, words.clone());
+                check(&havoc, config, seed, &input);
+            }
+        }
+    }
+}
+
+#[test]
+fn tokens_are_written_and_inserted_as_often_as_they_weigh() {
+    let words = dictionary(&[b"IHDR", b"IDAT", b"too long for the input that is mutated"]);
+    let config = config(24, 16, 1);
+    let havoc = Havoc::with_dictionary(config, words.clone());
+    let mut written = BTreeMap::new();
+    let mut inserted = BTreeMap::new();
+    let mut places = [false; 21];
+    let calls = 40_000;
+    for seed in 0..calls {
+        match check(&havoc, config, seed, &[b'x'; 20]).1.remove(0) {
+            MutationOp::OverwriteBytes { bytes, .. } => {
+                *written.entry(bytes.as_slice().to_vec()).or_insert(0_u64) += 1;
+            }
+            MutationOp::InsertBytes { bytes, offset } => {
+                *inserted.entry(bytes.as_slice().to_vec()).or_insert(0_u64) += 1;
+                places[usize::try_from(offset).unwrap()] = true;
+            }
+            _ => {}
+        }
+    }
+    // Two of 24 for each operation, half of it for each token that fits. The
+    // standard deviation is 40, so 200 is five of them.
+    for counts in [&written, &inserted] {
+        assert!(counts.keys().eq([b"IDAT", b"IHDR"]), "{counts:?}");
+        assert!(
+            counts
+                .values()
+                .all(|count| count.abs_diff(calls / 24) < 200),
+            "{counts:?}"
+        );
+    }
+    assert_eq!(places, [true; 21], "also at the end");
+}
+
+#[test]
+fn only_a_token_that_fits_is_drawn() {
+    let words = dictionary(&[b"ab", b"abcdef"]);
+    let config = config(8, 8, 1);
+    let havoc = Havoc::with_dictionary(config, words);
+    for seed in 0..5000 {
+        for op in check(&havoc, config, seed, b"12345").1 {
+            if let MutationOp::OverwriteBytes { bytes, .. }
+            | MutationOp::InsertBytes { bytes, .. } = op
+            {
+                assert_eq!(bytes.as_slice(), b"ab");
+            }
+        }
+    }
 }

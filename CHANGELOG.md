@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### For 0.5.0: smaller corpora, and pieces for better mutations
+
+`splicefuzz cmin` reduces a corpus. The rest is in the library: **`splicefuzz fuzz` does not use dictionaries, splicing or walks yet**, and its campaigns are the same as before.
+
+- `splicefuzz cmin -i <corpus> -o <reduced> -- <target>` copies to a new directory a few files that together reach exactly the pairs of an edge and a bucket of the whole corpus. Doing it again removes nothing. Files that crash the target or time out are listed and not kept, and give the exit code 1. Files that do not reach the same in two runs are reported.
+- The lineage record has the operations `insert-bytes` and `overwrite-bytes`, which carry their own bytes. `splicefuzz lineage` shows how many they are and the first 32, escaped. The number in `splicefuzz/format` is still 1: 0.4.0 refuses a record with one of them, names the line, and reads all the others.
+- `splicefuzz-core` has `dictionary`, a parser of dictionaries in the format of AFL with limits and a fuzz target, and `CarriedBytes`. **`MutationOp` is no longer `Copy`.** `Limits::carrying` makes room in a record for the bytes of an operation.
+- `splicefuzz-mutators` has `Havoc::with_dictionary`, `splice` and `walk`. `Havoc::new` makes the same choices as before.
+- `splicefuzz-store` has `load_dictionary` and `CorpusDirectory`, and reads lineage records of up to 256 KiB and two bytes more for each byte of the maximum length of an input.
+- `splicefuzz-engine` has `cmin`.
+
 ## [0.4.0] - 2026-12-27
 
 `splicefuzz fuzz` does not start a process for each input any more. The target is started once and makes a copy of itself for each input, or, if it is a harness of libFuzzer, one copy runs many. What a target that stays alive says about itself is not enough for a finding: every crash and every timeout is repeated in a new process, which has the last word.

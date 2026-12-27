@@ -29,6 +29,7 @@
 //! # Ok::<(), Box<dyn core::error::Error>>(())
 //! ```
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::num::{NonZeroI8, NonZeroU8, NonZeroU32};
@@ -143,6 +144,63 @@ pub enum IntegerValue {
     U32Be(u32),
 }
 
+/// @brief Bytes that an operation brings with it, because they do not come from
+/// the input: a token of a dictionary, or the end of another input.
+///
+/// A clone shares the bytes and copies nothing, so a dictionary that gives the
+/// same token to many operations has it once in memory.
+///
+/// @invariant There is at least one byte, and at most as many as a number of 32
+/// bits can count.
+///
+/// @example
+///
+/// ```
+/// use splicefuzz_core::mutation::CarriedBytes;
+///
+/// let token = CarriedBytes::new(*b"IHDR").ok_or("empty")?;
+/// assert_eq!((token.as_slice(), token.len().get()), (&b"IHDR"[..], 4));
+/// assert_eq!(CarriedBytes::new([]), None);
+/// # Ok::<(), &str>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CarriedBytes {
+    /// @brief The bytes.
+    bytes: Arc<[u8]>,
+    /// @brief How many there are.
+    len: NonZeroU32,
+}
+
+impl CarriedBytes {
+    /// @brief Takes bytes.
+    ///
+    /// @param bytes The bytes. A slice is copied once.
+    ///
+    /// @return The value, or `None` if there is no byte or more than 4294967295.
+    #[must_use]
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Option<Self> {
+        let bytes = bytes.into();
+        let len = u32::try_from(bytes.len()).ok().and_then(NonZeroU32::new)?;
+        Some(Self { bytes, len })
+    }
+
+    /// @brief Counts the bytes.
+    ///
+    /// @return How many there are.
+    #[must_use]
+    pub const fn len(&self) -> NonZeroU32 {
+        self.len
+    }
+
+    /// @brief Gives the bytes.
+    ///
+    /// @return All of them, never empty.
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 /// @brief One change to an input, with all its parameters.
 ///
 /// Offsets and lengths have 32 bits on every platform, because they are stored.
@@ -151,7 +209,11 @@ pub enum IntegerValue {
 ///
 /// What a variant does never changes: a stored input would become another one.
 /// A new kind of change is a new variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// The last two variants carry bytes. With [`MutationOp::Delete`], which can cut
+/// the end of an input, they are enough to write what comes from outside of it:
+/// a token, or the end of another input.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MutationOp {
     /// @brief Inverts one bit.
     FlipBit {
@@ -237,6 +299,21 @@ pub enum MutationOp {
         len: NonZeroU32,
         /// @brief The byte.
         value: u8,
+    },
+    /// @brief Inserts bytes that the operation carries.
+    InsertBytes {
+        /// @brief Where the first new byte will be. The length of the input
+        /// appends.
+        offset: u32,
+        /// @brief The bytes.
+        bytes: CarriedBytes,
+    },
+    /// @brief Writes bytes that the operation carries over a range.
+    OverwriteBytes {
+        /// @brief First byte that is replaced.
+        offset: u32,
+        /// @brief The bytes. The range is as long as they are.
+        bytes: CarriedBytes,
     },
 }
 
@@ -397,6 +474,15 @@ pub fn apply(input: &mut Vec<u8>, op: &MutationOp, max_len: u32) -> Result<(), A
         }
         MutationOp::OverwriteRun { offset, len, value } => {
             part(input, offset, len.get())?.fill(value);
+        }
+        MutationOp::InsertBytes { offset, ref bytes } => {
+            let at = range(input, offset, 0)?.start;
+            let grown = grown(input, bytes.len(), max_len)?;
+            input.extend_from_slice(bytes.as_slice());
+            move_end_to(input, at, grown);
+        }
+        MutationOp::OverwriteBytes { offset, ref bytes } => {
+            write(input, offset, bytes.as_slice())?;
         }
     }
     Ok(())

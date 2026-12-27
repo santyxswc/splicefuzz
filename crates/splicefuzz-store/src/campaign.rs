@@ -20,7 +20,7 @@ use splicefuzz_os::directory::{Directory, DirectoryError, FileName};
 
 use crate::error::StoreError;
 use crate::layout::{FOLDERS, FORMAT, MAX_EARLIER, SavedInput, StoredFile};
-use crate::output::{OutputDirectory, PRIVATE, StoreLimits};
+use crate::output::{OutputDirectory, StoreLimits, create_empty};
 use crate::seeds::Seed;
 
 /// @brief The queue of a campaign: the [`Corpus`] of the engine.
@@ -196,7 +196,7 @@ impl Files {
             return Err(StoreError::UnknownParent { input, parent });
         }
         let record = lineage::encode(lineage);
-        lineage::decode(record.as_bytes(), &limits.lineage)
+        lineage::decode(record.as_bytes(), &limits.record())
             .map_err(|source| StoreError::Lineage { input, source })?;
         Ok(record)
     }
@@ -530,33 +530,6 @@ impl FindingSink for Campaign {
     fn record(&mut self, finding: &Finding<'_>) -> Result<(), StoreError> {
         self.save(finding).map(drop)
     }
-}
-
-/// @brief Creates a directory, or opens one that is empty.
-///
-/// @param path The directory.
-///
-/// @return The directory.
-///
-/// @retval `Err(StoreError::NotEmpty { .. })` It has something in it.
-///
-/// @retval `Err(StoreError::Directory { .. })` It cannot be used.
-fn create_empty(path: &Path) -> Result<Directory, StoreError> {
-    let directory = match Directory::create(path, PRIVATE) {
-        Err(DirectoryError::Exists) => Directory::open(path),
-        result => result,
-    };
-    directory
-        .and_then(|directory| directory.names(0).map(|_| directory))
-        .map_err(|error| match error {
-            DirectoryError::TooManyNames { .. } => StoreError::NotEmpty {
-                path: path.to_owned(),
-            },
-            source => StoreError::Directory {
-                path: path.to_owned(),
-                source,
-            },
-        })
 }
 
 /// @brief Checks that an input can be read back.

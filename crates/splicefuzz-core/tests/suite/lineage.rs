@@ -12,12 +12,16 @@
 use splicefuzz_core::lineage::{
     DecodeError, EntryId, Field, Limits, LineError, Lineage, decode, encode,
 };
+use splicefuzz_core::mutation::{CarriedBytes, MutationOp};
 use splicefuzz_core::rng::Rng;
 
 use crate::generate;
 
 /// @brief A record with every operation, layout and extreme value.
 const EVERY_OPERATION: &str = include_str!("../fixtures/lineage/every-operation.txt");
+
+/// @brief A record with the operations that carry bytes.
+const CARRIED_BYTES: &str = include_str!("../fixtures/lineage/carried-bytes.txt");
 
 /// @brief Decodes with the default limits.
 ///
@@ -93,6 +97,89 @@ fn every_operation() {
     ] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
+}
+
+#[test]
+fn operations_that_carry_bytes() {
+    let lineage = read(CARRIED_BYTES).unwrap();
+    assert_eq!(encode(&lineage), CARRIED_BYTES);
+    let Lineage::Derived { ops, .. } = lineage else {
+        panic!("it has a parent");
+    };
+    let carried = |bytes: &[u8]| CarriedBytes::new(bytes).unwrap();
+    assert_eq!(
+        ops[..2],
+        [
+            MutationOp::OverwriteBytes {
+                offset: 0,
+                bytes: carried(b"\x89PNG\r\n\x1a\n"),
+            },
+            MutationOp::InsertBytes {
+                offset: 8,
+                bytes: carried(b"\0\0\0\rIHDR"),
+            },
+        ]
+    );
+    assert_eq!(ops.len(), 5);
+}
+
+#[test]
+fn an_operation_is_shown_in_a_bounded_line() {
+    let insert = |bytes: &[u8]| MutationOp::InsertBytes {
+        offset: u32::MAX,
+        bytes: CarriedBytes::new(bytes).unwrap(),
+    };
+    for (op, text) in [
+        (insert(b"\x1b"), r"insert-bytes 4294967295 (1 byte) \x1b"),
+        (
+            MutationOp::OverwriteBytes {
+                offset: 2,
+                bytes: CarriedBytes::new(*b"a\\\n").unwrap(),
+            },
+            r"overwrite-bytes 2 (3 bytes) a\\\x0a",
+        ),
+        (
+            insert(&[b'a'; 33]),
+            r"insert-bytes 4294967295 (33 bytes) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\[1 byte omitted]",
+        ),
+    ] {
+        assert_eq!(op.shown().to_string(), text);
+        // It cannot be taken for a line of a record.
+        assert!(read(&record(&format!("parent 1\n{text}\n"))).is_err());
+    }
+    assert!(insert(&vec![0xff; 1 << 20]).shown().to_string().len() <= 200);
+    // The others are their lines.
+    let Ok(Lineage::Derived { ops, .. }) = read(EVERY_OPERATION) else {
+        panic!("it has a parent");
+    };
+    assert!(
+        ops.iter()
+            .all(|op| op.shown().to_string() == op.to_string())
+    );
+}
+
+#[test]
+fn room_for_carried_bytes_is_exact() {
+    let whole = vec![0xa5; 1000];
+    let text = encode(&Lineage::Derived {
+        parent: EntryId::new(1),
+        ops: vec![MutationOp::InsertBytes {
+            offset: 0,
+            bytes: CarriedBytes::new(whole).unwrap(),
+        }],
+    });
+    assert_eq!(refusal(&text), (3, LineError::TooLong { maximum: 128 }));
+    // What is left for everything else is exactly what there is.
+    let rest = Limits {
+        max_record_len: text.len() - 2000,
+        max_line_len: "insert-bytes 0 ".len(),
+        max_operations: 1,
+    };
+    let rest = |bytes| decode(text.as_bytes(), &rest.carrying(bytes));
+    assert!(rest(1000).is_ok());
+    assert!(matches!(rest(999), Err(DecodeError::RecordTooLong { .. })));
+    let most = Limits::default().carrying(u32::MAX);
+    assert!(most.max_line_len > usize::try_from(u32::MAX).unwrap());
 }
 
 #[test]
@@ -197,6 +284,10 @@ fn wrong_lines() {
             record("parent 1\nDelete 0 1\n"),
             line(3, LineError::UnknownOperation),
         ),
+        (
+            record("parent 1\ninsert-bytes 0 01 02\n"),
+            line(3, LineError::ExtraField),
+        ),
     ] {
         assert_eq!(refusal(&text), expected, "{text:?}");
     }
@@ -227,6 +318,8 @@ fn missing_fields() {
             "overwrite-run 1 1 01",
             &[Field::Offset, Field::Length, Field::Value],
         ),
+        ("insert-bytes 1 01", &[Field::Offset, Field::Bytes]),
+        ("overwrite-bytes 1 01", &[Field::Offset, Field::Bytes]),
     ] {
         read(&record(&format!("parent 1\n{line}\n"))).unwrap();
         let words: Vec<&str> = line.split(' ').collect();
@@ -267,6 +360,12 @@ fn malformed_fields() {
         ("add u8 0 +", Field::Delta),
         ("add u8 0 +01", Field::Delta),
         ("add u8 0 --1", Field::Delta),
+        ("insert-bytes 0 0", Field::Bytes),
+        ("insert-bytes 0 012", Field::Bytes),
+        ("insert-bytes 0 0G", Field::Bytes),
+        ("insert-bytes 0 AB", Field::Bytes),
+        ("insert-bytes 01 ab", Field::Offset),
+        ("overwrite-bytes 0 0x01", Field::Bytes),
     ] {
         let text = record(&format!("parent 1\n{line}\n"));
         assert_eq!(
@@ -421,9 +520,10 @@ fn errors_are_displayed() {
         Field::Value,
         Field::Layout,
         Field::Delta,
+        Field::Bytes,
     ];
     assert_eq!(
         fields.map(|field| field.to_string()).join(" "),
-        "parent offset source length bit mask value layout delta"
+        "parent offset source length bit mask value layout delta bytes"
     );
 }

@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use splicefuzz_core::lineage::{self, DecodeError, EntryId, Lineage};
-use splicefuzz_core::mutation::MutationOp;
+use splicefuzz_core::mutation::{CarriedBytes, MutationOp};
 use splicefuzz_engine::{Corpus as _, Finding};
 use splicefuzz_store::{OutputDirectory, SavedInput, Step, StoreError, StoreLimits};
 
@@ -200,13 +200,14 @@ fn a_record_that_is_not_valid_is_refused() {
         ),
         "{error:?}"
     );
-    // Beyond the limit it is not even read whole.
+    // Beyond the limit, which leaves room for an input that it carries, it is not
+    // even read whole.
     let huge = fs::File::create(out.join("splicefuzz/lineage/queue/000002")).unwrap();
     huge.set_len(10_000_000_000).unwrap();
     let error = output.lineage(queue(2)).unwrap_err();
     assert_eq!(
         chain(&error),
-        "cannot read splicefuzz/lineage/queue/000002: it has more than 262144 bytes"
+        "cannot read splicefuzz/lineage/queue/000002: it has more than 2359296 bytes"
     );
 }
 
@@ -309,4 +310,47 @@ fn a_seed_that_is_a_finding_is_compared_with_its_entry() {
         matches!(error, StoreError::NoParent { input } if input == saved),
         "{error:?}"
     );
+}
+
+#[test]
+fn an_input_that_carries_another_one_is_rebuilt_without_it() {
+    let root = Temporary::new("rebuild-carried");
+    let out = root.path("out");
+    let mut campaign = campaign(&out);
+    let maximum = usize::try_from(StoreLimits::default().max_input_len).unwrap();
+    // The largest one that a campaign can join: all but one byte come from the
+    // other input.
+    let mut joined = vec![0xa5; maximum];
+    joined[0] = b'h';
+    let lineage = Lineage::Derived {
+        parent: EntryId::new(0),
+        ops: vec![
+            MutationOp::Delete {
+                offset: 1,
+                len: 4.try_into().unwrap(),
+            },
+            MutationOp::InsertBytes {
+                offset: 1,
+                bytes: CarriedBytes::new(&joined[1..]).unwrap(),
+            },
+            MutationOp::OverwriteBytes {
+                offset: 7,
+                bytes: CarriedBytes::new(*b"token").unwrap(),
+            },
+        ],
+    };
+    joined[7..12].copy_from_slice(b"token");
+    let saved = campaign
+        .save(&Finding {
+            kind: abort(),
+            execution: 1,
+            input: &joined,
+            lineage: &lineage,
+            diagnostics: b"",
+            earlier: &[],
+        })
+        .unwrap();
+    let output = OutputDirectory::open(&out, StoreLimits::default()).unwrap();
+    assert_eq!(output.lineage(saved).unwrap(), lineage);
+    assert_eq!(output.rebuild(saved).unwrap().bytes, joined);
 }

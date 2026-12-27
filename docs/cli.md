@@ -1,8 +1,8 @@
 # The command line
 
-There are seven commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+There are eight commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches. `splicefuzz cmin` copies the few files of a corpus that reach what all of them do. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
 
-**A target has to be compiled with `splicefuzz cc`** for `fuzz` and `showmap`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
+**A target has to be compiled with `splicefuzz cc`** for `fuzz`, `showmap` and `cmin`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
 
 ```text
 splicefuzz cc [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang...>
@@ -19,6 +19,10 @@ splicefuzz showmap <INPUT> [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
                    [--env NAME=VALUE]... [--no-symbolize] [--no-core]
                    [--format text|json]
                    -- <TARGET> [ARGUMENTS... @@]
+splicefuzz cmin -i <CORPUS> -o <REDUCED> [--timeout 5s] [--max-len 1MiB]
+                [--max-edges 1048576] [--buckets classic|v5] [--no-check]
+                [--env NAME=VALUE]... [--format text|json]
+                -- <TARGET> [ARGUMENTS... @@]
 splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
@@ -32,10 +36,10 @@ splicefuzz doctor [--format text|json]
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command finished. For `repro`, `showmap` and `fuzz`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
-| 1 | `repro`, `showmap` or `fuzz` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again |
+| 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
+| 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete |
 | 2 | The arguments, the input, the seeds or the output directory were refused |
-| 3 | The target is missing or cannot be executed. For `showmap`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 3 | The target is missing or cannot be executed. For `showmap` and `cmin`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
@@ -360,7 +364,14 @@ rebuilt    5 bytes, equal to the stored file
 
 An input that was made from an entry that the campaign added has more steps. All of them are listed, from the seed down, each with its operations: a line `input` for each one in the text, and an object of `steps` in the JSON. Blind campaigns add no entries.
 
-Each operation has the text that it has in the record, whose grammar is in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. With `--format json`:
+Each operation has the text that it has in the record, whose grammar is in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. The exception is an operation that brings its own bytes, `insert-bytes` or `overwrite-bytes`: the record has all of them in hexadecimal, and here there is how many they are and the first 32, with everything that is not printable ASCII escaped:
+
+```text
+  insert-bytes 8 (4 bytes) IHDR
+  overwrite-bytes 0 (8 bytes) \x89PNG\x0d\x0a\x1a\x0a
+```
+
+**No campaign writes these two yet.** They are for dictionaries and splicing, which `fuzz` does not use in this version. `lineage` already reads them. With `--format json` the strings are the same:
 
 ```json
 {
@@ -384,6 +395,129 @@ Each operation has the text that it has in the record, whose grammar is in the m
   ]
 }
 ```
+
+## `splicefuzz cmin`
+
+It finds a few files of a corpus that together reach what all of them do, and copies them to a new directory: to start a campaign with few seeds, or to keep the queue of an old one. The target has to be compiled with `splicefuzz cc`.
+
+"What they reach" is the set of pairs of an edge and a bucket of its count, as in [`fuzz`](#splicefuzz-fuzz). **The result has exactly the pairs of all the files that complete**, not one less, and none of its files can be left out without losing one. So `cmin` on its own result keeps every file. It is not always the smallest set that there is, because to find that one takes too long.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-i DIR`, `--input DIR` | required | The corpus. It is read like the [seeds](#splicefuzz-fuzz) of a campaign: only the regular files directly in it, without following links, and the others are skipped with a warning. It is not changed. It can be the `queue/` of a campaign |
+| `-o DIR`, `--output DIR` | required | The directory for the result. It must not exist, or be empty |
+| `--timeout TIME` | `5s` | How long the target may run with one file |
+| `--max-len SIZE` | `1MiB` | A larger file is skipped, up to `256MiB` |
+| `--max-edges N` | `1048576` | As in `fuzz` |
+| `--buckets TABLE` | `classic` | As in `fuzz`. It should be the one of the campaigns that the corpus is for |
+| `--no-check` | off | Runs each file once and not twice |
+| `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
+| `--format FORMAT` | `text` | `text` or `json` |
+
+`TARGET`, `@@`, the standard input and the environment are as in [`repro`](#splicefuzz-repro). Core dumps are always suppressed, and nothing that the target writes is kept.
+
+This is the queue of the campaign on a harness of libFuzzer in the [README](../README.md#try-it):
+
+```sh
+./dev.sh target/release/splicefuzz cmin -i target/persistent/queue -o target/reduced -- target/echo-records
+```
+
+```text
+kept       23 of 28 files (195574 of 235987 bytes)
+reached    8 positions with 39 buckets, the same as the whole corpus
+findings   0 files: 0 crashed and 0 timed out
+ran        56 executions
+target     /work/target/echo-records
+output     target/reduced
+```
+
+**How it chooses.** For each pair, the smallest file that reaches it is a candidate, and of two of the same size the first one by name. The candidate that adds most is taken until nothing is missing, and then the ones that became unnecessary are left out, the largest first. The order in which the system lists the directory changes nothing.
+
+**Every file gets a new process**, also if the target could stay alive. In a process that ran others before, what a file reaches can depend on them, and here one count decides whether a file stays. It is slower than a campaign.
+
+**Files that crash the target or time out are not kept**, and what they reached does not count. They are listed by name, the exit code is 1, and they stay where they were: `cmin` does not copy them anywhere. `repro` says what each one does.
+
+**A file that does not reach the same in its two runs** has a warning, because then the promise above only holds for the runs that were made: the first one counts. A file that crashes or times out only in the second is not kept. `--no-check` takes half the time, and nobody notices either of them.
+
+**Names.** A file keeps its name if it has at most 128 bytes, starts with a letter or a digit, and has only those and `.` `_` `-` `+` `,` `:` `=` `@`, all of ASCII. The names of `queue/` do. Any other one could mean something to a shell or a terminal, so its file is called `renamed-000000`, with a number that is free. A line of the output says which file it was. That is not written in the directory, because whoever reads a directory of seeds takes every file for a seed.
+
+**What is written.** The directory has the inputs and nothing else, with the mode 0600, and 0700 for a new directory. It is created before the first run, and the files are written after the last one. Each appears whole, and all of them are synced to the disk before the command ends. If it is killed while it writes, some files are missing, and **nothing in the directory says so**: only a result that was printed is complete.
+
+**What it needs.** The whole corpus is in memory, as the seeds of a campaign are and with the same limits. So is the list of pairs of each candidate.
+
+### Reduced corpus as JSON
+
+```json
+{
+  "schema": "splicefuzz.cmin/1",
+  "input": {
+    "path": "corpus",
+    "files": 5,
+    "size": 6
+  },
+  "output": {
+    "path": "reduced",
+    "files": 2,
+    "size": 2
+  },
+  "target": "/work/target/parser",
+  "guards": {
+    "announced": 29,
+    "late": 0,
+    "all_placed": true
+  },
+  "buckets": "classic",
+  "positions": 3,
+  "pairs": 3,
+  "executions": 8,
+  "kept": [
+    {
+      "name": "renamed-000000",
+      "from": "\\x1b[31m",
+      "size": 1
+    },
+    {
+      "name": "b",
+      "from": "b",
+      "size": 1
+    }
+  ],
+  "not_completed": [
+    {
+      "name": "crash",
+      "verdict": {
+        "kind": "crashed",
+        "signal": 11,
+        "signal_name": "SIGSEGV"
+      }
+    },
+    {
+      "name": "hang",
+      "verdict": {
+        "kind": "timed_out"
+      }
+    }
+  ],
+  "unstable": [],
+  "skipped": [
+    {
+      "name": "link",
+      "reason": "it is a symbolic link, which is not followed"
+    }
+  ],
+  "cleanup_complete": true,
+  "warnings": [
+    "the file link is not used: it is a symbolic link, which is not followed"
+  ]
+}
+```
+
+- `input` has the files that were run, without the skipped ones, and `output` the ones that were kept. `size` is in bytes.
+- `guards` is as in [`fuzz`](#summary-as-json), and `verdict` as in [`repro`](#json).
+- `positions` is how many edges the files that completed reach, and `pairs` how many pairs of an edge and a bucket.
+- `kept` is in the order of `from`, the names in the corpus. `not_completed` has the crashes first. `unstable` has the names of the files whose two runs differ, kept or not.
+- At most 10 files of each kind have a warning of their own. The lists have them all.
+- There is no time in it, so the same corpus and the same target give the same object, if the target depends only on its input.
 
 ## `splicefuzz showmap`
 

@@ -14,7 +14,7 @@ use core::num::{NonZeroI8, NonZeroU8, NonZeroU32};
 
 use super::encode::layout_name;
 use super::{DecodeError, EntryId, Field, Limits, LineError, Lineage, MAGIC, VERSION};
-use crate::mutation::{Bit, IntegerLayout, IntegerValue, MutationOp};
+use crate::mutation::{Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp};
 
 /// @brief Reads the record of a lineage.
 ///
@@ -155,6 +155,14 @@ fn operation(fields: &mut Fields) -> Result<MutationOp, LineError> {
             offset: fields.number(Field::Offset)?,
             len: fields.length()?,
             value: fields.byte(Field::Value)?,
+        },
+        b"insert-bytes" => MutationOp::InsertBytes {
+            offset: fields.number(Field::Offset)?,
+            bytes: fields.carried()?,
+        },
+        b"overwrite-bytes" => MutationOp::OverwriteBytes {
+            offset: fields.number(Field::Offset)?,
+            bytes: fields.carried()?,
         },
         _ => return Err(LineError::UnknownOperation),
     })
@@ -306,12 +314,21 @@ impl<'a> Fields<'a> {
     ///
     /// @retval `Err(_)` It is missing or malformed.
     fn byte(&mut self, field: Field) -> Result<u8, LineError> {
-        match self.required(field)? {
-            [high, low] => hexadecimal(*high).zip(hexadecimal(*low)),
-            _ => None,
-        }
-        .map(|(high, low)| (high << 4) | low)
-        .ok_or(LineError::Malformed { field })
+        pair(self.required(field)?).ok_or(LineError::Malformed { field })
+    }
+
+    /// @brief Takes the bytes that an operation carries.
+    ///
+    /// @return The bytes. What is allocated is half of what the line has.
+    ///
+    /// @retval `Err(_)` They are missing or malformed.
+    fn carried(&mut self) -> Result<CarriedBytes, LineError> {
+        let field = Field::Bytes;
+        let digits = self.required(field)?;
+        let bytes: Option<Vec<u8>> = digits.chunks(2).map(pair).collect();
+        bytes
+            .and_then(CarriedBytes::new)
+            .ok_or(LineError::Malformed { field })
     }
 
     /// @brief Takes the layout of an integer.
@@ -409,6 +426,17 @@ fn decimal(text: &[u8], field: Field) -> Result<u32, LineError> {
                 .checked_add(digit.wrapping_sub(b'0').into())
         })
         .ok_or(LineError::OutOfRange { field })
+}
+
+/// @brief Reads a byte in hexadecimal.
+///
+/// @param digits The digits.
+///
+/// @return The byte, or `None` if they are not two or one of them is not a
+/// digit.
+fn pair(digits: &[u8]) -> Option<u8> {
+    let [high, low] = digits else { return None };
+    Some((hexadecimal(*high)? << 4) | hexadecimal(*low)?)
 }
 
 /// @brief Reads a hexadecimal digit.

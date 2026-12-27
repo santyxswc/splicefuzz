@@ -1,0 +1,16 @@
+# Pieces of a dictionary, from the grammar in
+# crates/splicefuzz-core/src/dictionary.rs.
+
+comment="\x0a#"
+bare="\x0a\"a\""
+named="\x0aname=\"a\""
+leveled="\x0aname@1=\"a\""
+level="@"
+over_u32="@4294967296"
+end="\"\x0a"
+end_crlf="\"\x0d\x0a"
+backslash="\\\\"
+quote="\\\""
+hex="\\x00"
+hex_upper="\\xFF"
+bad_escape="\\n"

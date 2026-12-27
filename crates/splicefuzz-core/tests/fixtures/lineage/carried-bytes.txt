@@ -1,0 +1,7 @@
+splicefuzz-lineage 1
+parent 3
+overwrite-bytes 0 89504e470d0a1a0a
+insert-bytes 8 0000000d49484452
+delete 20 5
+insert-bytes 20 00ff
+overwrite-bytes 4294967295 00

@@ -55,7 +55,7 @@ struct Document {
 struct Stage {
     /// @brief The input that it gives.
     input: String,
-    /// @brief The operations, as in a lineage record.
+    /// @brief The operations, each in a line of a bounded length.
     operations: Vec<String>,
 }
 
@@ -68,7 +68,7 @@ impl Serialize for LineageReport {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let stage = |step: &Step| Stage {
             input: step.input.to_string(),
-            operations: step.ops.iter().map(ToString::to_string).collect(),
+            operations: step.ops.iter().map(|op| op.shown().to_string()).collect(),
         };
         Document {
             schema: SCHEMA,

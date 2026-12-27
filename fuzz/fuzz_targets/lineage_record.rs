@@ -11,7 +11,8 @@
 //!
 //! Besides the absence of panics, it asserts that a record that is accepted is
 //! the only text of its lineage, that the result respects the limits, and that
-//! an error names a line that exists or the one after the last.
+//! an error names a line that exists or the one after the last. What is shown of an
+//! operation is one bounded line of printable ASCII, whatever bytes it carries.
 
 #![no_main]
 
@@ -26,7 +27,8 @@ const TIGHT: Limits = Limits {
 };
 
 fuzz_target!(|record: &[u8]| {
-    for limits in [Limits::default(), TIGHT] {
+    // The last ones admit an operation that carries more than the others do.
+    for limits in [Limits::default(), TIGHT, TIGHT.carrying(100)] {
         match decode(record, &limits) {
             Ok(lineage) => {
                 let text = encode(&lineage);
@@ -37,6 +39,11 @@ fuzz_target!(|record: &[u8]| {
                 assert!(text.lines().all(|line| line.len() <= limits.max_line_len));
                 if let Lineage::Derived { ops, .. } = lineage {
                     assert!(ops.len() <= limits.max_operations);
+                    for op in ops {
+                        let shown = op.shown().to_string();
+                        assert!(shown.len() <= 200, "{shown}");
+                        assert!(shown.bytes().all(|byte| (b' '..=b'~').contains(&byte)));
+                    }
                 }
             }
             Err(DecodeError::RecordTooLong { len, maximum }) => {

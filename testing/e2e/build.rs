@@ -78,7 +78,7 @@ const LIBRARY: &str = "libcoverage-library.so";
 /// @brief Programs that `splicefuzz cc` builds: name, source without extension,
 /// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
 /// arguments. The library comes first, because another one is linked with it.
-const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 24] = [
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
     (
         LIBRARY,
         "coverage-library",
@@ -87,6 +87,7 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 24] = [
         &["-shared", "-fPIC"],
     ),
     ("coverage", "coverage", false, false, &[]),
+    ("alternates", "alternates", false, false, &[]),
     ("coverage-asan", "coverage", true, false, &[]),
     ("coverage-ubsan", "coverage", false, true, &[]),
     ("coverage-static", "coverage", false, false, &["-static"]),
