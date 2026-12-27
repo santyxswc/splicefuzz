@@ -36,4 +36,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`Campaign::queue` gives the `Queue`, which is the `Corpus` of the engine: it has the seeds, and writes the inputs that a campaign with coverage adds, each with its lineage. `OutputDirectory` reads a directory that somebody else may have written, and rebuilds an input through all the entries it comes from.
+
 The layout of the directory is specified in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md).

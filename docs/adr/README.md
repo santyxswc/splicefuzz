@@ -16,6 +16,6 @@ Decisions that shape splicefuzz, written in the [MADR](https://adr.github.io/mad
 | [0010](0010-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
 | [0011](0011-development-tools-in-containers-without-network.md) | Run every development tool in a container without network access |
 
-A record is not edited once accepted, except to fix errors. A decision that changes gets a new record that supersedes the old one.
+A record is not edited once accepted, except to fix errors. A dated note at its end can say how a version built what the record left open, or what it does not have yet. A decision that changes gets a new record that supersedes the old one.
 
 Several records cite measurements taken before the design was fixed. They were made on 2026-12-24 with small C programs that contain no code of this project, on the development machine: a Ryzen 7 5700G with Linux 7.3.9 and clang 23.1.7. The machine was busy with other work and its frequency governor was `powersave`, so the orders of magnitude and the ratios between variants are useful and the exact figures are not. Each measurement will be repeated on an idle machine when the part that depends on it is built, and published in `docs/performance.md`.

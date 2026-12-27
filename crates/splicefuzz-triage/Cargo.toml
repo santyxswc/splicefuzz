@@ -1,6 +1,6 @@
 [package]
 name = "splicefuzz-triage"
-description = "What can be said about a crash without executing anything: parser of AddressSanitizer reports"
+description = "What can be said about a crash without executing anything: parsers of AddressSanitizer reports and of the answers of llvm-symbolizer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

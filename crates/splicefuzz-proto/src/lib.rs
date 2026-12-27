@@ -51,3 +51,8 @@ pub use c_header::c_header;
 pub use error::ProtoError;
 pub use header::{MapFlags, MapHeader, decode_greeting};
 pub use table::{AddressTable, Location, Module};
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

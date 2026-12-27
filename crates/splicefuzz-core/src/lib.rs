@@ -44,3 +44,8 @@ mod verdict;
 
 pub use untrusted::Escaped;
 pub use verdict::{Signal, Verdict};
+
+/// @brief Compiles the examples of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

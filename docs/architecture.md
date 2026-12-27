@@ -39,7 +39,7 @@ The program has seven commands, and each one is a function of the facade, which 
 5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
 6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
 
-With coverage there is a step before the first run and two in each run, described [below](#how-the-executor-reads-the-map).
+With coverage, the target also gets a descriptor of the memory in which it counts, and there is more to do. Before the first run, a greeting asks how many edges the target has. Before the step 3, the header of that memory is cleared. After the step 6, when no process of the target is left, the counts are copied out and the memory is left with zeros. [Below](#how-the-executor-reads-the-map) are the details.
 
 `fuzz` does this for every input, always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
@@ -139,7 +139,7 @@ The target counts how many times it passed through each of its edges, one byte f
 
 | Port | What the campaign asks of it |
 | --- | --- |
-| `Executor` | To run the target on an input |
+| `Executor` | How many positions its map has, and to run the target on an input and fill the trace with what it reached |
 | `Corpus` | How many entries there are, the bytes of one, and to add one |
 | `Feedback` | How new what an execution reached is. It is not asked if the executor reports no coverage |
 | `Scheduler` | Which entry is mutated next. `Uniform` gives all the same probability |
@@ -148,6 +148,8 @@ The target counts how many times it passed through each of its edges, one byte f
 | `EventSink` | Nothing: it is told what happens |
 | `Clock` | How long the campaign has been running |
 | `StopSignal` | Whether somebody wants it to end |
+
+The engine defines one more port, `Symbolizer`, that only [`showmap`](#how-an-edge-gets-a-name) uses.
 
 1. Every seed is run once, in order. One that crashes or times out is a finding and is not mutated. Its lineage names its own entry as the parent, with no operations, so it can be compared with it like any other finding. If none is left, the campaign ends with an error.
 2. Until the budget is spent or a stop is requested, the scheduler chooses an entry, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes becomes an entry if it reached something new, and can be chosen from then on. Without coverage nothing says so, and it is forgotten.
@@ -181,9 +183,9 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 
 **What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, which can be many entries away, performs the operations with `apply`, and compares each step with the stored file.
 
-## What it costs
+## What a campaign costs
 
-These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, on 2026-12-25, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. They say what a blind fuzzer that starts a process for each input takes there, and nothing about how it compares with others.
+These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, on 2026-12-25, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. They were measured with version 0.2.0, which had no coverage: what it did is what `--blind` does now. They say what a fuzzer that starts a process for each input takes there, and nothing about how it compares with others. What coverage adds is at the end.
 
 **Speed.** `splicefuzz fuzz`, from a release build, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
 
@@ -199,6 +201,13 @@ About three in ten of those executions crash, and a crash with AddressSanitizer 
 **Creating a campaign from 1000 seeds** of 31 bytes: 203, 211 and 203 ms, from the start of the program to its end, with one execution of `true` that took 2 ms (one machine, under other load, on ext4). Part of it is waiting for the disk, also for what other programs wrote.
 
 **Size of the output directory.** After 5000 executions on 1000 seeds of 10 bytes, with 8 findings: 2028 files with 196 KB of contents, of which 111 KB are the log. They take 8.5 MB on the disk, because each small file takes a block of 4 KiB. With one seed and 10,000 executions there are 30 files, which take 168 KiB.
+
+**What coverage adds.** These are from the same machine on 2026-12-26, with clang 23, also with other programs running:
+
+- *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. On the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 3 % fewer executions per second than a blind one: 823 against 851.
+- *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget.
+- *Once*, the greeting, which is one more start of the target.
+- *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 3 entries besides the seed and one finding, leaves 15 files, which take 108 KiB.
 
 ## Layers
 
@@ -227,6 +236,8 @@ They are subcommands of `xtask`, and CI runs them on every change.
 **`cargo xtask proto-header`** writes the C header of the runtime from the definitions in `splicefuzz-proto`. With `--check` it fails if the file is out of date.
 
 **`cargo xtask runtime`** compiles the runtime with `-Wall -Wextra -Wconversion -Werror`, with and without optimizations, and runs the analyzer of clang and clang-tidy on it, with the rules in [`.clang-tidy`](../.clang-tidy). It needs the development image.
+
+**`cargo xtask coverage-plot`** is not a check. It draws the positions that a campaign saw, from its log, as the picture in [`roadblocks.md`](roadblocks.md).
 
 **`cargo xtask unsafe-ledger`** writes [`docs/unsafe.md`](unsafe.md), the list of all `unsafe` code of the `system` crate with the reason why each piece is correct. With `--check` it fails if the file is out of date. In both modes it fails if a piece has no reason:
 

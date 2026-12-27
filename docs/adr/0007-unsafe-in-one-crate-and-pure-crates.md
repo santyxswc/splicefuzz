@@ -88,3 +88,7 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 
 * `x86_64-unknown-none` in the rustc book: <https://doc.rust-lang.org/rustc/platform-support/x86_64-unknown-none.html>
 * clippy lint list, `undocumented_unsafe_blocks`: <https://rust-lang.github.io/rust-clippy/master/index.html#undocumented_unsafe_blocks>
+
+## Notes
+
+**Note of 0.3.0 (2026-12-26).** `splicefuzz-proto` has the layouts of the shared memory, the decoders of what the target writes in it, and the C source of the runtime as text. It gets the messages of the control channel when that channel exists.

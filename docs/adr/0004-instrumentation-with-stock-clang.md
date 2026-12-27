@@ -98,3 +98,12 @@ The runtime will use only the documented callbacks of SanitizerCoverage, and CI 
 
 * Clang documentation, SanitizerCoverage: <https://clang.llvm.org/docs/SanitizerCoverage.html>
 * [ADR 0003](0003-aflpp-as-design-reference.md), on what is taken from AFL++.
+
+## Notes
+
+**Note of 0.3.0 (2026-12-26).** `splicefuzz cc` compiles with `trace-pc-guard` and `pc-table`. `trace-cmp` and the option `--cmp` are not there yet. Two details were left open:
+
+* **`-fno-sanitize-link-runtime`.** Because of the coverage, clang links the runtime of UndefinedBehaviorSanitizer into a program that has no sanitizer. That runtime handles SIGSEGV, and a crash would look like an exit code. So this option is added when the command links a program and no sanitizer is on.
+* **The oldest supported clang is 14.** The wrapper puts what it adds between `--start-no-unused-arguments` and `--end-no-unused-arguments`, so that `-Werror` does not fail because a command has no use for an option. Clang 14 is the first one that has them. CI runs all the tests with clang 23, and with clang 14 it compiles one target, lists its edges and fuzzes it.
+
+The cost of each variant has not been measured again, and `docs/performance.md` does not exist yet.

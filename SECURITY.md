@@ -34,5 +34,5 @@ Out of scope:
 - Anything that happens with the confinement disabled by `--sandbox off`, or that a layer reported as missing would have prevented.
 - A target that lies about its own coverage, uses the processor time it was given, or avoids being fuzzed well. These are limitations or ordinary bugs; please open a normal issue.
 - A severity class that is wrong. It is a heuristic.
-- The build of the target, which runs with the permissions of the user.
-- Vulnerabilities in the Linux kernel, in clang or in the sanitizers.
+- The build of the target, which runs with the permissions of the user, also through `splicefuzz cc`.
+- Vulnerabilities in the Linux kernel, in clang, in `llvm-symbolizer` or in the sanitizers.

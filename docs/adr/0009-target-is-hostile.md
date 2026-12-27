@@ -96,3 +96,10 @@ There will be one hostile target for each threat in the [threat model](../threat
 * Linux kernel documentation, "Landlock: unprivileged access control": <https://docs.kernel.org/userspace-api/landlock.html>
 * `pid_namespaces(7)` and `user_namespaces(7)` in the Linux manual pages.
 * N. Provos, M. Friedl, P. Honeyman, "Preventing Privilege Escalation", USENIX Security, 2003: the privilege separation of OpenSSH.
+
+## Notes
+
+**Note of 0.3.0 (2026-12-26).** The copy of the map exists. The separate processes, the confinement and the channel do not.
+
+* The counts are copied and cleared in one pass, after every process of the target was ended. Its cost is in [the architecture document](../architecture.md#what-it-costs).
+* `showmap` runs `llvm-symbolizer` on the debug information of the target. It is a process of its own, with an empty environment, a deadline and a maximum for its answer, and it is not confined. The [threat model](../threat-model.md#what-exists-in-v030) says what that leaves open.

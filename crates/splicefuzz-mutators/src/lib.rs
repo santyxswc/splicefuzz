@@ -70,3 +70,8 @@ const fn number(value: u32) -> NonZeroU32 {
         None => NonZeroU32::MIN,
     }
 }
+
+/// @brief Compiles the example of the README with the other examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

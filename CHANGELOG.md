@@ -6,34 +6,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-splicefuzz is guided by coverage now. `splicefuzz fuzz` keeps the inputs that reach new edges of a target that was compiled with `splicefuzz cc`, and finds bugs that a blind campaign does not. **A target that was not compiled with it needs the option `--blind`**, which does what 0.2.0 did.
+splicefuzz is guided by coverage now. `splicefuzz cc` compiles a target that reports which of its edges an input reaches, and `splicefuzz fuzz` keeps the inputs that reach new ones. So it finds bugs that a blind campaign does not.
+
+**What to do:** compile the targets again with `splicefuzz cc`, which needs clang 14 or newer. A target that was not compiled with it is refused, unless `fuzz` has the option `--blind`, which does what 0.2.0 did. Each input is still a new process.
 
 ### Added
 
-- `splicefuzz fuzz` reads the coverage of the target and keeps the inputs that reach something new. The summary says how many edges the target has. `--max-edges` is the most that it may have.
-- `splicefuzz fuzz --blind`, which does not look at the coverage. It is the way to fuzz a program that was not compiled with `splicefuzz cc`.
-- `splicefuzz showmap`, a command that runs a target once and lists the edges that the input reached, each with its count, its module and offset and, if `llvm-symbolizer` is there, its function, file and line. The output is the same in every run, wherever the program is loaded. It writes text or JSON.
-- The first roadblock, `targets/roadblocks/magic-bytes.c`: ten campaigns of ten get through it with coverage, and none without. `docs/roadblocks.md` has the measurements.
-- CI compiles and fuzzes a target with clang 14, which is the oldest supported version.
-- `splicefuzz-exec` has a setting for the coverage in `ForkExec`, and `LlvmSymbolizer`, which gives names to addresses in another process with an empty environment. `splicefuzz-engine` has `showmap` and the port `Symbolizer`, `splicefuzz-triage` the parser `parse_symbols`, which is fuzzed, and `splicefuzz` the function `showmap`.
+Commands and options:
+
 - `splicefuzz cc` and `splicefuzz c++`, which run clang with the instrumentation that reports the coverage of a target, and link a small runtime into every program. `--asan` and `--ubsan` add the sanitizers. Under the names `splicefuzz-cc` and `splicefuzz-c++` the program can be the compiler of a build system.
+- The archive of a release has those two names, as links to `splicefuzz`. The build of the release checks that they work.
+- `splicefuzz fuzz` reads the coverage of the target, and keeps the inputs that reach something new in `queue/`, with their lineage, written as safely as a finding. It mutates them like the seeds. Each one is run 5 times in all when it enters, to find what changes between runs.
+- `splicefuzz fuzz --blind` does not look at the coverage. It is the way to fuzz a program that was not compiled with `splicefuzz cc`.
+- `splicefuzz fuzz --max-edges` is the most edges that the target may have, and `--buckets classic|v5` chooses the table that groups the counts.
+- The progress, the summary and the log of `fuzz` have the edges of the target, the entries, the positions seen and the stability, and the log has an event for each entry that is added and for each calibration. All of it is left out if there is no coverage. `splicefuzz/parameters` has the coverage, the maximum of edges, the table and the number of calibration runs.
+- `splicefuzz showmap`, a command that runs a target once and lists the edges that the input reached, each with its count, its module and offset and, if `llvm-symbolizer` is there, its function, file and line. The output is the same in every run, wherever the program is loaded. It writes text or JSON.
+- `splicefuzz doctor` says whether clang accepts the options of the coverage.
+
+The target and its measurements:
+
 - The runtime, in C. It counts the hits of each edge in memory of the fuzzer, so a crash loses nothing, and says how many edges a program has before its `main` runs. Without a fuzzer the program behaves as before.
 - `docs/protocol.md`, which specifies the memory that the two sides share.
-- `splicefuzz-proto`, a new `no_std` crate with the layouts of that memory, the decoders of what the target writes in it, which treat it as hostile and are fuzzed, and the source of the runtime.
-- `splicefuzz-os` has memory that is shared with a target and never seen through a reference (`shared`), and a way to run a program that the user trusts (`tool`).
-- `splicefuzz`, the library, has the function `cc`.
-- `splicefuzz doctor` says whether clang accepts the options of the coverage.
+- The first roadblock, `targets/roadblocks/magic-bytes.c`: ten campaigns of ten get through it with coverage, and none without. `docs/roadblocks.md` has the measurements. `cargo xtask coverage-plot` draws the picture in it from the log of a campaign.
+- CI compiles and fuzzes a target with clang 14, which is the oldest supported version.
+
+The library crates:
+
+- `splicefuzz-proto`, a new `no_std` crate with the layouts of the shared memory, the decoders of what the target writes in it, which treat it as hostile and are fuzzed, and the source of the runtime.
 - `splicefuzz-core` has the module `coverage`: traces of counts, the two tables of buckets, `classic` and `v5`, and the map of what was seen. Comparing counts that were not put in buckets does not compile. It is fuzzed.
-- `splicefuzz-engine` keeps the inputs that reach something new, if the executor reports coverage. It mutates them like the seeds, runs each one 5 times when it enters to find what changes between runs, and saves a finding only if it reached something new. The new port `Feedback` judges the traces, and `CoverageFeedback` is the one that ships. There are events for each entry that is added and for each calibration, and the progress and the summary have the entries, the positions seen and the stability.
-- `splicefuzz-store` writes the entries that a campaign adds to `queue/`, with their lineage, as safely as a finding.
-- `splicefuzz fuzz --buckets classic|v5` chooses the table. It is stored in `splicefuzz/parameters` with the number of calibration runs.
-- The log and the summary of `fuzz` have fields for the coverage, which are left out if there is none. `splicefuzz/parameters` has the lines `coverage` and `max-edges`.
+- `splicefuzz-engine` has the port `Feedback`, which judges the traces, with `CoverageFeedback` as the implementation that ships, and `showmap` with the port `Symbolizer`.
+- `splicefuzz-exec` has a setting for the coverage in `ForkExec`, and `LlvmSymbolizer`, which gives names to addresses.
+- `splicefuzz-triage` has the parser `parse_symbols`, which is fuzzed.
+- `splicefuzz-os` has memory that is shared with a target and never seen through a reference (`shared`), and a way to run a program that the user trusts (`tool`).
+- `splicefuzz`, the library, has the functions `cc` and `showmap`.
 
 ### Changed
 
 - **`splicefuzz fuzz` refuses a target that was not compiled with `splicefuzz cc`**, with the exit code 3, unless it has `--blind`.
+- With coverage, a finding is saved only if it reached something new.
 - `Executor` has the function `map_len`, and `run` takes the trace that it fills. `Ports` has the field `feedback`, and `Corpus` the function `add`. An executor without coverage returns 0 and leaves the trace empty.
 - The error for a lineage that names no parent says that the input is not a seed, because it can be about an entry of the queue too.
+- The note of `splicefuzz doctor` about `llvm-symbolizer` says that `showmap` uses it too.
+- The examples in the READMEs of all the library crates are compiled and run with the tests.
+
+### Security
+
+- The coverage comes from memory that the target writes. The fuzzer copies it when no process of the target is left and judges only the copy, so what the target writes there can make its coverage false and nothing else.
+- `splicefuzz showmap` runs `llvm-symbolizer` on files that the target names. It is another process, with an empty environment, a deadline and a maximum for its answer, and **it is not confined**. `--no-symbolize` does without it.
+- The [threat model](docs/threat-model.md#what-exists-in-v030) says what else this version opens: the constructors of the target run before any input, and `splicefuzz cc` trusts the compiler and its arguments.
 
 ## [0.2.0] - 2026-12-25
 

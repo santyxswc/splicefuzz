@@ -2,7 +2,7 @@
 
 A roadblock is a place in a program that random changes of an input do not get through. Each one here is a small program with one obstacle and a bug behind it, in [`targets/`](../targets/README.md). A campaign has solved it when it finds the bug.
 
-This table says what each configuration of splicefuzz solves, with a budget of executions that is the same for all. It has one row and two configurations now, and grows with the techniques that are planned.
+This table says what each configuration of splicefuzz solves, with a budget of executions that is the same for all. It has one row and two configurations now, and is meant to grow with the techniques that are planned.
 
 | Roadblock | Budget of each campaign | `--blind` | Coverage |
 | --- | --- | --- | --- |
@@ -22,8 +22,7 @@ The curve ends below the 8 edges because it only has what the inputs that comple
 
 ```sh
 ./dev.sh cargo build --release --locked --package splicefuzz-cli
-mkdir -p target/roadblock/seeds
-printf AAAAAAAA > target/roadblock/seeds/a
+./dev.sh sh -c 'mkdir -p target/roadblock/seeds && printf AAAAAAAA > target/roadblock/seeds/a'
 ./dev.sh target/release/splicefuzz cc -- -O2 -static \
     -o target/roadblock/magic-bytes targets/roadblocks/magic-bytes.c
 ./dev.sh target/release/splicefuzz fuzz -i target/roadblock/seeds -o target/roadblock/campaign \
