@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 splicefuzz is guided by coverage now. `splicefuzz cc` compiles a target that reports which of its edges an input reaches, and `splicefuzz fuzz` keeps the inputs that reach new ones. So it finds bugs that a blind campaign does not.
 
 **What to do:** compile the targets again with `splicefuzz cc`, which needs clang 14 or newer. A target that was not compiled with it is refused, unless `fuzz` has the option `--blind`, which does what 0.2.0 did. Each input is still a new process.
@@ -89,6 +91,7 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.2.0
 [0.1.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.1.0
