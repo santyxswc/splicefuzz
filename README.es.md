@@ -289,7 +289,9 @@ El archivo trae también `splicefuzz-cc` y `splicefuzz-c++`, dos enlaces a `spli
 CC=splicefuzz-cc CXX=splicefuzz-c++ ./configure
 ```
 
-También sirve una ruta absoluta. `cargo install` solo instala `splicefuzz`; en [`docs/cli.md`](docs/cli.md#in-a-build-system) (en inglés) se explica cómo crear los dos nombres.
+También sirve una ruta absoluta.
+
+Los crates están en [crates.io](https://crates.io/crates/splicefuzz-cli) desde la versión 0.5.0, y `cargo install --locked splicefuzz-cli` compila el programa a partir de ellos. No tienen procedencia firmada, que el archivo de la release sí tiene ([`docs/supply-chain.md`](docs/supply-chain.md#what-is-not-covered), en inglés). `cargo install` solo instala `splicefuzz`; en [`docs/cli.md`](docs/cli.md#in-a-build-system) (en inglés) se explica cómo crear los dos nombres.
 
 ## Cómo está diseñado
 
