@@ -9,6 +9,8 @@
 
 //! @brief What a finding is, and the port through which it is saved.
 
+use alloc::vec::Vec;
+
 use splicefuzz_core::lineage::Lineage;
 use splicefuzz_core::{Signal, Verdict};
 
@@ -26,6 +28,13 @@ pub enum FindingKind {
     },
     /// @brief The target was still running at the deadline.
     TimedOut,
+    /// @brief A signal killed a process of the target, and a new process with the
+    /// same input did not crash. The cause can be in the inputs that the process
+    /// had run before, in a thread, or outside of the target.
+    NotReproduced {
+        /// @brief The signal.
+        signal: Signal,
+    },
 }
 
 impl FindingKind {
@@ -34,7 +43,8 @@ impl FindingKind {
     /// @param verdict How an execution ended.
     ///
     /// @return The kind, or `None` if the target completed. It is a finding
-    /// exactly when [`Verdict::is_finding`] says so.
+    /// exactly when [`Verdict::is_finding`] says so. No verdict is a
+    /// [`FindingKind::NotReproduced`].
     ///
     /// @example
     ///
@@ -76,8 +86,15 @@ pub struct Finding<'a> {
     /// @brief What [`Executor::diagnostics`](crate::Executor::diagnostics) gave
     /// for this execution.
     ///
+    /// For a crash that was not reproduced, it is what the process that crashed
+    /// had written: [`Evidence::diagnostics`](crate::Evidence::diagnostics).
+    ///
     /// @warning The target chose these bytes. Escape them before they are shown.
     pub diagnostics: &'a [u8],
+    /// @brief For a crash that was not reproduced, the last inputs that the same
+    /// process had run before this one, the oldest one first. Any other finding
+    /// has none.
+    pub earlier: &'a [Vec<u8>],
 }
 
 /// @brief Saves findings.
@@ -91,8 +108,9 @@ pub trait FindingSink {
     /// @brief Saves one finding.
     ///
     /// Within a campaign the calls come in the order of
-    /// [`Finding::execution`], and no two have the same one. Two with the same
-    /// input have different kinds.
+    /// [`Finding::execution`]. Two can have the same one only if the first is a
+    /// crash that was not reproduced, and the second is how the new process
+    /// ended. Two with the same input have different kinds.
     ///
     /// @param finding The finding. It is borrowed only for the call.
     ///

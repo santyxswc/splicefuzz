@@ -69,6 +69,14 @@ pub enum Ending {
     },
     /// @brief It was killed at the deadline.
     TimedOut,
+    /// @brief A signal ended a process of the target, and a new process did not
+    /// die with the same input.
+    NotReproduced {
+        /// @brief Number of the signal.
+        signal: u8,
+        /// @brief Its name, if it has one.
+        signal_name: Option<&'static str>,
+    },
 }
 
 impl Ending {
@@ -110,6 +118,10 @@ impl From<FindingKind> for Ending {
         match kind {
             FindingKind::Crashed { signal } => Self::crashed(signal),
             FindingKind::TimedOut => Self::TimedOut,
+            FindingKind::NotReproduced { signal } => Self::NotReproduced {
+                signal: signal.number(),
+                signal_name: signal_name(signal),
+            },
         }
     }
 }
@@ -138,8 +150,8 @@ pub struct Findings {
 ///
 /// @param coverage Whether the campaign has coverage.
 ///
-/// @return One object for each, the crashes by the number of their signal and
-/// then the timeouts.
+/// @return One object for each: the crashes by the number of their signal, then
+/// the timeouts, and then what was not reproduced, by the signal.
 #[must_use]
 pub fn findings(counts: &BTreeMap<FindingKind, FindingCounts>, coverage: bool) -> Vec<Findings> {
     counts
@@ -271,7 +283,7 @@ pub const fn stop(reason: StopReason) -> &'static str {
 ///
 /// @param reproducibility What the campaign says.
 ///
-/// @return The number of the first one that timed out, or `None`.
+/// @return The number of the first one that reached a deadline, or `None`.
 #[must_use]
 pub const fn first_timeout(reproducibility: Reproducibility) -> Option<u64> {
     match reproducibility {

@@ -11,6 +11,7 @@
 
 mod coverage;
 mod determinism;
+mod doubts;
 mod endings;
 mod events;
 mod findings;

@@ -15,7 +15,7 @@
 //! has to be written again, so nothing stops the target from writing to it.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Write as _};
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::fs::FileExt as _;
 
@@ -214,25 +214,49 @@ impl CappedCapture {
     /// @brief Reads what was written.
     ///
     /// The length is not taken from any offset, because the target controls the
-    /// offset of its descriptor.
+    /// offset of its descriptor. It is asked of the file: what is after the last
+    /// page that anybody wrote is not read, and would be zeros. So it costs little
+    /// if little was written, wherever that is.
     ///
     /// @return The bytes up to the last one that is not zero. Zeros that the
     /// target wrote at the end cannot be told from the part of the file that it
     /// did not reach, and are left out.
     ///
-    /// @retval `Err(_)` The file cannot be opened again or read.
+    /// @retval `Err(_)` The file cannot be read.
     ///
     /// @warning The target wrote these bytes. A descendant that is still alive
     /// can go on writing, so two calls can give different results.
     pub fn contents(&self) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        reopen(&self.file, OpenOptions::new().read(true))?.read_to_end(&mut bytes)?;
+        let len = usize::try_from(self.end_of_data()?).map_err(io::Error::other)?;
+        let mut bytes = vec![0; len];
+        self.file.read_exact_at(&mut bytes, 0)?;
         let length = bytes
             .iter()
             .rposition(|byte| *byte != 0)
             .map_or(0, |last| last + 1);
         bytes.truncate(length);
         Ok(bytes)
+    }
+
+    /// @brief Finds the end of the last part of the file that is not a hole.
+    ///
+    /// The kernel says where the holes are. A target can leave many of them, but
+    /// not more than one for each page of the file.
+    ///
+    /// @return The offset, or zero if there is no such part. Every byte from there
+    /// on reads as zero.
+    ///
+    /// @retval `Err(_)` The system refuses.
+    fn end_of_data(&self) -> io::Result<u64> {
+        let mut end = 0;
+        loop {
+            // Only this process moves the offset of this descriptor.
+            match rustix::fs::seek(&self.file, SeekFrom::Data(end)) {
+                Err(Errno::NXIO) => return Ok(end),
+                Err(error) => return Err(error.into()),
+                Ok(start) => end = rustix::fs::seek(&self.file, SeekFrom::Hole(start))?,
+            }
+        }
     }
 }
 
@@ -281,7 +305,77 @@ pub(crate) fn reopen(file: &File, options: &OpenOptions) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
     use super::*;
+
+    /// @brief Reads a whole capture and drops the zeros at the end, which is what
+    /// [`CappedCapture::contents`] has to give without reading all of it.
+    ///
+    /// @param capture The capture.
+    ///
+    /// @return The bytes.
+    fn all_of(capture: &CappedCapture) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut file = reopen(&capture.file, OpenOptions::new().read(true)).unwrap();
+        file.read_to_end(&mut bytes).unwrap();
+        while bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+        bytes
+    }
+
+    #[test]
+    fn nothing_is_hidden_wherever_it_is_written() {
+        const PAGE: u64 = 4096;
+        // The last page is not whole.
+        const CAPACITY: u64 = 40 * PAGE + 100;
+        let edges = [0, 1, PAGE - 1, PAGE, 7 * PAGE + 9, 40 * PAGE, CAPACITY - 1];
+        // Every set of these places, in both orders, by a target that seeks.
+        for set in 0_u32..1 << edges.len() {
+            for backwards in [false, true] {
+                let capture = CappedCapture::new(CAPACITY).unwrap();
+                let target = File::from(capture.writer().unwrap());
+                let mut places: Vec<u64> = (0..edges.len())
+                    .filter(|bit| set & (1 << bit) != 0)
+                    .map(|bit| edges[bit])
+                    .collect();
+                if backwards {
+                    places.reverse();
+                }
+                for place in &places {
+                    target.write_all_at(b"x", *place).unwrap();
+                }
+                let found = capture.contents().unwrap();
+                assert_eq!(found, all_of(&capture), "{places:?}");
+                let last = places.iter().max().map_or(0, |last| last + 1);
+                assert_eq!(found.len() as u64, last);
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_target_does_to_the_holes_changes_nothing() {
+        let capture = CappedCapture::new(1 << 20).unwrap();
+        let target = File::from(capture.writer().unwrap());
+        // A page that is reserved and not written, one that has only zeros, and
+        // one that was written and is a hole again.
+        rustix::fs::fallocate(&target, FallocateFlags::KEEP_SIZE, 1 << 19, 4096).unwrap();
+        target.write_all_at(&[0; 5000], 600_000).unwrap();
+        assert_eq!(capture.contents().unwrap(), b"");
+        target.write_all_at(b"end", 900_000).unwrap();
+        let hole = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+        rustix::fs::fallocate(&target, hole, 900_000 / 4096 * 4096, 4096).unwrap();
+        assert_eq!(capture.contents().unwrap(), b"");
+        target.write_all_at(b"here", 100).unwrap();
+        // The most holes that fit: every other page.
+        for page in (0..256).step_by(2) {
+            target.write_all_at(b"x", page * 4096 + 7).unwrap();
+        }
+        let found = capture.contents().unwrap();
+        assert_eq!(found, all_of(&capture));
+        assert_eq!(found.len(), 254 * 4096 + 8);
+    }
 
     #[test]
     fn a_kernel_without_the_no_exec_flag_gets_the_file_without_it() {

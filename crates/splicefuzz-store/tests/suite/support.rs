@@ -125,6 +125,7 @@ pub fn record_jello(campaign: &mut Campaign) -> SavedInput {
             input: b"Jello",
             lineage: &set_first(0, b'J'),
             diagnostics: b"==1==ERROR",
+            earlier: &[],
         })
         .unwrap()
 }

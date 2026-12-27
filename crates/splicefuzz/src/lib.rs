@@ -66,7 +66,7 @@ mod target;
 pub use cc::{CcOptions, Language, cc};
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
-pub use fuzz::{FuzzOptions, FuzzReport, StopOnSignal, fuzz};
+pub use fuzz::{ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher, fuzz};
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 pub use showmap::{ShowmapOptions, ShowmapReport, showmap};
@@ -77,7 +77,9 @@ pub use splicefuzz_engine::{
     Budget, Coverage, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
     Reproduction, StopReason, StopSignal, Summary,
 };
-pub use splicefuzz_exec::{CoreDumps, CoverageMode, ExecError, GreetingError, TargetGuards};
+pub use splicefuzz_exec::{
+    CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,
+};
 pub use splicefuzz_os::file::ReadError;
 pub use splicefuzz_os::probe::signal_name;
 pub use splicefuzz_store::{SavedInput, SkipReason, Skipped, Step, StoreError};

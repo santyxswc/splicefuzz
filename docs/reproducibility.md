@@ -1,12 +1,12 @@
 # Repeating a campaign
 
-**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.3.0.
+**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.4.0.
 
-It holds with coverage and with `--blind`. It does not hold if an execution times out, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
+It holds with coverage and with `--blind`. It holds with each [executor](#with-each-executor), if it is the same one. It does not hold if an execution reaches its deadline, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
 
 ## What is equal
 
-The **reproducible part** of the output directory: `queue/`, `crashes/`, `hangs/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters`. The files have the same names and the same bytes. What each one contains is specified in [`output-directory.md`](output-directory.md#the-part-that-repeats).
+The **reproducible part** of the output directory: `queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters`. The files have the same names and the same bytes. What each one contains is specified in [`output-directory.md`](output-directory.md#the-part-that-repeats).
 
 Two things are left out because they change in each run: `events.jsonl` and `splicefuzz/diagnostics/`. [The last section](#what-does-not-repeat) says why.
 
@@ -46,33 +46,34 @@ fb0a05bf763b2b44bed5b1af1e458624a1ee2fe14ae1d5630e94f1bf3bb02934  -
 
 The checksum covers the names too. With another build of clang the edges can have other numbers, and then the checksum can be another one, the same in both directories. `splicefuzz/parameters` is not in it because it has the version of splicefuzz and the path of the target.
 
-Two tests do the same comparison in every change: `the_same_seed_leaves_the_same_tree_with_coverage`, in [`guided.rs`](../crates/splicefuzz-cli/tests/suite/guided.rs), and `the_same_seed_leaves_the_same_tree`, in [`fuzz.rs`](../crates/splicefuzz-cli/tests/suite/fuzz.rs), for blind campaigns on two targets. Both also check that another seed leaves other files.
+Two tests do the same comparison in every change: `the_same_seed_leaves_the_same_tree_with_coverage`, in [`guided.rs`](../crates/splicefuzz-cli/tests/suite/guided.rs), and `the_same_seed_leaves_the_same_tree`, in [`fuzz.rs`](../crates/splicefuzz-cli/tests/suite/fuzz.rs), for blind campaigns on two targets. Both also check that another seed leaves other files. A third one, `every_executor_gives_the_same_campaign` in [`executors.rs`](../crates/splicefuzz-cli/tests/suite/executors.rs), does it with each executor, and compares them.
 
 ## What it depends on
 
 - **The seed**, `--seed`. If none is given, the system gives one. It is in the first line on the standard error, in the log, in the summary and in `splicefuzz/parameters`.
 - **The seed files**, with their names. The bytes of the names decide the order, and the order decides the number of each seed in the queue. Renaming a file can change the campaign. Their dates and permissions do not count, as long as they can be read.
-- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the budget, the deadline of an execution, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
+- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the budget, the executor and how many inputs one process runs, the deadlines, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
 - **A budget in executions.** A budget in time ends at a different execution in each run. What was done up to there still repeats: the line `repeat` of the summary gives the number of executions, and with it as the budget the campaign saves the same inputs. Only the line `budget-executions` of the parameters differs. The same is true of a campaign that was stopped with Ctrl-C.
 - **The target.** What it does has to be a function of its input. A program that was compiled again with another compiler or another C library is another target.
 - **With coverage, how it was compiled.** The compiler, its version, its options and the sanitizers decide which edges there are and which number each one has. So the same source gives another campaign when it is built in another way, also if the program does the same. A library that it loads counts too, if it is instrumented. To repeat a campaign on another machine, take the compiled program and not only the source.
 
-`--deterministic` does not change which inputs are made. It refuses a budget in time and makes the progress depend on the number of executions, so that the log has the same events too.
+`--deterministic` does not change which inputs are made. It refuses a budget in time and makes the progress depend on the number of executions, so that the log has the same events too. It also keeps the deadline at 1 s if there is no `--timeout`. Without `--deterministic` the deadline comes from how long the seeds took, so another run has another one. That changes nothing in the inputs as long as no execution reaches it.
 
 ## Where it ends
 
-**The first timeout.** Whether an execution reaches its deadline depends on how busy the machine is. splicefuzz says so instead of hiding it: the log has an event `reproducibility_lost` with the number of the execution, and the summary changes its line `repeat`. This is from a blind campaign on a target that sleeps when the input is not `hello`:
+**The first execution that reaches its deadline.** Whether an execution reaches its deadline depends on how busy the machine is. splicefuzz says so instead of hiding it: the log has an event `reproducibility_lost` with the number of the execution, and the summary changes its line `repeat`. This is from a blind campaign on a target that sleeps when the input is not `hello`:
 
 ```text
 seed       1
 ended      the budget is spent
-ran        30 executions in 6.1 s (4 per second)
+ran        30 executions in 35.1 s (0 per second)
 findings   8 findings saved, 21 more not saved
   timeout: 8 saved, 0 repeated, 21 over the limit
-repeat     not exactly: execution 2 timed out, and what follows it may differ
+executor   forkexec, with a deadline of 200 ms, and 29 inputs run again in a new process
+repeat     not exactly: execution 2 reached its deadline, and what follows it may differ
 ```
 
-What was saved before that execution repeats. What came after it may or may not. An execution that almost timed out leaves no sign: in another run it can go over the deadline. If a target is slow, give it a longer `--timeout`.
+What was saved before that execution repeats. What came after it may or may not. That is also so if the input was only slow. An execution that almost timed out leaves no sign: in another run it can go over the deadline. If a target is slow, give it a longer `--timeout`.
 
 **A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. With `--blind`, the inputs it is given are still the same in each run, because nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ. With coverage, which is the default, more depends on the target: see [below](#with-coverage).
 
@@ -83,6 +84,28 @@ What the target reaches decides which inputs are kept, and so what is made next.
 If some positions of the trace change between runs of one input, the campaign can differ from there on. Calibration looks for them: each entry is run 5 times when it enters, and the positions that were not the same are not judged any more. That makes the campaign depend less on them. It does not make it repeat, because a position counts until it is found out. The sign is the stability in the summary and in the log. With 100.0 % no such position was seen, and with less the campaign may not repeat.
 
 The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them.
+
+### With each executor
+
+[`--executor`](cli.md#how-an-input-is-run) says how an input is run. `auto` chooses by what the target is, and the choice is in the line `repeat` and in the parameters. A target that is a function of its input gives the same campaign with all three: the same files, except for the lines `executor` and `iterations` of the parameters. The tests check it on the target of the [roadblocks](roadblocks.md) and on a harness. What each one adds to the things that a campaign can depend on:
+
+| Executor | What an input can depend on |
+| --- | --- |
+| `forkexec` | The input, and what the target reads from outside |
+| `forkserver` | Also what the target did before its `main`, once for all the inputs. If it read the clock or random numbers there, every input of that forkserver has the same values. A shared file that a child changes is changed for the next ones |
+| `persistent` | Also everything that the inputs before it, in the same process, left in the memory of the target: variables, the heap, open files |
+
+**State that a harness keeps** does not make a campaign impossible to repeat by itself. The same inputs come in the same order, and each process takes the same number of them, so the state is the same too. A test does it with a harness that crashes at every tenth input of a process. But anything that ends a process at another moment moves the borders between processes, and then the results differ: a deadline that is reached, or a forkserver that somebody kills. A harness without state does not notice, and a test kills the forkserver of one during a campaign and compares the files.
+
+**To find out whether a harness has state**, run the same campaign with `--iterations 1`, where each input has a process of its own, and compare:
+
+```sh
+splicefuzz fuzz -i seeds -o many --seed 3 --budget 10000x --deterministic -- ./harness
+splicefuzz fuzz -i seeds -o one --seed 3 --budget 10000x --deterministic --iterations 1 -- ./harness
+diff -r -x events.jsonl -x diagnostics many one
+```
+
+Without state, only the line `iterations` differs. A stability below 100 % and files in `not-reproduced/` are other signs of it.
 
 ### With another version
 

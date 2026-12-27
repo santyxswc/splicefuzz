@@ -9,18 +9,78 @@
 
 //! @brief The port through which the engine runs a target.
 
+use alloc::vec::Vec;
 use core::time::Duration;
 
-use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::{Raw, Trace};
+use splicefuzz_core::{Signal, Verdict};
+
+/// @brief What an executor knows about an execution besides its verdict.
+///
+/// An executor that runs many inputs in one process, or that lets a process of
+/// the target speak for another one, can see something that a new process does
+/// not repeat. It does not hide it, and it does not call it a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Standing {
+    /// @brief Nothing contradicts the verdict.
+    #[default]
+    Firm,
+    /// @brief A process of the target died by this signal with the input, or
+    /// after the ones before it, and a new process did not. The verdict and the
+    /// trace are the ones of the new process. [`Executor::evidence`] has the
+    /// rest.
+    NotReproduced {
+        /// @brief The signal of the process that died.
+        signal: Signal,
+    },
+    /// @brief The input was still running at the deadline, and ended within a
+    /// longer one. The verdict says how. It is slow, and it did not hang.
+    Slow,
+}
 
 /// @brief What one execution of the target gave.
+///
+/// It is one execution for the campaign, also if the executor ran the input a
+/// second time to be sure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Execution {
     /// @brief How it ended.
     pub verdict: Verdict,
     /// @brief How long it took, measured by the executor.
     pub elapsed: Duration,
+    /// @brief What there is to say about the verdict.
+    pub standing: Standing,
+}
+
+impl Execution {
+    /// @brief Describes an execution about which there is no doubt.
+    ///
+    /// @param verdict How it ended.
+    ///
+    /// @param elapsed How long it took.
+    ///
+    /// @return The execution.
+    #[must_use]
+    pub const fn firm(verdict: Verdict, elapsed: Duration) -> Self {
+        Self {
+            verdict,
+            elapsed,
+            standing: Standing::Firm,
+        }
+    }
+}
+
+/// @brief What is known about a process that died and whose death was not
+/// repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Evidence<'a> {
+    /// @brief What that process had written to its standard error.
+    ///
+    /// @warning The target chose these bytes. Escape them before they are shown.
+    pub diagnostics: &'a [u8],
+    /// @brief The last inputs that it had run before, the oldest one first. They
+    /// are copies that the target could never write to.
+    pub earlier: &'a [Vec<u8>],
 }
 
 /// @brief Runs a target.
@@ -57,7 +117,7 @@ pub struct Execution {
 ///             Some(signal) if input.contains(&b'!') => Verdict::Crashed { signal },
 ///             _ => Verdict::Completed { exit_code: 0 },
 ///         };
-///         Ok(Execution { verdict, elapsed: Duration::ZERO })
+///         Ok(Execution::firm(verdict, Duration::ZERO))
 ///     }
 ///
 ///     fn diagnostics(&self) -> &[u8] {
@@ -114,4 +174,24 @@ pub trait Executor {
     ///
     /// @warning The target chose these bytes. Escape them before they are shown.
     fn diagnostics(&self) -> &[u8];
+
+    /// @brief Gives what is known about the death that the last execution did
+    /// not repeat.
+    ///
+    /// @return The evidence. It means something only after an execution that is
+    /// [`Standing::NotReproduced`]. An executor that never says that has none.
+    fn evidence(&self) -> Evidence<'_> {
+        Evidence::default()
+    }
+
+    /// @brief Changes how long an execution may take, from the next one on.
+    ///
+    /// The campaign calls it once, after the seeds, if the deadline is to come
+    /// from them. See [`Deadline`](crate::Deadline).
+    ///
+    /// @param _timeout The deadline.
+    ///
+    /// @note This does nothing, which is right for an executor that never waits
+    /// for a process. Every other one has to replace it.
+    fn set_timeout(&mut self, _timeout: Duration) {}
 }

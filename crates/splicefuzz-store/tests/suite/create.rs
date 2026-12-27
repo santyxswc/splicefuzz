@@ -78,7 +78,7 @@ fn everything_is_only_for_the_owner() {
     let mut campaign = campaign(&root.path("out"));
     record_jello(&mut campaign);
     let tree = tree(&root.path(""));
-    assert_eq!(tree.len(), 12 + 9);
+    assert_eq!(tree.len(), 15 + 9);
     for (path, (mode, contents)) in tree {
         let expected = if contents.is_some() { 0o600 } else { 0o700 };
         assert_eq!(mode, expected, "{}", path.display());

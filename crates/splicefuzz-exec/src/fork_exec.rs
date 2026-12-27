@@ -528,7 +528,7 @@ impl ForkExec {
         self.diagnostics = capture.contents().map_err(during(Step::Capture))?;
         self.sweep = Some(sweep);
         self.pid = Some(pid);
-        Ok(Execution { verdict, elapsed })
+        Ok(Execution::firm(verdict, elapsed))
     }
 }
 
@@ -576,6 +576,13 @@ impl Executor for ForkExec {
     /// @return The bytes, up to the capacity. Zeros at the end are lost.
     fn diagnostics(&self) -> &[u8] {
         &self.diagnostics
+    }
+
+    /// @brief Changes how long one execution may take.
+    ///
+    /// @param timeout The deadline. It is also the one of another greeting.
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
     }
 }
 

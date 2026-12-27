@@ -34,7 +34,7 @@ impl Executor for CrashesOnBang {
             Some(signal) if input.contains(&b'!') => Verdict::Crashed { signal },
             _ => Verdict::Completed { exit_code: 0 },
         };
-        Ok(Execution { verdict, elapsed: Duration::ZERO })
+        Ok(Execution::firm(verdict, Duration::ZERO))
     }
 
     fn diagnostics(&self) -> &[u8] {

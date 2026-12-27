@@ -32,10 +32,7 @@ impl Executor for Fake {
         let counts = self.0?;
         trace.reset(counts.len());
         trace.counts_mut().copy_from_slice(counts);
-        Ok(Execution {
-            verdict: Verdict::TimedOut,
-            elapsed: Duration::ZERO,
-        })
+        Ok(Execution::firm(Verdict::TimedOut, Duration::ZERO))
     }
 
     fn diagnostics(&self) -> &[u8] {

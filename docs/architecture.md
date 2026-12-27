@@ -12,7 +12,7 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
-| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input, and reads its coverage if it is asked to. `Session`: a target that stays alive and creates its own children, described [below](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
+| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | Three executors: `ForkExec` starts a new process for each input, `Forkserver` has a child of a target that stays alive for each one, and `Persistent` runs many in one child. `Retrying` and `Confirming` go around the last two in a [campaign](#the-executors-of-a-campaign). `Session`: the [target that stays alive](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
@@ -41,13 +41,13 @@ The program has seven commands, and each one is a function of the facade, which 
 
 With coverage, the target also gets a descriptor of the memory in which it counts, and there is more to do. Before the first run, a greeting asks how many edges the target has. Before the step 3, the header of that memory is cleared. After the step 6, when no process of the target is left, the counts are copied out and the memory is left with zeros. [Below](#how-the-executor-reads-the-map) are the details.
 
-`fuzz` does this for every input, always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
+`fuzz` does this for every input with `--executor forkexec`, and for the inputs that have to be [confirmed](#the-executors-of-a-campaign) with the other executors. It is always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
 A target that could not be started is an error and never a verdict. Nothing of this confines the target. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
 ## A target that stays alive
 
-**No command uses this yet.** `splicefuzz fuzz` starts a process for each input. `Session`, in `splicefuzz-exec`, is what an executor will be built on.
+`Session`, in `splicefuzz-exec`, is what two of the [executors](#the-executors-of-a-campaign) are built on.
 
 The runtime of `splicefuzz cc` is also a forkserver ([ADR 0012](adr/0012-two-pipes-to-a-forkserver.md)). The target is started once, and it calls `fork` when it is told to. A program with its own `main` gets a child for each input. A harness of libFuzzer can also have a child that runs many. The messages, the order and the deadlines are in [`protocol.md`](protocol.md#the-channel). The parts are these:
 
@@ -57,16 +57,70 @@ The runtime of `splicefuzz cc` is also a forkserver ([ADR 0012](adr/0012-two-pip
 - **An outcome is what the target says**, except for a timeout. A violation of the protocol is an error with its name, and never an outcome. After either, everything of the target is killed, and the session only gives what the last input left.
 - **The cleaning is the one of `ForkExec`**, with a difference: the process group has the forkserver in it, so it is killed only at the end. What an input leaves is found among the children that this process adopted, after each child that ends and every 100 inputs of a persistent child.
 
-**What it costs.** One processor of the same machine, with clang 23, on 2026-12-26. Other programs were running, and the load average of the last minute was between 12 and 19 on 16 threads. The counts are taken after each input (`target/release/examples/session`, of `splicefuzz-exec`):
+**What it costs.** One processor of a Ryzen 7 5700G, with clang 23, on 2026-12-26. Other programs were running, and the load average of the last minute was between 4 and 6 on 16 threads. The counts are taken after each input, and the standard error is not read in the sessions (`taskset -c 3 target/release/examples/session`, of `splicefuzz-exec`; the best of five rounds):
 
 | Target | New process | A child for each input | One child for all |
 | --- | --- | --- | --- |
-| A harness that does nothing | 1608 µs | 241 µs | 9.8 µs |
-| [`harness.c`](../testing/programs/harness.c) | 1422 µs | 248 µs | 10.0 µs |
-| The same with AddressSanitizer | 4737 µs | 1456 µs | 10.1 µs |
-| [`session-main.c`](../testing/programs/session-main.c), with its own `main` | 1349 µs | 253 µs | — |
+| A harness that does nothing | 599 µs | 226 µs | 9.3 µs |
+| The same with AddressSanitizer | 3342 µs | 1195 µs | 9.9 µs |
+| [`magic-bytes.c`](../targets/roadblocks/magic-bytes.c), with its own `main` and linked with `-static` | 444 µs | 168 µs | — |
 
-Starting a session and ending it takes about 0.8 ms, and 3.8 ms with AddressSanitizer. Looking for processes that were left takes 12 µs, which is more than an input of a persistent child, and that is why it is not done after each one. About half of the time of a new process is not the process: `ForkExec` reads all of the file for the standard error, which has 1 MiB, also when it is empty. With a file of 4 KiB the first number is 731 µs.
+Starting a session and ending it takes 0.65 ms, 3.1 ms with AddressSanitizer, and 0.51 ms for the static program. That is what it costs to start a dead target again. Looking for processes that were left takes 12 µs, which is more than an input of a persistent child, and that is why it is not done after each one. The file for the standard error has 1 MiB, and only its parts with data are read: the kernel says where they are. Reading all of it, as versions up to 0.3.0 did, takes longer than a child for an input does. The [table of the campaigns](#the-executors-of-a-campaign) has both.
+
+## The executors of a campaign
+
+`splicefuzz fuzz --executor` has three values and `auto`, which takes the fastest that the target allows. All three are behind the port `Executor`, and give the same trace for the same input if the target is deterministic.
+
+```text
+ForkExec                                             a new process for each input
+Confirming<Retrying<Forkserver>, ForkExec>           a child for each input
+Confirming<Retrying<Persistent>, ForkExec>           a child for many inputs
+Confirming<ForkExec, ForkExec>                       what forkexec is in a campaign
+```
+
+**One execution, in each mode:**
+
+1. `ForkExec` does the [six steps](#how-a-target-is-run) above, with a process that the kernel started and whose end the kernel tells.
+2. `Forkserver` starts the target with the first input, and again if it is dead. For each input it writes the input to the shared file, tells the forkserver to spawn, and waits for the report of the end or for the deadline. Then it ends what the child left, takes the counts and reads the standard error.
+3. `Persistent` also needs a child. It writes the input to shared memory, says run, and waits for done, for the end of the child or for the deadline. Then it takes the counts and the standard error, both of which start empty with each input. After 1000 inputs (`--iterations`) the child is told to end, and the next input gets another one.
+
+The counts are taken only when the protocol says that nobody writes them: after the child has ended, or between done and the next run. After a deadline or a violation the whole session is killed, and the next one has a new map, a new input and new pipes.
+
+**A death is not always of the input that was running.** A persistent child remembers what earlier inputs did to it. So `Persistent` keeps its own copies of the last 8 inputs before the current one. Eight is a choice: enough to see what came before, and with inputs of the default maximum they are 8 MiB. If the child had already died when an input comes, that input is run in another child, and the death is told apart. If it dies when it is told to end, the last input gets the blame.
+
+**`Retrying` starts a target again.** It does so before an input, up to 3 times in a row. If the third fails too, the campaign ends with a typed error. A start that works sets the count back, so a target that kills its forkserver with each input is started for each input, and never gives up. If the target ends or breaks the protocol while it has an input, that is no error and no verdict: the input is *suspicious*.
+
+**`Confirming` asks a new process.** It has the fast executor and a clean `ForkExec`:
+
+| The fast one says | The clean one says | What the engine gets |
+| --- | --- | --- |
+| completed | is not asked | completed |
+| crashed | crashed, with any signal | the crash of the clean one |
+| crashed | something else | what the clean one says, not reproduced |
+| timed out | ended | what the clean one says, slow |
+| timed out | timed out | timed out |
+| a child had died before this input | anything | what the clean one says, not reproduced |
+| nothing: the input is suspicious | anything | what the clean one says |
+
+A second signal is still a confirmation. The same bug can abort in one process and be a SIGSEGV in another, and the verdict that counts is the one that can be repeated. The trace and the report of a finding are always those of the clean run, so a report of AddressSanitizer is of a process that ran nothing else. The clean one has a deadline of its own, which is three times the other and at least 1 s, or `--hang-timeout`. If `ForkExec` is the fast one, its crashes are of a new process already, and only its timeouts are run again. The confirmation is part of the execution, and is not counted as another one.
+
+**What a session says is not believed when it is bad news, and is when it is good.** A target that took over its forkserver can hide a crash by saying that the input completed. To find that out, every input would need a new process. The [threat model](threat-model.md) lists it.
+
+**What this costs.** Executions per second of whole campaigns, with everything that a campaign does, on the same day and processor and with a load average between 4 and 10. Each number is the median of three campaigns. The numbers in brackets are of the same version when it reads the whole file for the standard error after each input, as 0.3.0 did:
+
+| Target | `forkexec` | `forkserver` | `persistent` |
+| --- | --- | --- | --- |
+| `magic-bytes.c`, linked with `-static` | 2067 (851) | 5468 (2079) | — |
+| A harness that does nothing | 1600 (787) | 4260 (1833) | 87,757 (3097) |
+| The same with AddressSanitizer | 305 (243) | 679 (563) | 74,515 (3204) |
+
+```sh
+taskset -c 3 splicefuzz fuzz -i seeds -o out --seed 1 --max-len 48 --timeout 5s --deterministic --quiet --budget 15000x --executor forkserver -- ./magic-bytes
+```
+
+The budgets are 3000 executions for new processes (600 with AddressSanitizer), 15,000 for the forkserver and 200,000 for the persistent child. The only seed is `AAAAAAAA`.
+
+*Confirmation* costs a new process for each crash, and `persistent` also needs another child after one. On [`planted-harness.c`](../testing/programs/planted-harness.c), where 1321 of 5000 inputs crash, the three executors reach 1506, 2095 and 3317 executions per second. So a persistent campaign that crashes at every fourth input is still faster than one with new processes, but by a factor of 2 and not of 50. If the harness kills its forkserver at every input, `persistent` has 515 executions per second and `forkexec` 1230: each one costs a new process and a target that is started again.
 
 ## How a target reports its coverage
 
@@ -81,7 +135,7 @@ These are its parts:
 
 ### How the executor reads the map
 
-`ForkExec` has a setting for the coverage: none, or the guards of the target up to a maximum.
+`ForkExec` has a setting for the coverage: none, or the guards of the target up to a maximum. The other executors get the number of guards from it.
 
 1. **The greeting is in the constructor.** `ForkExec::new` starts the target once with a region that only has a header, and checks the answer. So an executor that exists has a map of a known size, and a target that is not instrumented is refused before a campaign creates anything. The constructors of the libraries of the target run in a greeting, so it has the deadline and the sweep of an execution. No answer, a target that hangs or ends with a signal, another version, no guards and too many guards are different errors, and none of them is a verdict.
 2. The region of the executions has the exact size. It is one for the whole campaign, and it is created again if the last sweep could not end every process, because one that is still alive could write in it.
@@ -114,16 +168,16 @@ The trait `Executor` says which functions there are. These ten points say what t
 
 1. **Verdicts.** An exit code, a signal and a deadline each give their own verdict. A target that ends itself with SIGKILL crashed, and one that the executor killed at the deadline timed out. A target that could not be started is an error.
 2. **The input is the input.** The target receives exactly the bytes it was given, also when there are none.
-3. **Independence.** The verdict does not depend on the executions before it.
+3. **Independence.** The verdict does not depend on the executions before it. `Persistent` promises this only for a target that keeps nothing between inputs. What it does promise is that a verdict, a trace or a report never belongs to the input before because of the executor.
 4. **Deadline.** A target that does not end is stopped no earlier than the deadline and no later than two seconds after it, even if it ignores SIGTERM. Most of the two seconds is for a loaded machine. The time that the executor gives agrees with this.
-5. **Diagnostics.** They are what the last execution wrote to its standard error, up to a limit, and nothing from earlier ones. Zeros at the end may be missing: `ForkExec` takes the length from the contents, and cannot tell them from what was never written.
+5. **Diagnostics.** They are what the last execution wrote to its standard error, up to a limit, and nothing from earlier ones. Zeros at the end may be missing: the length comes from the contents, and they cannot be told from what was never written.
 6. **The input cannot be changed.** Whatever the target does to its input, the bytes of the caller and the next input are intact.
-7. **Nothing is left behind.** When the executor returns, no process of the target is alive, also if it changed its session. A target that creates processes faster than they are killed is a known gap, and is not tested as solved.
+7. **Nothing is left behind.** When the executor returns, no process of the target is alive, also if it changed its session, except for those that the executor needs to go on: the forkserver, and the child that takes the next input. What a persistent child leaves is ended with the child, or every 100 inputs. A target that creates processes faster than they are killed is a known gap, and is not tested as solved.
 8. **The trace has the length of the map.** After each execution the trace has exactly as many positions as `map_len` says, also after a crash or a timeout. An executor without coverage says zero and leaves the trace empty.
 9. **The trace is of this execution.** It has no count of an earlier one, and nothing of what the buffer had.
 10. **The same input has the same trace**, if the target is deterministic.
 
-The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. Without coverage it skips the cases of the points 9 and 10. With coverage, on the same program compiled with `splicefuzz cc`, it skips none. The synthetic target follows the table, with coverage, and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
+The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. The three executors run the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), and so do `Forkserver` and `Persistent` inside the decorators of a campaign. `ForkExec` and `Forkserver` do it with the input as standard input and as a path. The same source is also a harness, which is what `Persistent` runs. Without coverage `ForkExec` skips three cases, about the counts. With coverage nobody skips any. Some sequences are there for executors that keep the target alive: 120 inputs of all kinds in a row, where a verdict of the input before would show, and a hang followed by another input, where the map has to be whole again. The synthetic target follows the table, with coverage, and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
 
 ## How an input is repeated
 
@@ -162,7 +216,7 @@ The target counts how many times it passed through each of its edges, one byte f
 
 | Port | What the campaign asks of it |
 | --- | --- |
-| `Executor` | How many positions its map has, and to run the target on an input and fill the trace with what it reached |
+| `Executor` | How many positions its map has, and to run the target on an input and fill the trace with what it reached. It also says whether there is a [doubt](#what-is-believed) about the verdict, and takes another deadline |
 | `Corpus` | How many entries there are, the bytes of one, and to add one |
 | `Feedback` | How new what an execution reached is. It is not asked if the executor reports no coverage |
 | `Scheduler` | Which entry is mutated next. `Uniform` gives all the same probability |
@@ -178,6 +232,20 @@ The engine defines one more port, `Symbolizer`, that only [`showmap`](#how-an-ed
 2. Until the budget is spent or a stop is requested, the scheduler chooses an entry, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes becomes an entry if it reached something new, and can be chosen from then on. Without coverage nothing says so, and it is forgotten.
 3. The campaign returns a summary, which is also the last event.
 
+### What is believed
+
+An executor gives a verdict and its `Standing`, which is what there is to say about it. The engine knows nothing about processes that stay alive or about new ones:
+
+- `Firm`: nothing contradicts it.
+- `NotReproduced`, with a signal: a process died with this input, or after the ones before it, and a new process did not. That is a finding of a kind of its own, saved with the inputs that the process had run before. The verdict and the trace are the ones of the new process, and they are looked at as usual: an input that completed there can become an entry. A not reproduced crash is not asked for its coverage, because it has none.
+- `Slow`: it was running at the deadline, and ended within a longer one. It is counted. It is no finding, and it does not enter the queue, where it would make every execution of its children slow.
+
+A `Verdict` is still only what a process did. The first execution that was running at its deadline is where the campaign stops being sure to repeat, also if it was only slow.
+
+**The deadline can come from the seeds.** With `Deadline::Calibrated`, the engine takes the longest run of the seeds and their calibration that completed in time, multiplies it by 10, rounds it up to 10 ms, and keeps it between 100 ms and 1 s. It gives it to the executor once, before the first mutation, and says it in an event. The factor is large because a deadline that is too long only costs time at each hang, and one that is too short costs a second execution at each slow input, and the repeatability of the campaign. The ceiling is the deadline that the seeds had. It is a decision by the clock, so a campaign with `--deterministic` has a fixed one.
+
+### Errors, calibration and what is saved
+
 An error of a port ends the campaign and is never a finding. A trace of another length than the executor had announced is such an error.
 
 **An entry is calibrated when it enters**, if there is coverage: the seeds at the start, and the others when they are found. It is run until it was run 5 times in all, and the positions that differ from the first run are unstable from then on. A position that is reached half of the times looks stable in 5 runs once in 16, and each further run would halve that for the same price. What is missed has another chance with the next entry. These runs are executions like the others: they count for the budget and for the progress, and a stop is honored between them.
@@ -188,11 +256,11 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 
 **With coverage, a finding also has to be new**: it is saved only if it reached something that no finding with the same ending had, and then the rule below applies. The others are counted.
 
-**Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, or a crash with a given signal. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
+**Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, a crash with a given signal, or a crash with a given signal that was not reproduced. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
 
-**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. Then it calls `campaign` with `ForkExec`, the store, `CoverageFeedback`, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
+**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. It chooses the [executor](#the-executors-of-a-campaign), for which the target is started once more. Then it calls `campaign` with it, the store, `CoverageFeedback`, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
 
-**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds and of the calibration count, or a duration. If both are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
+**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds and of the calibration count, or a duration. The deadline can come from the seeds. If it does not, and both others are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
 
 ## How a campaign is stored
 
@@ -210,7 +278,7 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 
 These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, on 2026-12-25, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. They were measured with version 0.2.0, which had no coverage: what it did is what `--blind` does now. They say what a fuzzer that starts a process for each input takes there, and nothing about how it compares with others. What coverage adds is at the end.
 
-**Speed.** `splicefuzz fuzz`, from a release build, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
+**Speed.** This table is older than the other executors: they are [above](#the-executors-of-a-campaign). `splicefuzz fuzz`, from a release build, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
 
 | Target | Executions per second (one machine, under other load) |
 | --- | --- |
@@ -227,7 +295,7 @@ About three in ten of those executions crash, and a crash with AddressSanitizer 
 
 **What coverage adds.** These are from the same machine on 2026-12-26, with clang 23, also with other programs running:
 
-- *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. On the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 3 % fewer executions per second than a blind one: 823 against 851.
+- *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. With new processes, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 3 % fewer executions per second than a blind one: 823 against 851.
 - *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget.
 - *Once*, the greeting, which is one more start of the target.
 - *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 3 entries besides the seed and one finding, leaves 15 files, which take 108 KiB.

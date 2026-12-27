@@ -92,6 +92,36 @@ pub struct TargetGuards {
     pub unplaced: bool,
 }
 
+impl TargetGuards {
+    /// @brief Describes a target that has only said how many guards it has.
+    ///
+    /// @param guards The number.
+    ///
+    /// @return What is known.
+    pub(crate) const fn announced(guards: u32) -> Self {
+        Self {
+            guards,
+            late_guards: 0,
+            late_module: false,
+            unplaced: false,
+        }
+    }
+
+    /// @brief Joins what was seen of the same target in two places.
+    ///
+    /// @param other What was seen in the other one.
+    ///
+    /// @return All of it.
+    pub(crate) fn joined(self, other: Self) -> Self {
+        Self {
+            guards: self.guards,
+            late_guards: self.late_guards.max(other.late_guards),
+            late_module: self.late_module || other.late_module,
+            unplaced: self.unplaced || other.unplaced,
+        }
+    }
+}
+
 /// @brief The region of the executions of a target, and what it said about its
 /// guards.
 #[derive(Debug)]
@@ -121,12 +151,7 @@ impl CoverageMap {
             positions: len.saturating_sub(MAP_HEADER_LEN),
             region,
             shared: false,
-            guards: TargetGuards {
-                guards,
-                late_guards: 0,
-                late_module: false,
-                unplaced: false,
-            },
+            guards: TargetGuards::announced(guards),
         })
     }
 
@@ -267,6 +292,29 @@ mod tests {
         trace.reset(map.positions());
         map.collect(&mut trace, quiet).unwrap();
         trace.counts().to_vec()
+    }
+
+    #[test]
+    fn what_two_executors_saw_is_joined() {
+        let quiet = TargetGuards::announced(9);
+        let late = TargetGuards {
+            late_guards: 4,
+            late_module: true,
+            ..quiet
+        };
+        let full = TargetGuards {
+            unplaced: true,
+            ..quiet
+        };
+        assert_eq!(quiet.joined(quiet), quiet);
+        assert_eq!(quiet.joined(late), late);
+        assert_eq!(late.joined(quiet), late);
+        let both = TargetGuards {
+            unplaced: true,
+            ..late
+        };
+        assert_eq!(late.joined(full), both);
+        assert_eq!(full.joined(late), both);
     }
 
     #[test]

@@ -69,6 +69,7 @@ fn the_beginning_is_in_order() {
             Event::SeedRun {
                 entry: hang,
                 verdict: Verdict::TimedOut,
+                slow: false,
             },
             Event::ReproducibilityLost { execution: 1 },
             Event::FindingRecorded {
@@ -79,10 +80,12 @@ fn the_beginning_is_in_order() {
             Event::SeedRun {
                 entry: a,
                 verdict: completed,
+                slow: false,
             },
             Event::SeedRun {
                 entry: b,
                 verdict: completed,
+                slow: false,
             },
             Event::Finished(summary),
         ]
@@ -138,6 +141,7 @@ fn progress_comes_every_so_many_executions() {
     assert_eq!(
         events[events.len() - 2],
         Event::Progress {
+            slow: 0,
             executions: summary.executions,
             findings: summary.findings.clone(),
             coverage: None,

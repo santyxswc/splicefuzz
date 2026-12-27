@@ -40,6 +40,85 @@ pub enum ProgressInterval {
     Duration(Duration),
 }
 
+/// @brief Where the deadline of an execution comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Deadline {
+    /// @brief The executor keeps the one that it was created with.
+    #[default]
+    Fixed,
+    /// @brief The seeds are run with the one of the executor. Then it gets
+    /// another one, from the time that they took. What times out depends on the
+    /// machine then, so such a campaign is not deterministic.
+    Calibrated(DeadlineRule),
+}
+
+/// @brief How a deadline follows from the slowest run of a seed.
+///
+/// It is a multiple, rounded up to a step, and not less than a minimum nor more
+/// than a maximum.
+///
+/// @example
+///
+/// ```
+/// use core::time::Duration;
+///
+/// use splicefuzz_engine::DeadlineRule;
+///
+/// let rule = DeadlineRule::default();
+/// let after = |micros| rule.deadline(Duration::from_micros(micros)).as_millis();
+/// assert_eq!([after(10), after(12_345), after(400_000)], [100, 130, 1000]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeadlineRule {
+    /// @brief How many times the slowest run. 10 by default.
+    pub factor: u32,
+    /// @brief The deadline is a multiple of so many milliseconds. 10 by default.
+    pub step_ms: NonZeroU32,
+    /// @brief The shortest one. 100 ms by default.
+    pub minimum: Duration,
+    /// @brief The longest one. 1 second by default.
+    pub maximum: Duration,
+}
+
+impl Default for DeadlineRule {
+    /// @brief Gives ten times the slowest run, in steps of 10 ms, from 100 ms to
+    /// one second.
+    ///
+    /// The minimum is for the scheduler: on a machine with other work, a process
+    /// can wait for tens of milliseconds without having done anything.
+    ///
+    /// @return The rule.
+    fn default() -> Self {
+        Self {
+            factor: 10,
+            step_ms: NonZeroU32::MIN.saturating_add(9),
+            minimum: Duration::from_millis(100),
+            maximum: Duration::from_secs(1),
+        }
+    }
+}
+
+impl DeadlineRule {
+    /// @brief Computes the deadline.
+    ///
+    /// @param slowest The slowest run of a seed.
+    ///
+    /// @return The deadline. If the minimum is over the maximum, the maximum
+    /// counts.
+    #[must_use]
+    pub fn deadline(&self, slowest: Duration) -> Duration {
+        let step = u128::from(self.step_ms.get()).saturating_mul(1_000_000);
+        let steps = slowest
+            .saturating_mul(self.factor)
+            .as_nanos()
+            .div_ceil(step);
+        let nanos = u64::try_from(steps.saturating_mul(step)).unwrap_or(u64::MAX);
+        Duration::from_nanos(nanos)
+            .max(self.minimum)
+            .min(self.maximum)
+    }
+}
+
 /// @brief What decides how a campaign runs, apart from its ports.
 ///
 /// @example
@@ -74,6 +153,8 @@ pub struct CampaignConfig {
     /// what changes between runs. With 1 it is not repeated. Without coverage it
     /// decides nothing, and each seed is run once.
     pub calibration_runs: NonZeroU32,
+    /// @brief Where the deadline of an execution comes from.
+    pub deadline: Deadline,
 }
 
 impl CampaignConfig {
@@ -107,7 +188,8 @@ impl CampaignConfig {
     /// @param budget When it ends.
     ///
     /// @return The configuration: progress every 1000 executions, at most 8
-    /// findings of each kind, the classic buckets, and 5 runs of each entry.
+    /// findings of each kind, the classic buckets, 5 runs of each entry, and the
+    /// deadline of the executor.
     #[must_use]
     pub const fn new(seed: u64, budget: Budget) -> Self {
         Self {
@@ -117,18 +199,23 @@ impl CampaignConfig {
             max_findings_per_kind: Self::MAX_FINDINGS_PER_KIND,
             buckets: Buckets::Classic,
             calibration_runs: Self::CALIBRATION_RUNS,
+            deadline: Deadline::Fixed,
         }
     }
 
     /// @brief Tells whether no decision of the campaign looks at the clock.
     ///
     /// @return `true` if both the budget and the progress are counted in
-    /// executions.
+    /// executions, and the deadline does not come from the time of the seeds.
     #[must_use]
     pub const fn is_deterministic(&self) -> bool {
         matches!(
-            (self.budget, self.progress),
-            (Budget::Executions(_), ProgressInterval::Executions(_))
+            (self.budget, self.progress, self.deadline),
+            (
+                Budget::Executions(_),
+                ProgressInterval::Executions(_),
+                Deadline::Fixed
+            )
         )
     }
 }
@@ -145,7 +232,7 @@ pub enum StopReason {
 
 /// @brief Whether the findings of a campaign can be had again.
 ///
-/// Repeating means the same version, seed, corpus, mutator and limit of
+/// Repeating means the same version, seed, corpus, mutator, executor and limit of
 /// findings, and a budget of [`Summary::executions`]. That works too for a
 /// campaign that was stopped by the clock or by a request: neither changes what
 /// was done before.
@@ -157,7 +244,8 @@ pub enum Reproducibility {
     /// cannot check that, and it cannot see that an execution almost timed out.
     /// Positions that are unstable, in [`Coverage`], are a sign that it does not.
     Kept,
-    /// @brief An execution timed out. Whether it does so again depends on the
+    /// @brief The deadline of an execution passed, whether or not it ended within a
+    /// longer one. Whether it does so again depends on the
     /// load of the machine, and so does what follows from it.
     Lost {
         /// @brief The first execution that did. What came before it can still be
@@ -212,6 +300,9 @@ pub struct Summary {
     pub executions: u64,
     /// @brief The findings of each kind that was seen.
     pub findings: BTreeMap<FindingKind, FindingCounts>,
+    /// @brief Executions that did not end at the deadline, and did within a longer
+    /// one. They are no findings, and none of their inputs became an entry.
+    pub slow: u64,
     /// @brief Why it ended.
     pub stop: StopReason,
     /// @brief Whether it can be repeated.

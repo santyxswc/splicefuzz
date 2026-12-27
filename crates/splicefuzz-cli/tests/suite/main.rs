@@ -20,6 +20,8 @@ mod campaign;
 mod cc;
 mod doctor;
 mod endings;
+mod executors;
+mod executors_hostile;
 mod fuzz;
 mod fuzz_hostile;
 mod fuzz_refusals;

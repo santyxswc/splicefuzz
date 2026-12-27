@@ -9,15 +9,19 @@
 
 //! @brief What is known about a campaign when it ends.
 
+use std::error::Error as _;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::Summary;
-use splicefuzz_exec::TargetGuards;
+use splicefuzz_exec::{SessionError, TargetGuards};
 use splicefuzz_monitor::json::{self, Coverage, Findings, escaped, microseconds};
 use splicefuzz_store::{Skipped, StoredFile};
 
+use super::ExecutorKind;
 use crate::repro::LEFT_BEHIND;
 use crate::target::escaped_path;
 
@@ -36,6 +40,21 @@ pub struct FuzzReport {
     pub seed: u64,
     /// @brief Whether the options said that nothing may depend on the clock.
     pub deterministic: bool,
+    /// @brief How the inputs were run.
+    pub executor: ExecutorKind,
+    /// @brief Most inputs of one process. `None` if each one had its own.
+    pub iterations: Option<NonZeroU32>,
+    /// @brief The deadline of an execution at the end: the given one, or the one
+    /// that the seeds gave.
+    pub timeout: Duration,
+    /// @brief Inputs that a new process ran once more, before a crash or a timeout
+    /// was believed. They are not in the number of executions.
+    pub confirmations: u64,
+    /// @brief Inputs with which the target ended or broke the protocol, so that
+    /// only the new process said what they do.
+    pub suspicious: u64,
+    /// @brief What the target did the last time. `None` if there was none.
+    pub last_suspicion: Option<SessionError>,
     /// @brief What the engine did.
     pub summary: Summary,
     /// @brief What the target said about its guards. `None` in a blind campaign.
@@ -63,7 +82,8 @@ pub struct FuzzReport {
 }
 
 impl FuzzReport {
-    /// @brief Tells whether the target crashed or timed out in some execution.
+    /// @brief Tells whether the target crashed or hung in some execution, also if a
+    /// new process did not do it again.
     ///
     /// @return Whether it did. Such an input is then in the output directory.
     #[must_use]
@@ -103,6 +123,20 @@ impl FuzzReport {
         }
         if let Some(guards) = self.guards {
             found.extend(about(guards).into_iter().map(str::to_owned));
+        }
+        if let Some(error) = &self.last_suspicion {
+            let mut text = error.to_string();
+            let mut source = error.source();
+            while let Some(cause) = source {
+                text = format!("{text}: {cause}");
+                source = cause.source();
+            }
+            found.push(format!(
+                "the target stopped working {} times and was started again. A new process ran the \
+                 inputs that it had. The last time: {}",
+                self.suspicious,
+                escaped(text.as_bytes())
+            ));
         }
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());
@@ -155,6 +189,12 @@ struct Document {
     seed: String,
     /// @brief Whether nothing could depend on the clock.
     deterministic: bool,
+    /// @brief How the inputs were run.
+    executor: &'static str,
+    /// @brief Most inputs of one process.
+    iterations: Option<NonZeroU32>,
+    /// @brief The deadline at the end.
+    timeout_us: u64,
     /// @brief Executions in all.
     executions: u64,
     /// @brief The time in microseconds.
@@ -165,6 +205,12 @@ struct Document {
     first_timeout: Option<u64>,
     /// @brief The findings of each kind.
     findings: Vec<Findings>,
+    /// @brief Inputs that needed more than the deadline, and ended.
+    slow: u64,
+    /// @brief Inputs that a new process ran once more.
+    confirmations: u64,
+    /// @brief Those with which the target stopped working.
+    suspicious: u64,
     /// @brief What was reached. Left out without coverage.
     #[serde(skip_serializing_if = "Option::is_none")]
     coverage: Option<Coverage>,
@@ -244,11 +290,17 @@ impl Serialize for FuzzReport {
             schema: SCHEMA,
             seed: self.seed.to_string(),
             deterministic: self.deterministic,
+            executor: self.executor.name(),
+            iterations: self.iterations,
+            timeout_us: microseconds(self.timeout),
             executions: summary.executions,
             elapsed_us: microseconds(summary.elapsed),
             stop: json::stop(summary.stop),
             first_timeout: json::first_timeout(summary.reproducibility),
             findings: json::findings(&summary.findings, summary.coverage.is_some()),
+            slow: summary.slow,
+            confirmations: self.confirmations,
+            suspicious: self.suspicious,
             coverage: summary.coverage.map(Into::into),
             guards: self.guards.map(Into::into),
             target: escaped_path(&self.target),
@@ -271,11 +323,9 @@ impl Serialize for FuzzReport {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::time::Duration;
-
     use splicefuzz_engine::{Reproducibility, StopReason};
     use splicefuzz_store::{FileName, ReadError, SkipReason};
+    use std::collections::BTreeMap;
 
     use super::*;
 
@@ -284,9 +334,16 @@ mod tests {
         FuzzReport {
             seed: 7,
             deterministic: false,
+            executor: ExecutorKind::ForkExec,
+            iterations: None,
+            timeout: Duration::from_millis(100),
+            confirmations: 0,
+            suspicious: 0,
+            last_suspicion: None,
             summary: Summary {
                 executions: 3,
                 findings: BTreeMap::new(),
+                slow: 0,
                 stop: StopReason::StopRequested,
                 reproducibility: Reproducibility::Kept,
                 coverage: None,
@@ -363,6 +420,25 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_target_that_stopped_working_is_a_warning() {
+        let mut report = report();
+        report.suspicious = 4;
+        report.last_suspicion = Some(SessionError::ControlFull);
+        assert_eq!(
+            report.warnings(),
+            [
+                "the target stopped working 4 times and was started again. A new process ran the \
+                 inputs that it had. The last time: the target broke the protocol: it does not \
+                 read its commands"
+            ]
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["suspicious"], 4);
+        assert_eq!(json["timeout_us"], 100_000);
+        assert_eq!(json["iterations"], serde_json::Value::Null);
     }
 
     #[test]

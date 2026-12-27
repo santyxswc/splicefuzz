@@ -9,6 +9,8 @@
 
 //! @brief Tests of the text of a campaign.
 
+use std::num::NonZeroU32;
+
 use splicefuzz::{Signal, Summary, TargetGuards};
 
 use super::*;
@@ -36,9 +38,16 @@ fn report() -> FuzzReport {
     FuzzReport {
         seed: 7,
         deterministic: true,
+        executor: ExecutorKind::Persistent,
+        iterations: NonZeroU32::new(50),
+        timeout: Duration::from_millis(120),
+        confirmations: 41,
+        suspicious: 0,
+        last_suspicion: None,
         summary: Summary {
             executions: 2000,
             findings: findings(),
+            slow: 0,
             stop: StopReason::BudgetSpent,
             reproducibility: Reproducibility::Kept,
             coverage: None,
@@ -66,7 +75,8 @@ fn a_campaign_takes_a_few_lines_and_starts_with_its_seed() {
          \x20 SIGSEGV (signal 11): 8 saved, 2 repeated, 30 over the limit\n\
          \x20 signal 40: 1 saved, 0 repeated, 0 over the limit\n\
          \x20 timeout: 1 saved, 0 repeated, 1 over the limit\n\
-         repeat     --seed 7 --budget 2000x\n\
+         executor   persistent, with a deadline of 120 ms, and 41 inputs run again in a new process\n\
+         repeat     --seed 7 --budget 2000x --executor persistent --iterations 50\n\
          seeds      3 used, 0 skipped\n\
          target     /t\\x1b\n\
          output     out\\x0d\n"
@@ -84,9 +94,41 @@ fn a_campaign_that_may_not_repeat_says_from_where_on() {
         "{text}"
     );
     assert!(
-        text.contains("\nrepeat     not exactly: execution 9 timed out, and what follows"),
+        text.contains(
+            "\nrepeat     not exactly: execution 9 reached its deadline, and what follows"
+        ),
         "{text}"
     );
+}
+
+#[test]
+fn what_was_doubtful_is_told() {
+    let mut report = report();
+    report.executor = ExecutorKind::Forkserver;
+    report.iterations = None;
+    report.confirmations = 1;
+    let signal = Signal::new(6).unwrap();
+    report.summary.findings = BTreeMap::from([(
+        FindingKind::NotReproduced { signal },
+        FindingCounts {
+            recorded: 2,
+            ..FindingCounts::default()
+        },
+    )]);
+    for (slow, words) in [(1, "1 input"), (3, "3 inputs")] {
+        report.summary.slow = slow;
+        let verb = if slow == 1 { "is" } else { "are" };
+        let text = fuzz(&report, Style::PLAIN);
+        let expected = format!(
+            "\n  SIGABRT (signal 6), not reproduced in a new process: 2 saved, 0 repeated, 0 over the \
+             limit\n\
+             slow       {words} needed more than the deadline and ended, and {verb} not saved\n\
+             executor   forkserver, with a deadline of 120 ms, and 1 input run again in a new \
+             process\n\
+             repeat     --seed 7 --budget 2000x --executor forkserver\n"
+        );
+        assert!(text.contains(&expected), "{text}");
+    }
 }
 
 #[test]
@@ -110,7 +152,7 @@ fn colour_marks_the_findings() {
 #[test]
 fn the_progress_is_one_line() {
     assert_eq!(
-        started(7, 1, 0),
+        started(7, 1, 0, None),
         "started    --seed 7, 1 seed in the queue\n"
     );
     assert_eq!(
@@ -148,7 +190,7 @@ fn a_campaign_with_coverage_says_what_it_reached() {
             "\n  timeout: 1 saved, 0 repeated, 1 over the limit, 6 with nothing new\n\
              guards     4095 in the target\n\
              coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable\n\
-             repeat     "
+             executor   persistent, "
         ),
         "{text}"
     );
@@ -161,7 +203,8 @@ fn a_campaign_with_coverage_says_what_it_reached() {
          1 entry, 1000 of 4096 positions seen, 100.0% stable\n"
     );
     assert_eq!(
-        started(7, 2, 4096),
-        "started    --seed 7, 2 seeds in the queue, 4096 positions in the map\n"
+        started(7, 2, 4096, Some(ExecutorKind::Forkserver)),
+        "started    --seed 7, 2 seeds in the queue, 4096 positions in the map, forkserver \
+         executor\n"
     );
 }

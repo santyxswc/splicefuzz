@@ -185,6 +185,17 @@ pub enum SessionError {
     /// @brief The caller asked for something that cannot be done now.
     #[error(transparent)]
     Misuse(#[from] Misuse),
+    /// @brief A child ended before it took its first input.
+    #[error("a process of the target ended before it took an input ({})", describe(*.0))]
+    ChildEnded(End),
+    /// @brief The target was started several times in a row, and it did not work.
+    #[error("the target cannot be started again, after {attempts} attempts in a row")]
+    Restarts {
+        /// @brief How often it was tried.
+        attempts: u32,
+        /// @brief Why the last attempt failed.
+        source: Box<SessionError>,
+    },
     /// @brief The target was killed by an earlier timeout or error.
     #[error("the session is over")]
     Over,
@@ -1037,6 +1048,16 @@ impl<M> Session<M> {
     #[must_use]
     pub fn guards(&self) -> TargetGuards {
         self.live.map.guards()
+    }
+
+    /// @brief Kills the target with everything that it left.
+    ///
+    /// @return Nothing, also if it was dead. [`Session::last_sweep`] says whether
+    /// something is left.
+    ///
+    /// @retval `Err(_)` Something could not be ended or searched for.
+    pub fn kill(&mut self) -> Result<(), SessionError> {
+        self.live.kill()
     }
 
     /// @brief Ends the target without killing it.

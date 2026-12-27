@@ -29,12 +29,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ops: vec![MutationOp::SetByte { offset: 0, value: b'J' }],
         },
         diagnostics: b"what the target wrote on standard error",
+        earlier: &[],
     })?;
     assert_eq!(saved.to_string(), "crashes/id:000000,sig:06");
     assert_eq!(campaign.output().rebuild(saved)?.bytes, b"Jello");
     Ok(())
 }
 ```
+
+A crash that a new process did not repeat is a `FindingKind::NotReproduced`. It goes to `not-reproduced/`, and `earlier` has the inputs that the same process had run before.
 
 `Campaign::queue` gives the `Queue`, which is the `Corpus` of the engine: it has the seeds, and writes the inputs that a campaign with coverage adds, each with its lineage. `OutputDirectory` reads a directory that somebody else may have written, and rebuilds an input through all the entries it comes from.
 

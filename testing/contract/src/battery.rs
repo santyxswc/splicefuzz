@@ -44,6 +44,10 @@ const MIXED: Duration = Duration::from_secs(1);
 /// @brief Times that the mixed executions are repeated.
 const REPETITIONS: usize = 3;
 
+/// @brief How many times in a row an input comes that a process can survive. It is
+/// more than one search for processes apart.
+const LONG_ROW: usize = 120;
+
 /// @brief Why the cases about what a trace says are skipped.
 const BLIND: &str = "the executor reports no coverage";
 
@@ -60,17 +64,19 @@ type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
 /// cases about what a trace says, but not the one about its length.
 pub fn check<S: Subject>(subject: &S) -> Report {
     let blind = start(subject, PATIENT).is_ok_and(|executor| executor.map_len() == 0);
-    let sequences: [Sequence<S>; 7] = [
+    let sequences: [Sequence<S>; 9] = [
         (
             Point::Verdicts,
             "runs a program that does not exist",
             missing,
         ),
         (Point::Independence, "mixes the verdicts", mixed),
+        (Point::Independence, "answers for its own input", own),
         (Point::Diagnostics, "keeps only the last ones", last_only),
         (Point::Untouched, "goes on after an attempt", untouched),
         (Point::TraceLength, "measures every trace", measured),
         (Point::TraceOwn, "forgets the counts", forgets),
+        (Point::TraceOwn, "starts again after a hang", restarts),
         (Point::TraceSame, "repeats an input", repeats),
     ];
     let mut cases: Vec<Case> = table(&subject.limits())
@@ -150,7 +156,9 @@ fn alone<S: Subject>(subject: &S, row: &Row) -> Result<(), Broken> {
         }
         same_diagnostics(row, executor.diagnostics(), &subject.limits())?;
         if let Processes::Marked(mark) = subject.processes() {
-            let alive = marked(&mark);
+            let residents = subject.residents(&executor);
+            let mut alive = marked(&mark);
+            alive.retain(|pid| !residents.contains(pid));
             if !alive.is_empty() {
                 return Err(broken(row, Breach::Alive(alive)));
             }
@@ -192,6 +200,38 @@ fn mixed<S: Subject>(subject: &S) -> Result<(), Broken> {
     for row in rows.iter().cycle().take(REPETITIONS * rows.len()) {
         let execution = run(&mut executor, row)?;
         same_verdict(row, execution)?;
+    }
+    Ok(())
+}
+
+/// @brief Everything that is said after an execution is about it, also if the
+/// executor uses one process for many inputs and takes another one in between.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The first execution with the verdict, the diagnostics or the
+/// trace of another.
+fn own<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let rows = [exits(0), raises(11), writes_text(), exits(1), reports()];
+    let mut expected = Vec::new();
+    for row in &rows {
+        let mut trace = Trace::new();
+        traced(&mut start(subject, PATIENT)?, row, &mut trace)?;
+        expected.push((row, trace));
+    }
+    let mut executor = start(subject, PATIENT)?;
+    let mut found = used();
+    // Every pair of them comes at least once, and the first one, which leaves its
+    // process alive, comes many times in a row.
+    let order = (0..rows.len()).flat_map(|first| (0..rows.len()).map(move |next| [first, next]));
+    for index in order.flatten().chain([0; LONG_ROW]).chain([1, 0]) {
+        let (row, trace) = &expected[index];
+        let execution = traced(&mut executor, row, &mut found)?;
+        same_verdict(row, execution)?;
+        same_diagnostics(row, executor.diagnostics(), &subject.limits())?;
+        same_trace(row, trace, &found)?;
     }
     Ok(())
 }
@@ -293,6 +333,34 @@ fn forgets<S: Subject>(subject: &S) -> Result<(), Broken> {
         traced(&mut executor, &before, &mut found)?;
         traced(&mut executor, &row, &mut found)?;
         same_trace(&row, &expected, &found)?;
+    }
+    Ok(())
+}
+
+/// @brief After a deadline, for which an executor has to end everything, the next
+/// trace is complete and has nothing of the one before.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` It has another length, or other counts than in an executor
+/// that has run nothing.
+fn restarts<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let row = sums(4096);
+    let mut expected = Trace::new();
+    traced(&mut start(subject, PATIENT)?, &row, &mut expected)?;
+    let mut executor = start(subject, MIXED)?;
+    let mut found = used();
+    for _ in 0..REPETITIONS {
+        traced(&mut executor, &hangs(), &mut found)?;
+        traced(&mut executor, &row, &mut found)?;
+        let (expected, found) = (&expected, &found);
+        if expected.len() != found.len() {
+            let (expected, found) = (expected.len(), found.len());
+            return Err(broken(&row, Breach::TraceLength { expected, found }));
+        }
+        same_trace(&row, expected, found)?;
     }
     Ok(())
 }

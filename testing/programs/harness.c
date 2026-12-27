@@ -118,7 +118,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             pause();
         }
     case 'k':
-        kill(getppid(), SIGKILL);
+        /* In a process of its own the parent is the fuzzer, and this is not set. */
+        if (getenv(SPLICEFUZZ_CONTROL_VARIABLE) != NULL) {
+            kill(getppid(), SIGKILL);
+        }
         for (;;) {
             pause();
         }

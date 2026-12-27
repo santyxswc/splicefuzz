@@ -19,7 +19,7 @@ use splicefuzz_engine::{Corpus, Finding, FindingKind, FindingSink};
 use splicefuzz_os::directory::{Directory, DirectoryError, FileName};
 
 use crate::error::StoreError;
-use crate::layout::{FOLDERS, FORMAT, SavedInput, StoredFile};
+use crate::layout::{FOLDERS, FORMAT, MAX_EARLIER, SavedInput, StoredFile};
 use crate::output::{OutputDirectory, PRIVATE, StoreLimits};
 use crate::seeds::Seed;
 
@@ -267,6 +267,8 @@ pub struct Campaign {
     next_crash: u32,
     /// @brief The number of the next hang.
     next_hang: u32,
+    /// @brief The number of the next crash that was not reproduced.
+    next_not_reproduced: u32,
 }
 
 impl Campaign {
@@ -394,6 +396,7 @@ impl Campaign {
             files,
             next_crash: 0,
             next_hang: 0,
+            next_not_reproduced: 0,
         })
     }
 
@@ -425,19 +428,21 @@ impl Campaign {
         self.files.output.create_log(StoredFile::Events)
     }
 
-    /// @brief Stores an input that made the target crash or time out.
+    /// @brief Stores an input that made the target crash or time out, or one with
+    /// which a process of the target died and a new one did not.
     ///
-    /// The input itself is written last. Whoever sees it finds its lineage and
-    /// the diagnostics.
+    /// The input itself is written last. Whoever sees it finds its lineage, the
+    /// diagnostics, and the inputs that the process had run before.
     ///
     /// @param finding The input and what is known about it. The first
-    /// [`StoreLimits::max_diagnostics_len`] bytes of the diagnostics are kept.
+    /// [`StoreLimits::max_diagnostics_len`] bytes of the diagnostics are kept, and
+    /// the last 64 of the earlier inputs.
     /// The number of the execution is not stored.
     ///
     /// @return The name under which it is stored.
     ///
-    /// @retval `Err(StoreError::InputTooLong { .. })` The input is longer than
-    /// the maximum.
+    /// @retval `Err(StoreError::InputTooLong { .. })` The input, or an earlier one,
+    /// is longer than the maximum.
     ///
     /// @retval `Err(StoreError::NoParent { .. })` Its lineage is
     /// [`Lineage::Seed`].
@@ -475,11 +480,21 @@ impl Campaign {
                 &mut self.next_crash,
             ),
             FindingKind::TimedOut => (SavedInput::Hang(self.next_hang), &mut self.next_hang),
+            FindingKind::NotReproduced { signal } => (
+                SavedInput::NotReproduced {
+                    number: self.next_not_reproduced,
+                    signal,
+                },
+                &mut self.next_not_reproduced,
+            ),
         };
         let entries = self.queue.entry_count();
         let record = self
             .files
             .record(input, finding.input, finding.lineage, entries)?;
+        for earlier in finding.earlier {
+            check_length(input, earlier, self.files.output.limits().max_input_len)?;
+        }
         let maximum = self.files.output.limits().max_diagnostics_len;
         let diagnostics = finding
             .diagnostics
@@ -491,6 +506,10 @@ impl Campaign {
             .write(StoredFile::Diagnostics(input), diagnostics)?;
         self.files
             .write(StoredFile::Lineage(input), record.as_bytes())?;
+        for (distance, earlier) in (1..=MAX_EARLIER).zip(finding.earlier.iter().rev()) {
+            self.files
+                .write(StoredFile::Before(input, distance), earlier)?;
+        }
         self.files.write(StoredFile::Input(input), finding.input)?;
         Ok(input)
     }
@@ -594,6 +613,7 @@ mod tests {
                     ops: vec![],
                 },
                 diagnostics: b"",
+                earlier: &[],
             })
             .unwrap_err();
         assert!(matches!(error, StoreError::Full), "{error:?}");

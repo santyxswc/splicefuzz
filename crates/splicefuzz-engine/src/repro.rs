@@ -81,7 +81,9 @@ pub fn repro<E: Executor>(
     input: &[u8],
     limits: &Limits,
 ) -> Result<Reproduction, E::Error> {
-    let Execution { verdict, elapsed } = executor.run(input, &mut Trace::new())?;
+    let Execution {
+        verdict, elapsed, ..
+    } = executor.run(input, &mut Trace::new())?;
     let diagnostics = executor.diagnostics().to_vec();
     let report = match parse_asan(&diagnostics, limits) {
         Ok(report) => ReportOutcome::Asan(report),

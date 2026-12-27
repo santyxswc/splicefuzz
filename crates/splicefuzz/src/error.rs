@@ -13,15 +13,18 @@ use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use splicefuzz_core::Escaped;
 use splicefuzz_engine::CampaignError;
-use splicefuzz_exec::{ExecError, SpawnError};
+use splicefuzz_exec::{ExecError, SessionError, SpawnError};
 use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
 use splicefuzz_os::random::RandomError;
 use splicefuzz_store::{LoadError, SavedInput, Skipped, StoreError};
 use thiserror::Error;
+
+use crate::fuzz::ExecutorKind;
 
 /// @brief Longest path, in bytes, that a message repeats.
 const SHOWN: usize = 4096;
@@ -70,6 +73,38 @@ pub enum Error {
     /// @brief The target could not be run.
     #[error(transparent)]
     Execution(#[from] ExecError),
+    /// @brief The target has coverage, and does not stay alive to take inputs. No
+    /// input was run.
+    #[error(
+        "cannot use {} as a forkserver",
+        Escaped::truncated(program.as_os_str().as_bytes(), SHOWN)
+    )]
+    Forkserver {
+        /// @brief The program.
+        program: PathBuf,
+        /// @brief The reason.
+        source: SessionError,
+    },
+    /// @brief The options ask for many inputs in one process, and the target is no
+    /// harness.
+    #[error(
+        "{} has no driver, so one process cannot run many inputs",
+        Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
+    )]
+    NoDriver(PathBuf),
+    /// @brief The options ask for a blind campaign with an executor that needs an
+    /// instrumented target.
+    #[error("a blind campaign starts a process for each input: it cannot use {}", .0.name())]
+    BlindExecutor(ExecutorKind),
+    /// @brief An input would hang before its deadline.
+    #[error(
+        "the deadline of a hang cannot be shorter than the one of an execution, which is {} ms",
+        .timeout.as_millis()
+    )]
+    HangTimeout {
+        /// @brief The deadline of an execution.
+        timeout: Duration,
+    },
     /// @brief The directory of the seeds was not read.
     #[error(transparent)]
     Seeds(#[from] LoadError),
@@ -81,11 +116,11 @@ pub enum Error {
         /// @brief What is in it, and why it is not used.
         skipped: Vec<Skipped>,
     },
-    /// @brief Every seed made the target crash or time out, so there is nothing
-    /// to change. They were saved as findings.
+    /// @brief Every seed made the target crash or needed more than the deadline, so
+    /// there is nothing to change. The ones that crash or hang were saved.
     #[error(
-        "no seed is left to mutate: all {seeds} made the target crash or time out, and were \
-         saved in {}",
+        "no seed is left to mutate: all {seeds} made the target crash or time out, and the \
+         findings were saved in {}",
         Escaped::truncated(output.as_os_str().as_bytes(), SHOWN)
     )]
     NoUsableSeed {
@@ -111,7 +146,7 @@ pub enum Error {
     Output(StoreError),
     /// @brief The campaign ended before its time. What it had saved stays.
     #[error("the campaign could not go on")]
-    Campaign(#[source] Box<CampaignError<ExecError, StoreError, StoreError>>),
+    Campaign(#[source] Box<CampaignError<SessionError, StoreError, StoreError>>),
     /// @brief The system gave no seed for the random decisions.
     #[error(transparent)]
     Random(#[from] RandomError),
@@ -220,6 +255,19 @@ fn execution_class(error: &ExecError) -> ErrorClass {
     }
 }
 
+/// @brief Tells who has to act when a target did not go on.
+///
+/// @param error The error.
+///
+/// @return The class. A target that worked and does not start any more is not one
+/// that cannot be used.
+fn session_class(error: &SessionError) -> ErrorClass {
+    match error {
+        SessionError::Start(error) => execution_class(error),
+        _ => ErrorClass::Infrastructure,
+    }
+}
+
 impl Error {
     /// @brief Tells who has to act on it.
     ///
@@ -229,10 +277,16 @@ impl Error {
         match self {
             Self::Execution(error) => execution_class(error),
             Self::Campaign(error) => match &**error {
-                CampaignError::Executor { source, .. } => execution_class(source),
+                CampaignError::Executor { source, .. } => session_class(source),
                 _ => ErrorClass::Infrastructure,
             },
+            // It was started a moment ago, and says less than it should.
+            Self::Forkserver { source, .. } => match source {
+                SessionError::Start(_) | SessionError::System { .. } => session_class(source),
+                _ => ErrorClass::Environment,
+            },
             Self::TargetNotFound(_)
+            | Self::NoDriver(_)
             | Self::CompilerNotFound(_)
             | Self::Compiler { .. }
             | Self::Runtime { .. } => ErrorClass::Environment,
@@ -249,6 +303,8 @@ impl Error {
             | Self::NoSeeds { .. }
             | Self::NoUsableSeed { .. }
             | Self::TimeBudget
+            | Self::BlindExecutor(_)
+            | Self::HangTimeout { .. }
             | Self::MaxLen { .. }
             | Self::Output(StoreError::Directory { .. } | StoreError::NotEmpty { .. })
             | Self::NewFile {
@@ -400,7 +456,7 @@ mod tests {
         let execution = |source| {
             Error::Campaign(Box::new(CampaignError::Executor {
                 execution: 7,
-                source,
+                source: SessionError::from(source),
             }))
         };
         let new_file = |source| Error::NewFile {
@@ -456,6 +512,72 @@ mod tests {
         ];
         for (error, class) in cases {
             assert_eq!(error.class(), class, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_target_that_does_not_stay_alive_is_the_host_or_the_system() {
+        use splicefuzz_exec::{End, Wait};
+
+        let forkserver = |source| Error::Forkserver {
+            program: "/a\x1b".into(),
+            source,
+        };
+        let failed = || SessionError::System {
+            step: Step::Talk,
+            source: io::ErrorKind::PermissionDenied.into(),
+        };
+        let restarts = || SessionError::Restarts {
+            attempts: 3,
+            source: Box::new(SessionError::from(ExecError::Start {
+                program: "/a".into(),
+                source: SpawnError::Execute(io::ErrorKind::NotFound.into()),
+            })),
+        };
+        let second = Duration::from_secs(1);
+        for (error, class, text) in [
+            (
+                forkserver(SessionError::ServerEnded(End::Code(0))),
+                ErrorClass::Environment,
+                r"cannot use /a\x1b as a forkserver",
+            ),
+            (
+                forkserver(SessionError::NoAnswer(Wait::Hello)),
+                ErrorClass::Environment,
+                r"cannot use /a\x1b as a forkserver",
+            ),
+            (
+                forkserver(failed()),
+                ErrorClass::Infrastructure,
+                r"cannot use /a\x1b as a forkserver",
+            ),
+            (
+                Error::NoDriver("/a\x1b".into()),
+                ErrorClass::Environment,
+                r"/a\x1b has no driver, so one process cannot run many inputs",
+            ),
+            (
+                Error::BlindExecutor(ExecutorKind::Persistent),
+                ErrorClass::Rejected,
+                "a blind campaign starts a process for each input: it cannot use persistent",
+            ),
+            (
+                Error::HangTimeout { timeout: second },
+                ErrorClass::Rejected,
+                "the deadline of a hang cannot be shorter than the one of an execution, which is \
+                 1000 ms",
+            ),
+            (
+                Error::Campaign(Box::new(CampaignError::Executor {
+                    execution: 7,
+                    source: restarts(),
+                })),
+                ErrorClass::Infrastructure,
+                "the campaign could not go on",
+            ),
+        ] {
+            assert_eq!(error.class(), class, "{error:?}");
+            assert_eq!(error.to_string(), text);
         }
     }
 

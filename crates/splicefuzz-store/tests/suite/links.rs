@@ -26,6 +26,7 @@ const FINDING: Finding<'static> = Finding {
     input: b"",
     lineage: &ENTRY_1,
     diagnostics: b"",
+    earlier: &[],
 };
 
 #[test]

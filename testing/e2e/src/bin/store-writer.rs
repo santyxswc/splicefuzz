@@ -56,6 +56,7 @@ fn write() -> Result<(), Box<dyn Error>> {
                 input: &store::input(number, &seeds)?,
                 lineage: &store::lineage(number),
                 diagnostics: &store::diagnostics(number),
+                earlier: &[],
             })?;
         }
         let entry = queue.entry_count();

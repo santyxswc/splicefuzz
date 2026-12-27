@@ -15,10 +15,10 @@ use core::mem;
 use splicefuzz_core::coverage::LengthMismatch;
 use splicefuzz_core::lineage::{EntryId, Lineage};
 
-use super::{CampaignError, PortsError, Run, StopReason};
+use super::{CampaignError, Looked, PortsError, Run, StopReason};
 use crate::{
     Calibration, CalibrationOutcome, Clock, Corpus, Ending, Event, EventSink, Executor, Feedback,
-    FindingKind, FindingSink, Mutator, Origin, Scheduler, StopSignal,
+    FindingSink, Mutator, Origin, Scheduler, StopSignal,
 };
 
 impl<X, C, F, B, S, M, V, K, T> Run<'_, X, C, F, B, S, M, V, K, T>
@@ -41,7 +41,7 @@ where
     ///
     /// A run that is a finding ends the calibration: what it reached ends where
     /// the target died, so it cannot be compared, and more runs could each wait
-    /// for the deadline. The entry stays, because it completed at least once.
+    /// for the deadline. So does a run that is slow, for the second reason. The entry stays, because it completed at least once.
     ///
     /// @param entry The entry, whose bytes are in the working buffer.
     ///
@@ -57,30 +57,29 @@ where
         mem::swap(&mut self.first, &mut self.last);
         self.changed.clear();
         let mut runs: u32 = 1;
-        let mut finding = None;
+        let mut looked = Looked::Completed;
         loop {
-            let complete = finding.is_some() || runs >= self.config.calibration_runs.get();
+            let complete =
+                looked != Looked::Completed || runs >= self.config.calibration_runs.get();
             let stop = if complete { None } else { self.stop_reason() };
             if complete || stop.is_some() {
-                self.finish_calibration(entry, runs, finding, complete)?;
+                self.finish_calibration(entry, runs, looked, complete)?;
                 self.report_progress();
                 return Ok(stop);
             }
             self.report_progress();
 
-            let verdict = self.execute()?;
+            let execution = self.execute()?;
             runs = runs.saturating_add(1);
-            finding = FindingKind::of(verdict);
-            if let Some(kind) = finding {
-                let origin = Origin::Derived {
-                    parent: entry,
-                    operations: 0,
-                };
-                self.finding(kind, origin, || Lineage::Derived {
-                    parent: entry,
-                    ops: Vec::new(),
-                })?;
-            } else {
+            let origin = Origin::Derived {
+                parent: entry,
+                operations: 0,
+            };
+            looked = self.look(execution, origin, || Lineage::Derived {
+                parent: entry,
+                ops: Vec::new(),
+            })?;
+            if looked == Looked::Completed {
                 self.changed
                     .add_differences(&self.first, &self.last)
                     .map_err(self.feedback_error())?;
@@ -97,7 +96,7 @@ where
     ///
     /// @param runs How many times it was run.
     ///
-    /// @param finding How the last run ended, if it is a finding.
+    /// @param looked How the last run ended.
     ///
     /// @param complete Whether no run is missing.
     ///
@@ -109,7 +108,7 @@ where
         &mut self,
         entry: EntryId,
         runs: u32,
-        finding: Option<FindingKind>,
+        looked: Looked,
         complete: bool,
     ) -> Result<(), PortsError<X, C, F>> {
         let unstable = self.changed.count();
@@ -123,11 +122,12 @@ where
             .changed
             .count_with(&self.first)
             .map_err(self.feedback_error())?;
-        let outcome = match finding {
-            Some(kind) => CalibrationOutcome::Finding(kind),
-            None if !complete => CalibrationOutcome::Unfinished,
-            None if unstable > 0 => CalibrationOutcome::Unstable,
-            None => CalibrationOutcome::Stable,
+        let outcome = match looked {
+            Looked::Finding(kind) => CalibrationOutcome::Finding(kind),
+            Looked::Slow => CalibrationOutcome::Slow,
+            Looked::Completed if !complete => CalibrationOutcome::Unfinished,
+            Looked::Completed if unstable > 0 => CalibrationOutcome::Unstable,
+            Looked::Completed => CalibrationOutcome::Stable,
         };
         self.ports.events.emit(&Event::Calibrated(Calibration {
             entry,

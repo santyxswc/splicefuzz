@@ -10,18 +10,20 @@
 //! @brief Fuzzes a target, and keeps what is needed to do it again.
 
 use std::ffi::OsString;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::fs::File;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::Buckets;
 use splicefuzz_engine::{
-    Budget, CampaignConfig, CampaignError, CoverageFeedback, EventSink, Executor as _, Ports,
-    ProgressInterval, StopSignal, Uniform, campaign,
+    Budget, CampaignConfig, CampaignError, CoverageFeedback, Deadline, DeadlineRule, Executor as _,
+    Ports, ProgressInterval, StopSignal, Summary, Uniform, campaign,
 };
 use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ExecError, ForkExec, SanitizerPolicy, Settings, SpawnError,
-    TargetCommand,
+    Candidate, Confirming, CoreDumps, CoverageMode, ExecError, ForkExec, Forkserver, Launched,
+    Persistent, Retrying, SanitizerPolicy, SessionError, SessionSettings, Settings, SpawnError,
+    Tally, TargetCommand, TargetGuards,
 };
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_mutators::{Havoc, HavocConfig};
@@ -34,10 +36,10 @@ mod parameters;
 mod ports;
 pub(crate) mod report;
 
-pub use ports::StopOnSignal;
+pub use ports::{StopOnSignal, Watcher};
 pub use report::FuzzReport;
 
-use ports::{Log, Stopwatch, Swept};
+use ports::{Log, Stopwatch};
 
 /// @brief The largest [`FuzzOptions::max_len`]: 256 MiB, as much as all the
 /// seeds of a campaign can have together.
@@ -57,6 +59,41 @@ const PROGRESS_EXECUTIONS: NonZeroU64 = NonZeroU64::new(1000).unwrap();
 /// @brief Time between two reports of progress in the others.
 const PROGRESS_TIME: Duration = Duration::from_secs(1);
 
+/// @brief How long an execution may take, if nobody chose it, until the seeds were
+/// run. In a deterministic campaign it stays.
+const FIRST_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// @brief Inputs that one process runs by default, if it runs many: 1000.
+pub const ITERATIONS: NonZeroU32 = NonZeroU32::new(1000).unwrap();
+
+/// @brief How a campaign runs an input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutorKind {
+    /// @brief It starts a new process. This works with every target.
+    ForkExec,
+    /// @brief The target is started once, and creates a copy of itself for each
+    /// input. It has to be built with [`cc`](crate::cc()).
+    Forkserver,
+    /// @brief A copy runs many inputs, one after the other. The target has to be a
+    /// harness with the driver of [`cc`](crate::cc()).
+    Persistent,
+}
+
+impl ExecutorKind {
+    /// @brief Gives the name.
+    ///
+    /// @return `forkexec`, `forkserver` or `persistent`, which is also what the
+    /// command line takes.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ForkExec => "forkexec",
+            Self::Forkserver => "forkserver",
+            Self::Persistent => "persistent",
+        }
+    }
+}
+
 /// @brief What to fuzz, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuzzOptions {
@@ -74,8 +111,23 @@ pub struct FuzzOptions {
     /// @brief Its environment. It gets nothing else, apart from the options of
     /// the sanitizers.
     pub env: Vec<(OsString, OsString)>,
-    /// @brief How long one execution may take. 1 second by default.
-    pub timeout: Duration,
+    /// @brief How an input is run. By default it is the fastest way that the target
+    /// allows: [`ExecutorKind::Persistent`] for a harness,
+    /// [`ExecutorKind::Forkserver`] for another instrumented target, and
+    /// [`ExecutorKind::ForkExec`] in a blind campaign.
+    pub executor: Option<ExecutorKind>,
+    /// @brief Most inputs that one process runs with
+    /// [`ExecutorKind::Persistent`]. [`ITERATIONS`] by default. With 1, nothing
+    /// that an input leaves in memory reaches another one.
+    pub iterations: NonZeroU32,
+    /// @brief How long one execution may take. By default it is 1 second for the
+    /// seeds, and then what [`DeadlineRule`] makes of the slowest of them. In a
+    /// deterministic campaign it is always 1 second.
+    pub timeout: Option<Duration>,
+    /// @brief How long an input may run that did not end in time, when a new
+    /// process runs it once more. If it does not end either, it hangs. By default
+    /// it is three times the deadline of an execution, and at least 1 second.
+    pub hang_timeout: Option<Duration>,
     /// @brief Most bytes of an input, up to [`MAX_LEN`]. 1 MiB by default. A
     /// longer seed is not used, and no longer input is made.
     pub max_len: u32,
@@ -124,7 +176,10 @@ impl FuzzOptions {
             target: target.into(),
             args: Vec::new(),
             env: Vec::new(),
-            timeout: Duration::from_secs(1),
+            executor: None,
+            iterations: ITERATIONS,
+            timeout: None,
+            hang_timeout: None,
             max_len: 1 << 20,
             seed: None,
             budget: None,
@@ -143,7 +198,7 @@ impl FuzzOptions {
     /// @return The configuration. Without a budget it has the largest number of
     /// executions, which no campaign reaches.
     ///
-    /// @retval `Err(Error::TimeBudget)` The options contradict each other.
+    /// @retval `Err(_)` The options contradict each other.
     fn config(&self, seed: u64) -> Result<CampaignConfig, Error> {
         let budget = self.budget.unwrap_or(Budget::Executions(u64::MAX));
         let config = CampaignConfig {
@@ -154,28 +209,73 @@ impl FuzzOptions {
             },
             max_findings_per_kind: self.max_findings,
             buckets: self.buckets,
+            deadline: if self.timeout.is_some() || self.deterministic {
+                Deadline::Fixed
+            } else {
+                Deadline::Calibrated(DeadlineRule::default())
+            },
             ..CampaignConfig::new(seed, budget)
         };
         if self.deterministic && !config.is_deterministic() {
             return Err(Error::TimeBudget);
         }
+        let timeout = self.first_timeout();
+        if self.hang_timeout.is_some_and(|hang| hang < timeout) {
+            return Err(Error::HangTimeout { timeout });
+        }
+        if let (CoverageMode::Off, Some(executor)) = (self.coverage, self.executor)
+            && executor != ExecutorKind::ForkExec
+        {
+            return Err(Error::BlindExecutor(executor));
+        }
         Ok(config)
     }
 
-    /// @brief Prepares the executor, and finds mistakes before anything is
-    /// written. With coverage, the target answers a greeting here.
+    /// @brief Gives the deadline of the first execution.
     ///
-    /// @return The executor, and the absolute path of the program.
+    /// @return The given one, or 1 second.
+    fn first_timeout(&self) -> Duration {
+        self.timeout.unwrap_or(FIRST_TIMEOUT)
+    }
+
+    /// @brief Gives the most inputs of one process.
     ///
-    /// @retval `Err(_)` The errors of [`fuzz`] about the target.
-    fn executor(&self) -> Result<(ForkExec, PathBuf), Error> {
+    /// @param executor The executor that was chosen.
+    ///
+    /// @return `None` if each input has its own.
+    fn iterations_of(&self, executor: ExecutorKind) -> Option<NonZeroU32> {
+        (executor == ExecutorKind::Persistent).then_some(self.iterations)
+    }
+
+    /// @brief Finds the target.
+    ///
+    /// @return It, with the absolute path of the program.
+    ///
+    /// @retval `Err(_)` An argument is wrong, or there is no program that can be
+    /// executed.
+    fn command(&self) -> Result<TargetCommand, Error> {
         let command = TargetCommand {
             args: target::arguments(&self.args)?,
             program: target::resolve(&self.target)?,
         };
-        let program = command.program.clone();
+        file::check_program(&command.program).map_err(|source| ExecError::Start {
+            program: command.program.clone(),
+            source: SpawnError::Execute(source),
+        })?;
+        Ok(command)
+    }
+
+    /// @brief Prepares an executor with a new process for each input. With
+    /// coverage, the target answers a greeting here.
+    ///
+    /// @param command The target.
+    ///
+    /// @return The executor.
+    ///
+    /// @retval `Err(_)` The errors of [`fuzz`] about the target.
+    fn fork_exec(&self, command: &TargetCommand) -> Result<ForkExec, Error> {
         let settings = Settings {
-            timeout: self.timeout,
+            timeout: self.first_timeout(),
             capture_capacity: self.capture_capacity,
             env: self.env.clone(),
             // A fuzzer reaches the same crash thousands of times.
@@ -184,12 +284,59 @@ impl FuzzOptions {
             sanitizers: SanitizerPolicy::default(),
             coverage: self.coverage,
         };
-        file::check_program(&program).map_err(|source| ExecError::Start {
-            program: program.clone(),
-            source: SpawnError::Execute(source),
-        })?;
-        let executor = ForkExec::new(command, settings)?;
-        Ok((executor, program))
+        Ok(ForkExec::new(command.clone(), settings)?)
+    }
+
+    /// @brief Gives the settings of a target that stays alive. They are the same
+    /// as those of a new process.
+    ///
+    /// @return The settings.
+    fn session(&self) -> SessionSettings {
+        let default = SessionSettings::default();
+        SessionSettings {
+            startup: default.startup.max(self.first_timeout()),
+            input_capacity: self.max_len.max(1),
+            capture_capacity: self.capture_capacity,
+            env: self.env.clone(),
+            core_dumps: CoreDumps::Suppress,
+            sanitizers: SanitizerPolicy::default(),
+        }
+    }
+
+    /// @brief Chooses the executor. If it is one of a target that stays alive, the
+    /// target is started once here, to see whether it can.
+    ///
+    /// @param command The target.
+    ///
+    /// @param guards What it said about its guards. `None` in a blind campaign.
+    ///
+    /// @return The executor.
+    ///
+    /// @retval `Err(Error::Forkserver { .. })` The target does not say hello.
+    ///
+    /// @retval `Err(Error::NoDriver(_))` It has no driver, and the options need it.
+    fn choose(
+        &self,
+        command: &TargetCommand,
+        guards: Option<TargetGuards>,
+    ) -> Result<ExecutorKind, Error> {
+        let Some(guards) = guards.filter(|_| self.executor != Some(ExecutorKind::ForkExec)) else {
+            return Ok(ExecutorKind::ForkExec);
+        };
+        let greeted = Launched::start(command, guards.guards, self.session())
+            .and_then(Launched::greet)
+            .map_err(|source| Error::Forkserver {
+                program: command.program.clone(),
+                source,
+            })?;
+        match (self.executor, greeted.has_driver()) {
+            (None, true) => Ok(ExecutorKind::Persistent),
+            (None, false) => Ok(ExecutorKind::Forkserver),
+            (Some(ExecutorKind::Persistent), false) => {
+                Err(Error::NoDriver(command.program.clone()))
+            }
+            (Some(executor), _) => Ok(executor),
+        }
     }
 }
 
@@ -223,6 +370,19 @@ impl FuzzOptions {
 /// @retval `Err(Error::Execution(_))` The variables are not valid, or the
 /// program cannot be executed. With [`ExecError::Greeting`], it is not
 /// instrumented or its coverage cannot be read. Nothing was written.
+///
+/// @retval `Err(Error::Forkserver { .. })` The target is instrumented, and does not
+/// stay alive to take inputs. A version of splicefuzz before 0.4.0 can have built
+/// it. Nothing was written.
+///
+/// @retval `Err(Error::NoDriver(_))` The options ask for
+/// [`ExecutorKind::Persistent`], and the target is no harness.
+///
+/// @retval `Err(Error::BlindExecutor(_))` The options ask for a blind campaign with
+/// another executor than [`ExecutorKind::ForkExec`].
+///
+/// @retval `Err(Error::HangTimeout { .. })` An input would hang before its
+/// deadline.
 ///
 /// @retval `Err(Error::TimeBudget)` A deterministic campaign has a budget that
 /// is a time.
@@ -272,7 +432,7 @@ impl FuzzOptions {
 /// options.coverage = CoverageMode::Off;
 /// options.budget = Some(Budget::Executions(200));
 /// options.seed = Some(1);
-/// # options.timeout = std::time::Duration::from_secs(120);
+/// # options.timeout = Some(std::time::Duration::from_secs(120));
 /// let report = fuzz(options, Never, ())?;
 /// assert_eq!(report.summary.executions, 200);
 /// assert!(report.has_findings());
@@ -282,10 +442,10 @@ impl FuzzOptions {
 /// # std::fs::remove_dir_all(root)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn fuzz<T: StopSignal, V: EventSink>(
+pub fn fuzz<T: StopSignal, V: Watcher>(
     options: FuzzOptions,
     stop: T,
-    watcher: V,
+    mut watcher: V,
 ) -> Result<FuzzReport, Error> {
     if options.max_len > MAX_LEN {
         return Err(Error::MaxLen { maximum: MAX_LEN });
@@ -295,7 +455,9 @@ pub fn fuzz<T: StopSignal, V: EventSink>(
         None => random::number()?,
     };
     let config = options.config(seed)?;
-    let (executor, program) = options.executor()?;
+    let command = options.command()?;
+    let clean = options.fork_exec(&command)?;
+    let executor = options.choose(&command, clean.guards())?;
     let limits = SeedLimits {
         max_input_len: options.max_len,
         ..SeedLimits::default()
@@ -318,42 +480,144 @@ pub fn fuzz<T: StopSignal, V: EventSink>(
         max_diagnostics_len: usize::try_from(options.capture_capacity).unwrap_or(usize::MAX),
         ..StoreLimits::default()
     };
-    let parameters = parameters::describe(&options, &config, &havoc);
+    let parameters = parameters::describe(&options, &config, &havoc, executor);
     let store = Campaign::create_with_parameters(&options.output, seeds, limits, &parameters)
         .map_err(Error::Output)?;
-    let lines = JsonLines::new(store.create_log().map_err(Error::Output)?);
+    let iterations = options.iterations_of(executor);
+    let log = Log {
+        lines: JsonLines::new(store.create_log().map_err(Error::Output)?),
+        skipped,
+        executor,
+        iterations,
+    };
+    watcher.chosen(executor);
 
-    let mut ports = Ports {
-        feedback: CoverageFeedback::new(executor.map_len()),
-        executor: Swept::new(executor),
-        corpus: store.queue(),
-        findings: store,
-        scheduler: Uniform,
-        mutator: Havoc::new(havoc),
-        events: (Log { lines, skipped }, watcher),
-        clock: Stopwatch::start(),
+    let around = Around {
+        options: &options,
+        config,
+        havoc,
+        clean,
+        store,
+        log,
+        watcher,
         stop,
     };
-    let summary = campaign(&mut ports, &config).map_err(|error| match error {
-        CampaignError::NoUsableSeed { seeds } => Error::NoUsableSeed {
-            seeds,
-            output: options.output.clone(),
-        },
-        error => Error::Campaign(Box::new(error)),
-    })?;
-    let Log { lines, skipped } = ports.events.0;
-    let guards = ports.executor.guards();
+    let guards = around.clean.guards().map_or(0, |known| known.guards);
+    let timeout = options.first_timeout();
+    let session = options.session();
+    let program = command.program.clone();
+    let done = match executor {
+        ExecutorKind::ForkExec => around.run(options.fork_exec(&command)?),
+        ExecutorKind::Forkserver => around.run(Retrying::new(Forkserver::new(
+            command, guards, timeout, session,
+        ))),
+        ExecutorKind::Persistent => around.run(Retrying::new(Persistent::new(
+            command,
+            guards,
+            timeout,
+            options.iterations,
+            session,
+        ))),
+    }?;
+    let tally = done.tally;
     Ok(FuzzReport {
         seed,
         deterministic: options.deterministic,
-        summary,
-        guards,
+        executor,
+        iterations,
+        timeout: done.timeout,
+        confirmations: tally.confirmations,
+        suspicious: tally.suspicious,
+        last_suspicion: tally.last_suspicion,
+        summary: done.summary,
+        guards: done.guards,
         target: program,
         output: options.output,
         seeds_used,
-        skipped,
-        incomplete_sweeps: ports.executor.incomplete,
-        cleanup_complete: ports.executor.last_complete,
-        log_error: lines.finish().err(),
+        skipped: done.log.skipped,
+        incomplete_sweeps: tally.incomplete_sweeps,
+        cleanup_complete: !tally.left_behind,
+        log_error: done.log.lines.finish().err(),
     })
+}
+
+/// @brief What a campaign needs besides the executor of its inputs.
+struct Around<'a, T, V> {
+    /// @brief What to fuzz.
+    options: &'a FuzzOptions,
+    /// @brief The configuration of the engine.
+    config: CampaignConfig,
+    /// @brief The one of the mutator.
+    havoc: HavocConfig,
+    /// @brief The executor whose word is the last one.
+    clean: ForkExec,
+    /// @brief The output directory.
+    store: Campaign,
+    /// @brief The log.
+    log: Log<File>,
+    /// @brief Is told what happens, after the log.
+    watcher: V,
+    /// @brief Says when to end.
+    stop: T,
+}
+
+/// @brief What is known when a campaign ended without an error.
+struct Done {
+    /// @brief What the engine did.
+    summary: Summary,
+    /// @brief The deadline at the end.
+    timeout: Duration,
+    /// @brief What is known about the guards.
+    guards: Option<TargetGuards>,
+    /// @brief What the executors did besides.
+    tally: Tally,
+    /// @brief The log.
+    log: Log<File>,
+}
+
+impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
+    /// @brief Runs the campaign.
+    ///
+    /// @tparam F The type of the executor.
+    ///
+    /// @param fast The executor of the inputs.
+    ///
+    /// @return What it did.
+    ///
+    /// @retval `Err(_)` The errors of [`fuzz`] after the start.
+    fn run<F>(self, fast: F) -> Result<Done, Error>
+    where
+        F: Candidate,
+        SessionError: From<F::Error>,
+    {
+        let timeout = self.options.first_timeout();
+        let executor = Confirming::new(fast, self.clean, timeout, self.options.hang_timeout);
+        let mut ports = Ports {
+            feedback: CoverageFeedback::new(executor.map_len()),
+            executor,
+            corpus: self.store.queue(),
+            findings: self.store,
+            scheduler: Uniform,
+            mutator: Havoc::new(self.havoc),
+            events: (self.log, self.watcher),
+            clock: Stopwatch::start(),
+            stop: self.stop,
+        };
+        let summary = campaign(&mut ports, &self.config).map_err(|error| match error {
+            CampaignError::NoUsableSeed { seeds } => Error::NoUsableSeed {
+                seeds,
+                output: self.options.output.clone(),
+            },
+            error => Error::Campaign(Box::new(error)),
+        })?;
+        let mut executor = ports.executor;
+        executor.stop();
+        Ok(Done {
+            summary,
+            timeout: executor.timeout(),
+            guards: executor.guards(),
+            tally: executor.into_tally(),
+            log: ports.events.0,
+        })
+    }
 }

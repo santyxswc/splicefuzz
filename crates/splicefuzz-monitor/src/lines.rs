@@ -11,6 +11,7 @@
 
 use std::fmt::Display;
 use std::io::{self, Write};
+use std::num::NonZeroU32;
 
 use serde::Serialize;
 use splicefuzz_engine::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
@@ -53,6 +54,14 @@ enum Body {
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Announced>,
     },
+    /// @brief How the inputs are run.
+    ExecutorChosen {
+        /// @brief The name of the executor.
+        executor: &'static str,
+        /// @brief Most inputs of one process. Left out if each one has its own.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        iterations: Option<NonZeroU32>,
+    },
     /// @brief A file that was given as a seed is not used.
     SeedSkipped {
         /// @brief Its name.
@@ -66,6 +75,15 @@ enum Body {
         entry: u32,
         /// @brief How it ended.
         verdict: Ending,
+        /// @brief Whether it needed more than the deadline.
+        slow: bool,
+    },
+    /// @brief The deadline of the rest of the campaign comes from the seeds.
+    DeadlineChosen {
+        /// @brief The time of the slowest one, in microseconds.
+        slowest_us: u64,
+        /// @brief The deadline.
+        timeout_us: u64,
     },
     /// @brief The first timeout.
     ReproducibilityLost {
@@ -125,6 +143,8 @@ enum Body {
         executions: u64,
         /// @brief The findings of each kind.
         findings: Vec<Findings>,
+        /// @brief Inputs that needed more than the deadline, and ended.
+        slow: u64,
         /// @brief What was reached. Left out without coverage.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Coverage>,
@@ -137,6 +157,8 @@ enum Body {
         executions: u64,
         /// @brief The findings of each kind.
         findings: Vec<Findings>,
+        /// @brief Inputs that needed more than the deadline, and ended.
+        slow: u64,
         /// @brief Why it ended.
         stop: &'static str,
         /// @brief The execution from which on it may not repeat.
@@ -171,6 +193,7 @@ impl From<&Calibration> for Body {
             CalibrationOutcome::Stable => ("stable", None),
             CalibrationOutcome::Unstable => ("unstable", None),
             CalibrationOutcome::Finding(kind) => ("finding", Some(kind.into())),
+            CalibrationOutcome::Slow => ("slow", None),
             CalibrationOutcome::Unfinished => ("unfinished", None),
         };
         Self::EntryCalibrated {
@@ -211,9 +234,18 @@ impl From<&Event> for Body {
                     calibration_runs: config.calibration_runs.get(),
                 }),
             },
-            Event::SeedRun { entry, verdict } => Self::SeedRun {
+            Event::SeedRun {
+                entry,
+                verdict,
+                slow,
+            } => Self::SeedRun {
                 entry: entry.number(),
                 verdict: (*verdict).into(),
+                slow: *slow,
+            },
+            Event::DeadlineChosen { slowest, timeout } => Self::DeadlineChosen {
+                slowest_us: microseconds(*slowest),
+                timeout_us: microseconds(*timeout),
             },
             Event::ReproducibilityLost { execution } => Self::ReproducibilityLost {
                 execution: *execution,
@@ -253,17 +285,20 @@ impl From<&Event> for Body {
             Event::Progress {
                 executions,
                 findings,
+                slow,
                 coverage,
                 elapsed,
             } => Self::Progress {
                 executions: *executions,
                 findings: json::findings(findings, coverage.is_some()),
+                slow: *slow,
                 coverage: coverage.map(Into::into),
                 elapsed_us: microseconds(*elapsed),
             },
             Event::Finished(summary) => Self::Finished {
                 executions: summary.executions,
                 findings: json::findings(&summary.findings, summary.coverage.is_some()),
+                slow: summary.slow,
                 coverage: summary.coverage.map(Into::into),
                 stop: json::stop(summary.stop),
                 first_timeout: json::first_timeout(summary.reproducibility),
@@ -320,6 +355,20 @@ impl<W: Write> JsonLines<W> {
             writer,
             error: None,
         }
+    }
+
+    /// @brief Writes how the inputs are run.
+    ///
+    /// The engine does not know it, so it has no event for it.
+    ///
+    /// @param executor The name of the executor.
+    ///
+    /// @param iterations Most inputs of one process, if it runs many.
+    pub fn executor_chosen(&mut self, executor: &'static str, iterations: Option<NonZeroU32>) {
+        self.write(Body::ExecutorChosen {
+            executor,
+            iterations,
+        });
     }
 
     /// @brief Writes that a file is not used as a seed.
