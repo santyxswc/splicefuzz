@@ -7,8 +7,8 @@ splicefuzz runs programs with memory errors and reads what they write. The tool 
 Each release has four files: an archive with the binary for Linux on x86-64, its bill of materials (`.cdx.json`), its signature (`.sigstore.json`), and `SHA256SUMS`, which covers the archive and the bill of materials. The commands need the [GitHub CLI](https://cli.github.com), logged in to any account.
 
 ```sh
-tag=v0.2.0
-archive=splicefuzz-0.2.0-x86_64-unknown-linux-musl.tar.gz
+tag=v0.3.0
+archive=splicefuzz-0.3.0-x86_64-unknown-linux-musl.tar.gz
 gh release download "$tag" --repo santyxswc/splicefuzz
 sha256sum --check SHA256SUMS
 ```
@@ -57,7 +57,7 @@ The release workflow makes these checks on the published files after every relea
 Signatures say who built a binary. Building it again says whether it matches the source, without trusting the builder. With Docker:
 
 ```sh
-git clone --branch v0.2.0 https://github.com/santyxswc/splicefuzz && cd splicefuzz
+git clone --branch v0.3.0 https://github.com/santyxswc/splicefuzz && cd splicefuzz
 ./dev.sh images stable && ./dev.sh fetch
 ./dev.sh builder/release.sh build x86_64-unknown-linux-musl dist
 sha256sum dist/*.tar.gz
@@ -162,7 +162,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
 - **The compiler of the test programs is pinned by its major version only.** clang comes from the repository of the LLVM project, which keeps just the last build of each one. It takes no part in the released binary, which is linked with the linker of the Rust toolchain. The binary carries the C runtime as source, and `splicefuzz cc` compiles it on the machine of the user, with the clang of the user.
-- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. The first version that it will publish is 0.2.0: it refuses 0.1.0, where a crate still has a name that was abandoned. Until then, the archive on the GitHub releases page is the only published form.
+- **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. The first version that it publishes will be 0.2.0 or a later one: it refuses 0.1.0, where a crate still has a name that was abandoned. Until then, the archive on the GitHub releases page is the only published form.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.
 - **One person can change anything.** No second person has to approve a change to the code or to this pipeline.
