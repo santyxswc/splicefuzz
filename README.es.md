@@ -2,6 +2,8 @@
 
 [English](README.md) | **Español**
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18888/badge)](https://www.bestpractices.dev/es/projects/18888)
+
 Un fuzzer de caja gris guiado por cobertura para programas en C y C++ en Linux, con el motor escrito desde cero en Rust. Ejecuta un programa con muchas entradas mutadas, conserva las que llegan a código nuevo y guarda las que lo hacen fallar o colgarse. Trata ese programa como hostil, y sus campañas se pueden repetir a partir de su semilla de azar.
 
 El nombre viene de *splicing*, la mutación que une el principio de una entrada con el final de otra. La versión 0.5.0 ya la tiene.
