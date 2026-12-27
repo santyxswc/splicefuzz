@@ -85,7 +85,7 @@ struct Row {
 /// | Its first turn | | 2 |
 ///
 /// The result is kept between [`Cycles::MIN_ENERGY`] and
-/// [`Cycles::MAX_ENERGY`]. No measurement stands behind these numbers yet.
+/// [`Cycles::MAX_ENERGY`]. No measurement chose these numbers.
 ///
 /// @note A choice takes the same time whatever the size of the queue is, on
 /// average: a cycle looks at each entry twice.

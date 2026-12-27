@@ -237,7 +237,7 @@ The engine defines one more port, `Symbolizer`, that only [`showmap`](#how-an-ed
 
 ### Which entry has a turn
 
-`--schedule` chooses between three schedulers. `uniform` draws any entry with the same probability and makes one input from it. It is what 0.4.0 did: with it, `--no-trim` and `--block-sizes even`, a campaign saves the same inputs as one of 0.4.0, and a test holds that. `explore`, the default, and `fast` are one scheduler, `Cycles`, with two ways to compute the energy.
+`--schedule` chooses between three schedulers. `uniform` draws any entry with the same probability and makes one input from it. It is what 0.4.0 did: with it and `--block-sizes even`, and without trimming, a campaign saves the same inputs as one of 0.4.0, and a test holds that. `explore`, the default, and `fast` are one scheduler, `Cycles`, with two ways to compute the energy.
 
 **The favored entries.** For each position of the map there is one best entry: the cheapest one that reaches it, and the oldest one of those with the same cost. An entry that is the best one for something is *favored*. The idea is of `afl-fuzz` (M. Zalewski, [Technical "whitepaper" for afl-fuzz](https://github.com/google/AFL/blob/master/docs/technical_details.txt), section 4), where a second pass chooses a smaller set among the best ones. That pass is left out here. The set is updated when an entry is added, by one walk over its trace. So adding takes a time that depends on the map and not on the queue. This is what it took on the machine of [the other numbers](#what-a-campaign-costs), with 1 position of 20 reached:
 
@@ -257,7 +257,7 @@ An entry is added once in its life, and choosing one takes less than 0.1 µs. `c
 
 A *path* is a hash of 64 bits of the classified trace, without the unstable positions. The table of the counts has 2^18 places and never fills up: two paths with the same place are counted together, and look more common than they are. It takes 1 MiB, and only `fast` has it.
 
-No measurement chose these factors. [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has what the schedules do on one small target.
+No measurement chose these factors. The [ablation](ablation.md) compares the schedules, the favored entries, the trimming and the rest on seven targets, and [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has thousands of campaigns on one small one.
 
 ### What a turn does
 
@@ -286,11 +286,11 @@ Calibration and trimming are not behind this port. They run when an entry enters
 
 ### Trimming
 
-A new entry is made shorter once, after its calibration. Blocks are removed from it, from half of its length down to 4 bytes, and each removal stays if the target still reaches **exactly the same**: every position has the same bucket as in the first run. The two traces are compared position by position, and no hash takes part. Unstable positions are left out of the comparison, so an entry that has some is trimmed too: they decide nothing anywhere else either. At most 512 executions are spent on an entry. They count for the budget, and the log and the summary say how many there were and what they removed.
+`--trim` turns it on. It is off because [the ablation](ablation.md#trimming) found the start of a campaign better without it, on the libraries that were tried. A new entry is then made shorter once, after its calibration. Blocks are removed from it, from half of its length down to 4 bytes, and each removal stays if the target still reaches **exactly the same**: every position has the same bucket as in the first run. The two traces are compared position by position, and no hash takes part. Unstable positions are left out of the comparison, so an entry that has some is trimmed too: they decide nothing anywhere else either. At most 512 executions are spent on an entry. They count for the budget, and the log and the summary say how many there were and what they removed.
 
 **Nothing that was saved is written again.** An input that reached something new is saved after it was trimmed, with the removals as the last operations of its lineage. A seed is saved already, so its shorter form is a new entry that comes from it, and is mutated in its place. The seed stays in `queue/` and has no turn.
 
-So a new entry reaches the disk some executions after it was found: at most 4 of calibration and 512 of trimming. If the fuzzer is killed with SIGKILL in between, that input is lost. An error or a request to stop does not lose it: what there is then is saved.
+So a new entry reaches the disk some executions after it was found: at most 4 of calibration, and 512 of trimming if there is any. If the fuzzer is killed with SIGKILL in between, that input is lost. An error or a request to stop does not lose it: what there is then is saved.
 
 An attempt that crashes or hangs is a finding, like any other execution. One that reaches its deadline ends the trimming of that entry. An attempt that reaches something new is not kept, and its trace is not merged, so the same is still new when a mutation reaches it.
 
@@ -372,7 +372,7 @@ About three in ten of those executions crash, and a crash with AddressSanitizer 
 **What coverage adds.** These are from the same machine on 2026-12-26 and 2026-12-27, with clang 23, also with other programs running:
 
 - *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. With new processes, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 8 % fewer executions per second than a blind one: 1870 against 2030, the medians of seven campaigns of each kind that took turns. That is about 40 µs for each execution. It was also about 40 µs in 0.3.0, where an execution took twice as long and the difference was 3 %.
-- *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget. Then [trimming](#trimming), up to 512 more.
+- *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget. With `--trim`, then comes [trimming](#trimming), up to 512 more.
 - *Once*, the greeting, which is one more start of the target.
 - *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 4 entries besides the seed and one finding, leaves 17 files, which take 132 KiB.
 

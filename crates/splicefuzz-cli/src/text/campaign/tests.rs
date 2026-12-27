@@ -214,7 +214,7 @@ fn a_campaign_with_coverage_says_what_it_reached() {
     );
 
     assert!(
-        text.contains("2000x --deterministic --schedule explore --executor "),
+        text.contains("2000x --deterministic --schedule explore --trim --executor "),
         "{text}"
     );
 
@@ -262,7 +262,7 @@ fn the_repeat_line_has_what_decides_the_inputs() {
     for part in [
         "\nqueue      fast, in cycle 2, none favored\n",
         "\ntrimming   0 bytes removed from 2 entries, in 0 executions\n",
-        "x --deterministic --schedule fast --no-favored --executor persistent",
+        "x --deterministic --schedule fast --no-favored --trim --executor persistent",
     ] {
         assert!(text.contains(part), "{text}");
     }
@@ -275,7 +275,7 @@ fn the_repeat_line_has_what_decides_the_inputs() {
     assert!(text.contains("\nqueue      uniform\n"), "{text}");
     assert!(!text.contains("trimming"), "{text}");
     assert!(
-        text.contains("2000x --schedule uniform --no-trim --executor "),
+        text.contains("2000x --schedule uniform --executor "),
         "{text}"
     );
 
@@ -289,7 +289,7 @@ fn the_repeat_line_has_what_decides_the_inputs() {
     report.dictionaries = vec!["a.dict".into(), "b\x1b".into()];
     let text = fuzz(&report, Style::PLAIN);
     assert!(text.contains("\ndictionary 1 word\n"), "{text}");
-    let options = "--schedule explore --no-favored --no-trim --cost work --no-splice --walk \
+    let options = "--schedule explore --no-favored --cost work --no-splice --walk \
                    --block-sizes even -x a.dict -x b\\x1b --executor ";
     assert!(text.contains(options), "{text}");
     report.config.cost = Cost::Time;

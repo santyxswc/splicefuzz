@@ -4,9 +4,10 @@ What splicefuzz is compared with, and on what. Nothing here is part of the progr
 
 - [`speed/`](speed): two small harnesses and a script that measures executions per second. The figures are in [`docs/performance.md`](../docs/performance.md).
 - [`cves/`](cves/README.md): known bugs in pinned versions of real libraries, and a script that fetches, builds and runs them.
-- `machine.py`: what both scripts write about the machine.
+- [`ablation/`](ablation): splicefuzz against itself, with one thing changed at a time, on the roadblocks and on four of the libraries of `cves/`. The table is in [`docs/ablation.md`](../docs/ablation.md).
+- `machine.py`: what the scripts write about the machine.
 
-The fuzzers here are AFL++ 5.03c, the libFuzzer of clang 23, and splicefuzz, which is in the measurements of speed. It is not in the bug bench yet.
+The fuzzers here are AFL++ 5.03c, the libFuzzer of clang 23, and splicefuzz. The bug bench builds its libraries for splicefuzz, which the ablation uses, and does not run it on them next to the others yet.
 
 ## The image
 
@@ -44,13 +45,35 @@ The second one takes about half an hour: three passes of 50 seconds for each of 
 
 Without names, each command takes all the targets. A run ends when it has found every bug that the description of the target names, or at the limit. OpenSSL is most of the time of a build.
 
-**To add an engine,** write an entry in `ENGINES` of `bench.py`, with its compiler, its flags and what it links, and a function in `RUNNERS`. The builds of the targets do not change. splicefuzz goes there.
+**To add an engine,** write an entry in `ENGINES` of `bench.py`, with its compiler, its flags and what it links, and a function in `RUNNERS`. The builds of the targets do not change.
 
 **To add a target,** make a directory with:
 
 - `cve.toml`: the project, the commit, what to download with its SHA-256, the bugs with the error and the functions that the report has to show, and the seed;
 - `build.sh`: how the library and the harness are built, with `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LINK`, which the engine sets, to `$OUT/target`;
 - the harness, if it is ours or if its license lets us copy it. Then it is named in [`cves/THIRD-PARTY.md`](cves/THIRD-PARTY.md).
+
+**To build the libraries for splicefuzz,** build the program first, as for [the speed](#speed), and then give the name `splicefuzz` as the engine:
+
+```sh
+./dev.sh bench bench/cves/bench.py build splicefuzz c-ares md4c oniguruma libxml2
+```
+
+It takes the place of the compiler under its names `splicefuzz-cc` and `splicefuzz-c++`, as in [any build system](../docs/cli.md#in-a-build-system). There is no function for it in `RUNNERS` yet.
+
+## Ablation
+
+It needs the program and the four libraries that the two sections above build:
+
+```sh
+./dev.sh bench python3 -B bench/ablation/test_stats.py       # the statistics, against values worked by hand
+./dev.sh bench bench/ablation/ablation.py run --cpus 4,5,6,7 --output bench/ablation/results/DATE.json
+./dev.sh bench bench/ablation/ablation.py table bench/ablation/results/DATE.json
+```
+
+The second one runs 800 campaigns, one at a time on each of the CPUs, which takes some hours. The results are written after each campaign. If it is stopped, the same command runs those that are missing. Names of targets, `--only CONFIGURATION` and `--seeds 1-3` run a part of it. The third one prints the tables of the document.
+
+**To add a configuration,** write an entry in `SWITCHES` of `ablation.py`. **To add a target,** write its budget in `BUDGETS`: the name is the one of a roadblock or of a directory of `cves/`.
 
 ## What stays out of the repository
 

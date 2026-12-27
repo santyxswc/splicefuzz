@@ -4,18 +4,19 @@
 
 Un fuzzer de caja gris guiado por cobertura para programas en C y C++ en Linux, con el motor escrito desde cero en Rust. Ejecuta un programa con muchas entradas mutadas, conserva las que llegan a código nuevo y guarda las que lo hacen fallar o colgarse. Trata ese programa como hostil, y sus campañas se pueden repetir a partir de su semilla de azar.
 
-El nombre viene de *splicing*, la mutación que une el principio de una entrada con el final de otra. Está prevista para una versión posterior.
+El nombre viene de *splicing*, la mutación que une el principio de una entrada con el final de otra. La versión 0.5.0 ya la tiene.
 
 ## Estado
 
-**splicefuzz 0.4.0 se guía por la cobertura y mantiene vivo el target de una entrada a la siguiente.** Lo que funciona hoy:
+**splicefuzz 0.5.0 se guía por la cobertura, mantiene vivo el target de una entrada a la siguiente y elige qué entradas merecen más cambios.** Lo que funciona hoy:
 
 - `splicefuzz cc` y `splicefuzz c++` compilan un programa, o un harness de libFuzzer, con el clang de serie para que informe de a cuáles de sus aristas llega una entrada. AddressSanitizer y UndefinedBehaviorSanitizer son opciones.
-- `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Recorre su cola por ciclos, cambia más veces las entradas más prometedoras y acorta cada una de las nuevas. Con `--deterministic`, con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
+- `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Recorre su cola por ciclos y cambia más veces las entradas más prometedoras. Con `--trim`, además, acorta cada una de las nuevas. Con `--deterministic`, con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
 - El target se ejecuta de una de tres maneras. Un programa con su propio `main` arranca una vez y hace una copia de sí mismo por cada entrada (un *forkserver*). Un harness de libFuzzer procesa muchas entradas en un solo proceso (modo *persistente*). Con `--executor forkexec`, cada entrada tiene un proceso nuevo.
 - Lo que un target que sigue vivo dice de sí mismo no basta para dar algo por hallazgo: cada fallo y cada tiempo agotado se repite en un proceso nuevo, que tiene la última palabra. Un fallo que ahí no se repite se guarda aparte, con las entradas que lo precedieron.
 - `splicefuzz showmap` lista las aristas a las que llega una entrada, con función, archivo y línea.
-- `splicefuzz cmin`, que aún no está en ninguna versión publicada, copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
+- `fuzz` acepta además diccionarios (`-x`), y une el principio de una entrada con el final de otra cuando su cola ya no da nada nuevo. Cada mecanismo tiene su opción, y en [`docs/ablation.md`](docs/ablation.md) (en inglés) está lo que vale cada uno, también cuando no vale nada que se haya podido medir.
+- `splicefuzz cmin` copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
 - `splicefuzz lineage` reconstruye una entrada guardada a partir de la semilla de la que viene, y muestra cada operación.
 - `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer que haya dejado.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
@@ -41,31 +42,30 @@ Aquí solo hace falta Docker, porque el contenedor de desarrollo trae lo demás.
 ./dev.sh cargo build --release --package splicefuzz-cli
 ./dev.sh target/release/splicefuzz cc -- -O2 -o target/magic-bytes targets/roadblocks/magic-bytes.c
 ./dev.sh sh -c 'mkdir -p target/seeds && printf AAAAAAAA > target/seeds/a'
-./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/guided --seed 3 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/guided --seed 9 --max-len 48 --budget 10000x --deterministic -- target/magic-bytes
 ```
 
 ```text
-started    --seed 3, 1 seed in the queue, 9 positions in the map, forkserver executor
-progress   1000 executions in 0.4 s (2386 per second), no findings, 3 entries, 3 of 9 positions seen, 100.0% stable, cycle 4 with 2 favored
+started    --seed 9, 1 seed in the queue, 9 positions in the map, forkserver executor
+progress   1000 executions in 0.3 s (2840 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
 ...
-progress   20000 executions in 10.2 s (1945 per second), 1 finding saved, 0 more not saved, 5 entries, 5 of 9 positions seen, 100.0% stable, cycle 42 with 4 favored
-seed       3
+progress   10000 executions in 3.1 s (3133 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
+seed       9
 ended      the budget is spent
-ran        20000 executions in 10.2 s (1945 per second)
+ran        10000 executions in 3.1 s (3133 per second)
 findings   1 finding saved, 0 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
-coverage   5 entries, 5 of 9 positions seen, 100.0% stable
-queue      explore, in cycle 42, 4 favored
-trimming   48 bytes removed from 2 entries, in 5 executions
+coverage   4 entries, 5 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 14, 4 favored
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
-repeat     --seed 3 --budget 20000x --deterministic --schedule explore --executor forkserver
+repeat     --seed 9 --budget 10000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
 output     target/guided
 ```
 
-La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, porque el target tiene su propio `main`. Cada byte acertado de la palabra llega a una arista a la que no había llegado ninguna entrada, así que esa entrada se conserva y el byte siguiente se busca a partir de ella. La primera entrada nueva es la semilla con la mitad de sus bytes, que llega a lo mismo. El fallo llegó en la ejecución 19 276, y un proceso nuevo lo repitió. Con las semillas de azar del 1 al 10 hacen falta entre 8712 y 181 438 ejecuciones, como cuenta [`docs/roadblocks.md`](docs/roadblocks.md) (en inglés). Una campaña con hallazgos termina con el código de salida 1.
+La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, porque el target tiene su propio `main`. Cada byte acertado de la palabra llega a una arista a la que no había llegado ninguna entrada, así que esa entrada se conserva y el byte siguiente se busca a partir de ella. El fallo llegó en la ejecución 5286, y un proceso nuevo lo repitió. Con las semillas de azar del 1 al 10 hacen falta entre 5286 y 180 923 ejecuciones, como cuenta [`docs/roadblocks.md`](docs/roadblocks.md) (en inglés). Una campaña con hallazgos termina con el código de salida 1.
 
 `lineage` reconstruye la entrada a partir de la semilla. Muestra las entradas del camino, cada una con sus operaciones, que aquí están cortadas:
 
@@ -75,22 +75,23 @@ La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, p
 
 ```text
 seed       queue/id:000000
-input      queue/id:000001, after 1 operation
-  delete 4 4
-input      queue/id:000002, after 12 operations
-  xor-byte 2 3b
-  add u16le 0 -4
+input      queue/id:000001, after 64 operations
+  insert-copy 0 0 8
+  insert-run 3 23 cd
 ...
-input      queue/id:000003, after 4 operations
-  add u16le 1 +13
-  add u8 0 +26
+input      queue/id:000002, after 10 operations
+  delete 7 13
+  insert-bytes 7 (1 byte) A
 ...
-input      queue/id:000004, after 1 operation
-  insert-copy 1 1 1
-input      crashes/id:000000,sig:11, after 2 operations
-  insert-run 3 31 4d
-  flip-bit 12 3
-rebuilt    36 bytes, equal to the stored file
+input      queue/id:000003, after 16 operations
+  insert-run 1 31 4f
+  delete 8 25
+...
+input      crashes/id:000000,sig:11, after 8 operations
+  set u16le 10 2049
+  add u16be 25 -31
+...
+rebuilt    42 bytes, equal to the stored file
 ```
 
 `repro` la ejecuta otra vez. Este target no tiene sanitizer, así que solo queda la señal:
@@ -102,7 +103,7 @@ rebuilt    36 bytes, equal to the stored file
 ```text
 verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.7 ms
-input      target/guided/crashes/id:000000,sig:11 (36 bytes)
+input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 report     no AddressSanitizer report
 standard error: empty
@@ -116,7 +117,7 @@ standard error: empty
 
 ```text
 verdict    crashed with SIGSEGV (signal 11)
-input      target/guided/crashes/id:000000,sig:11 (36 bytes)
+input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 reached    3 of 8 edges
 position  count  place
@@ -128,16 +129,16 @@ position  count  place
 **La misma campaña sin cobertura no encuentra nada** en el mismo número de ejecuciones. Además arranca un proceso nuevo por cada entrada, que es más lento. Termina con el código de salida 0:
 
 ```sh
-./dev.sh target/release/splicefuzz fuzz --blind -i target/seeds -o target/blind --seed 3 --max-len 48 --budget 20000x --deterministic --quiet -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz --blind -i target/seeds -o target/blind --seed 9 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
 ```
 
 ```text
-seed       3
+seed       9
 ended      the budget is spent
-ran        20000 executions in 19.4 s (1026 per second)
+ran        10000 executions in 8.3 s (1198 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
-repeat     --seed 3 --budget 20000x --deterministic --executor forkexec
+repeat     --seed 9 --budget 10000x --deterministic --executor forkexec
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
 output     target/blind
@@ -148,7 +149,7 @@ En [`docs/roadblocks.md`](docs/roadblocks.md) hay cincuenta campañas de cada ti
 Una campaña que se repite en otro directorio deja los mismos archivos. De la comparación solo quedan fuera el registro, que tiene tiempos, y lo que escribió el target, que puede tener direcciones de memoria. Primero sale el resumen, y después `diff` no encuentra diferencias:
 
 ```sh
-./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 3 --max-len 48 --budget 20000x --deterministic --quiet -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 9 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
 ./dev.sh diff -r -x events.jsonl -x diagnostics target/guided target/again && echo equal
 ```
 
@@ -157,32 +158,55 @@ Una campaña que se repite en otro directorio deja los mismos archivos. De la co
 equal
 ```
 
-**Un harness de libFuzzer se ejecuta en un solo proceso.** [`echo-records.c`](targets/harnesses/echo-records.c) contesta a registros que dicen cuánto miden, y se cree la longitud antes de comprobarla. Eso lee memoria más allá de la entrada, y sin AddressSanitizer nadie se entera. `-fsanitize=fuzzer` le pone un `main`, igual que con clang, y `fuzz` elige por sí solo el modo persistente:
+**Una palabra que se compara de una sola vez necesita un diccionario.** En [`whole-word.c`](targets/roadblocks/whole-word.c) el obstáculo es una palabra de ocho bytes, y acertar siete no lleva a nada nuevo. La cobertura sola no lo pasa. Con un archivo de ocho palabras, una de ellas la correcta, el fallo llega en la ejecución 252:
 
 ```sh
-./dev.sh target/release/splicefuzz cc --asan -- -fsanitize=fuzzer -O1 -g -o target/echo-records targets/harnesses/echo-records.c
-./dev.sh sh -c 'mkdir -p target/records && printf "n\005hello" > target/records/a'
-./dev.sh target/release/splicefuzz fuzz -i target/records -o target/persistent --seed 1 --budget 100000x --deterministic --quiet -- target/echo-records
+./dev.sh target/release/splicefuzz cc -- -O2 -o target/whole-word targets/roadblocks/whole-word.c
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/dictionary -x targets/roadblocks/whole-word.dict --seed 1 --max-len 48 --budget 5000x --deterministic --quiet -- target/whole-word
 ```
 
 ```text
 seed       1
 ended      the budget is spent
-ran        100000 executions in 51.3 s (1945 per second)
-findings   8 findings saved, 4612 more not saved
-  SIGABRT (signal 6): 8 saved, 0 repeated, 16 over the limit, 4596 with nothing new
+ran        5000 executions in 1.6 s (3107 per second)
+findings   1 finding saved, 24 more not saved
+  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 24 with nothing new
+guards     5 in the target
+coverage   1 entry, 2 of 6 positions seen, 100.0% stable
+queue      explore, in cycle 39, 1 favored
+dictionary 8 words
+executor   forkserver, with a deadline of 1000 ms, and 25 inputs run again in a new process
+repeat     --seed 1 --budget 5000x --deterministic --schedule explore -x targets/roadblocks/whole-word.dict --executor forkserver
+seeds      1 used, 0 skipped
+target     /work/target/whole-word
+output     target/dictionary
+```
+
+**Un harness de libFuzzer se ejecuta en un solo proceso.** [`echo-records.c`](targets/harnesses/echo-records.c) contesta a registros que dicen cuánto miden, y se cree la longitud antes de comprobarla. Eso lee memoria más allá de la entrada, y sin AddressSanitizer nadie se entera. `-fsanitize=fuzzer` le pone un `main`, igual que con clang, y `fuzz` elige por sí solo el modo persistente:
+
+```sh
+./dev.sh target/release/splicefuzz cc --asan -- -fsanitize=fuzzer -O1 -g -o target/echo-records targets/harnesses/echo-records.c
+./dev.sh sh -c 'mkdir -p target/records && printf "n\005hello" > target/records/a'
+./dev.sh target/release/splicefuzz fuzz -i target/records -o target/persistent --seed 1 --budget 20000x --deterministic --quiet -- target/echo-records
+```
+
+```text
+seed       1
+ended      the budget is spent
+ran        20000 executions in 21.5 s (926 per second)
+findings   8 findings saved, 1688 more not saved
+  SIGABRT (signal 6): 8 saved, 0 repeated, 12 over the limit, 1676 with nothing new
 guards     8 in the target
-coverage   29 entries, 8 of 9 positions seen, 100.0% stable
-queue      explore, in cycle 27, 4 favored
-trimming   32176 bytes removed from 24 entries, in 8321 executions
-executor   persistent, with a deadline of 1000 ms, and 4620 inputs run again in a new process
-repeat     --seed 1 --budget 100000x --deterministic --schedule explore --executor persistent --iterations 1000
+coverage   27 entries, 8 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 4, 4 favored
+executor   persistent, with a deadline of 1000 ms, and 1696 inputs run again in a new process
+repeat     --seed 1 --budget 20000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
 target     /work/target/echo-records
 output     target/persistent
 ```
 
-De las 100 000 entradas fallaron 4620. Cada una costó un proceso nuevo que la repitió y otro más para seguir, y por eso esto queda lejos de las [80 000 por segundo](docs/performance.md) (en inglés) de un harness que nunca falla. `repro` muestra el error en la segunda, cuyo registro dice medir 101 bytes y tiene menos. El resto del informe está cortado:
+De las 20 000 entradas fallaron 1696. Cada una costó un proceso nuevo que la repitió y otro más para seguir, y por eso esto queda lejos de las [70 000 a 85 000 por segundo](docs/performance.md) (en inglés) de un harness que nunca falla. `repro` muestra el error en la segunda, cuyo registro dice medir 101 bytes y tiene menos. El resto del informe está cortado:
 
 ```sh
 ./dev.sh target/release/splicefuzz repro --no-core target/persistent/crashes/id:000001,sig:06 -- target/echo-records
@@ -190,11 +214,11 @@ De las 100 000 entradas fallaron 4620. Cada una costó un proceso nuevo que la r
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    25.3 ms
-input      target/persistent/crashes/id:000001,sig:06 (589 bytes)
+elapsed    40.4 ms
+input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
 report     AddressSanitizer: heap-buffer-overflow
-access     read of 101 bytes at 0x7d1da61e02cd
+access     read of 101 bytes at 0x7bc1027e005b
 stack
   #0   __asan_memcpy /work/target/echo-records+0xdbb9f
   #1   answer /work/targets/harnesses/echo-records.c:31:5
@@ -202,17 +226,32 @@ stack
 ...
 ```
 
-El directorio de salida de una campaña no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again` y `target/persistent` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
+**`cmin` reduce la cola** a los archivos que hacen falta para llegar a lo mismo que todos juntos:
+
+```sh
+./dev.sh target/release/splicefuzz cmin -i target/persistent/queue -o target/reduced -- target/echo-records
+```
+
+```text
+kept       16 of 27 files (15148 of 19456 bytes)
+reached    8 positions with 35 buckets, the same as the whole corpus
+findings   0 files: 0 crashed and 0 timed out
+ran        54 executions
+target     /work/target/echo-records
+output     target/reduced
+```
+
+El directorio de salida de una campaña no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/persistent` y `target/reduced` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
 
 En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y los códigos de salida, con un ejemplo de cada salida.
 
 ### Velocidad
 
-En dos targets pequeños y con un solo procesador, el forkserver de splicefuzz alcanza más del 90 % de las ejecuciones por segundo del de AFL++. En modo persistente alcanzaba el 59 % en un target y el 38 % en el otro con la 0.4.0. Con el planificador y el recorte que llegaron después alcanza el 52 % y el 61 %, medidos en una máquina ocupada. En [`docs/performance.md`](docs/performance.md) (en inglés) están la tabla, cómo se midió en una máquina que no estaba libre y lo que esos números no dicen.
+En dos targets pequeños y con un solo procesador, el forkserver de splicefuzz alcanza el 89 % de las ejecuciones por segundo del de AFL++. En modo persistente alcanza el 60 % en un target y el 54 % en el otro; la 0.4.0 se quedaba en el 59 % y el 38 %. En [`docs/performance.md`](docs/performance.md) (en inglés) están la tabla, cómo se midió y lo que esos números no dicen.
 
 ### Versiones
 
-Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md); las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md); y el código que existe, en [`docs/architecture.md`](docs/architecture.md) (los tres en inglés). Todo lo que va más allá de la 0.4.0 es diseño y plan, y se describe a continuación.
+Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md); las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md); y el código que existe, en [`docs/architecture.md`](docs/architecture.md) (los tres en inglés). Todo lo que va más allá de la 0.5.0 es diseño y plan, y se describe a continuación.
 
 | Versión | Qué añade |
 | --- | --- |
@@ -220,7 +259,7 @@ Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/READ
 | v0.2.0 | `fuzz`, un fuzzer ciego cuyas campañas se repiten a partir de su semilla de azar, con generador propio y mutaciones guardadas como datos; un directorio de salida en el que una muerte repentina no deja entradas a medio escribir; y `lineage`, que reconstruye cada entrada guardada a partir de su semilla |
 | v0.3.0 | Guiado por cobertura, con `fork` y `exec` por cada entrada: `splicefuzz cc`, que enlaza un runtime en C dentro del target; un formato especificado para la memoria que comparten los dos lados; `showmap`, con archivo y línea; y el primer obstáculo, con sus mediciones |
 | v0.4.0 | El forkserver y el modo persistente, con mensajes añadidos al protocolo y targets hostiles para ellos; un `main` para los harnesses de libFuzzer; hallazgos que confirma un proceso nuevo; y las primeras [mediciones](docs/performance.md) al lado de AFL++ |
-| v0.5.0 | Planificación, splice, diccionarios, recorte y minimización del corpus, con una tabla de ablación |
+| v0.5.0 | Una cola por ciclos con entradas favoritas y dos planes de energía, splicing, diccionarios, y recorte y recorridos opcionales; `cmin`, que reduce un corpus; dos obstáculos más; y la [ablación](docs/ablation.md), que mide cada mecanismo frente a sí mismo apagado |
 | v0.6.0 | Comparaciones: los operandos observados durante la ejecución guían las mutaciones |
 | v0.7.0 | Triage: grupos de fallos, severidad y CWE, minimización que conserva el mismo error e informes en Markdown, JSON y SARIF |
 | v0.8.0 | Encierro del target y del motor, límites de recursos y campañas que sobreviven a que las maten |
@@ -252,7 +291,7 @@ También sirve una ruta absoluta. `cargo install` solo instala `splicefuzz`; en 
 
 ## Cómo está diseñado
 
-Este es el diseño de la 1.0. La 0.4.0 tiene todo lo que describe este párrafo menos el final: los fallos se confirman en un proceso nuevo, pero todavía no se agrupan ni se reducen. `splicefuzz cc` compila el target con el clang de serie y le enlaza un runtime pequeño en C, que numera las aristas del programa y las cuenta en memoria compartida. El motor elige una entrada del corpus, la muta y ejecuta el target con un forkserver o en un bucle persistente. Si la ejecución tocó una arista, o un rango de cuentas, que no se había visto, la entrada pasa al corpus. Los fallos se confirman en un proceso nuevo, se agrupan por su firma y se reducen a una entrada pequeña que sigue provocando el mismo error.
+Este es el diseño de la 1.0. La 0.5.0 tiene todo lo que describe este párrafo menos el final: los fallos se confirman en un proceso nuevo, pero todavía no se agrupan ni se reducen. `splicefuzz cc` compila el target con el clang de serie y le enlaza un runtime pequeño en C, que numera las aristas del programa y las cuenta en memoria compartida. El motor elige una entrada del corpus, la muta y ejecuta el target con un forkserver o en un bucle persistente. Si la ejecución tocó una arista, o un rango de cuentas, que no se había visto, la entrada pasa al corpus. Los fallos se confirman en un proceso nuevo, se agrupan por su firma y se reducen a una entrada pequeña que sigue provocando el mismo error.
 
 - **El target se trata como hostil.** Lo que escribe se lee con límites y se escapa antes de mostrarlo. En la 1.0, el proceso que lo lee no tendrá permisos para lanzar el target, y el que lo lanza no leerá nada de él ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Hoy un solo proceso hace las dos cosas. Lo que ya existe es que el motor nunca juzga memoria que el target todavía pueda cambiar: juzga una copia.
 - **El motor no puede mirar el reloj.** Se construye sin la biblioteca estándar y recibe de fuera la hora y la semilla de azar. Por eso se puede repetir una campaña ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
@@ -270,7 +309,7 @@ No pretende ganarles. Para buscar errores en producción hoy, usa uno de estos:
 
 Lo que este proyecto quiere aportar son mediciones: cuánto vale cada mecanismo cuando se apaga, qué obstáculos detienen al fuzzer, y a qué distancia queda de AFL++ y por qué.
 
-Estos son objetivos para la 1.0. Solo se ha medido el O1, y se alcanza en parte: con el forkserver sí, y en modo persistente en los dos targets solo desde que hay recorte, por poco y en una máquina ocupada ([los números](docs/performance.md#the-goal), en inglés).
+Estos son objetivos para la 1.0. Solo se ha medido el O1, y se alcanza en los dos targets pequeños de la medición, en uno de ellos por poco en modo persistente ([los números](docs/performance.md#the-goal), en inglés).
 
 | Objetivo | Umbral |
 | --- | --- |

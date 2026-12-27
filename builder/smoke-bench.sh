@@ -1,8 +1,8 @@
 #!/bin/sh
 # @file smoke-bench.sh
 # @brief Smoke test of the bench image through dev.sh: isolation, AFL++,
-#        libFuzzer and splicefuzz, and one bug of the bench found by the first
-#        two.
+#        libFuzzer and splicefuzz, the ablation, and one bug of the bench found
+#        by the first two.
 # @author Santiago Caicedo
 # @date 2026-12-27
 # @since 0.4.0
@@ -50,5 +50,11 @@ for engine in libfuzzer aflpp; do
     bugs build "$engine" cjson
     bugs run "$engine" cjson --cpu 0 --limit 60 --trial --require-all
 done
+
+step "the ablation: its statistics, a library built by splicefuzz, one campaign"
+./dev.sh bench python3 -B bench/ablation/test_stats.py
+bugs build splicefuzz cjson
+./dev.sh bench sh -c 'bench/ablation/ablation.py run --cpus 0 --seeds 1 --only base \
+    --output /tmp/ablation.json two-halves && bench/ablation/ablation.py table /tmp/ablation.json'
 
 echo "smoke-bench: all checks passed"

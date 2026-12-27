@@ -231,7 +231,7 @@ jobs:
       # Half of the word is in the seed, so that this takes a minute and not
       # several. The whole word is what the job of the roadblocks is for. The
       # edges can have other numbers than with another clang, and then a seed
-      # gives another campaign, so there are five. One in five finds nothing.
+      # gives another campaign, so there are five. About one in four finds nothing.
       - name: Fuzz it until the crash
         run: |
           cd "$RUNNER_TEMP/oldest"

@@ -47,9 +47,15 @@ OLD_C = [
 ]
 COMMON = ["-O2", "-gline-tables-only", "-fno-omit-frame-pointer", *OLD_C]
 
+# splicefuzz as a release has it. It is built before, as bench/README.md says.
+SPLICEFUZZ = HERE.parents[1] / "target/x86_64-unknown-linux-musl/release/splicefuzz"
+# The names under which it is a compiler for a build system. They are links that
+# build() makes, because cargo does not.
+COMPILERS = Path("/tmp/splicefuzz-compilers")
+
 # How each engine compiles the library and links the harness, both with
-# AddressSanitizer. splicefuzz comes here, with its compiler and its harness
-# library, and one more function in RUNNERS.
+# AddressSanitizer. splicefuzz is built here for the ablation, and has no
+# function in RUNNERS: the comparison with the others is planned for v0.9.0.
 ENGINES = {
     "libfuzzer": {
         "CC": "clang",
@@ -63,6 +69,12 @@ ENGINES = {
         "flags": [*COMMON, "-fsanitize=address"],
         "link": f"{HERE}/no-core.c /opt/aflpp/lib/afl/libAFLDriver.a",
         "environment": {"AFL_USE_ASAN": "1", "AFL_QUIET": "1"},
+    },
+    "splicefuzz": {
+        "CC": str(COMPILERS / "splicefuzz-cc"),
+        "CXX": str(COMPILERS / "splicefuzz-c++"),
+        "flags": [*COMMON, "-fsanitize=address"],
+        "link": "-fsanitize=address,fuzzer",
     },
 }
 
@@ -123,9 +135,22 @@ def remove(path):
         path.unlink(missing_ok=True)
 
 
+def name_compilers():
+    """Gives splicefuzz the two names under which it takes the place of a
+    compiler."""
+    if not SPLICEFUZZ.exists():
+        sys.exit("bench: splicefuzz is not built, see bench/README.md")
+    COMPILERS.mkdir(exist_ok=True)
+    for link in ("splicefuzz-cc", "splicefuzz-c++"):
+        remove(COMPILERS / link)
+        (COMPILERS / link).symlink_to(SPLICEFUZZ)
+
+
 def build(name, target, engine):
     """Builds a target for an engine, from a copy of its sources."""
     settings = ENGINES[engine]
+    if engine == "splicefuzz":
+        name_compilers()
     directory = BUILDS / name / engine
     remove(directory)
     work = directory / "work"

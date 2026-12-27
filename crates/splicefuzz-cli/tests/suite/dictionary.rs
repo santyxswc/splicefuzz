@@ -241,6 +241,28 @@ fn the_cost_of_an_entry_can_be_chosen_and_does_not_contradict_the_rest() {
 }
 
 #[test]
+fn entries_are_trimmed_only_if_it_is_asked_and_the_last_word_counts() {
+    for (number, (options, line, repeated)) in [
+        ("", "none", false),
+        ("--trim", "512", true),
+        ("--trim --no-trim", "none", false),
+        ("--no-trim --trim", "512", true),
+        ("--no-trim", "none", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let place = Place::new(&format!("trim-{number}"), &SEED);
+        let options = format!("--deterministic --budget 100x --quiet {options}");
+        let text = stdout(&run(&place, &options, &[]), 0);
+        assert_eq!(text.contains("\ntrimming   "), repeated, "{text}");
+        assert_eq!(text.contains(" --trim --executor "), repeated, "{text}");
+        let line = format!("\ntrim-executions {line}\n");
+        assert!(parameters(&place).contains(&line), "{options}");
+    }
+}
+
+#[test]
 fn every_switch_reaches_a_real_target_and_repeats() {
     let seeds: [(&str, &[u8]); 2] = [("a", b"key=value"), ("b", b"AAAAAAAA")];
     let mut trees = Vec::new();
@@ -249,8 +271,9 @@ fn every_switch_reaches_a_real_target_and_repeats() {
         "--no-splice",
         "--walk",
         "--block-sizes even",
-        "--walk --no-splice --block-sizes even --schedule fast --no-trim",
-        "--schedule uniform --walk --no-trim",
+        "--trim",
+        "--walk --no-splice --block-sizes even --schedule fast --trim",
+        "--schedule uniform --walk --trim --no-trim",
     ]
     .iter()
     .enumerate()

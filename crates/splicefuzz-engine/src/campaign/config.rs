@@ -365,6 +365,11 @@ impl CampaignConfig {
     /// deadline of the executor, the schedule [`Schedule::Explore`] with favored
     /// entries and without the clock, up to 512 executions to trim an entry, and
     /// the stages of [`Mutations::new`].
+    ///
+    /// @note These are the defaults of this library, and not all of them are the
+    /// ones of the command `splicefuzz fuzz`: it does not trim unless it is asked
+    /// to, and its entries cost their time unless the campaign is deterministic.
+    /// `docs/ablation.md` has the measurement behind that.
     #[must_use]
     pub const fn new(seed: u64, budget: Budget) -> Self {
         Self {

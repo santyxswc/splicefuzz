@@ -155,7 +155,7 @@ mod tests {
                 "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
                  max-stack 64\nmax-findings 8\n\
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
-                 schedule explore\nfavored on\ncost time\ntrim-executions 512\n\
+                 schedule explore\nfavored on\ncost time\ntrim-executions none\n\
                  block-sizes small\nsplice on\nwalk-inputs none\ndictionary-tokens 0\n\
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
                  timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
@@ -195,7 +195,7 @@ mod tests {
         options.coverage = CoverageMode::Guards { maximum: 1 };
         options.schedule = Schedule::Fast;
         options.favored = false;
-        options.trim = false;
+        options.trim = true;
         options.mutations = Mutations {
             blocks: BlockSizes::Even,
             splice: false,
@@ -203,7 +203,7 @@ mod tests {
             tokens: 9,
         };
         let text = describe(&options, ExecutorKind::ForkExec);
-        let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions none\n\
+        let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions 512\n\
                     block-sizes even\nsplice off\nwalk-inputs 65536\n";
         assert!(text.contains(fast), "{text}");
     }

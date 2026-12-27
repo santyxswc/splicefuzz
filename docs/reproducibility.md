@@ -40,8 +40,8 @@ To compare with a directory that is on another machine, compute one checksum of 
 ```
 
 ```text
-3939b70231532de3f7443364f32736b57cb516a24dd73099df3d08f6bcfefce5  -
-3939b70231532de3f7443364f32736b57cb516a24dd73099df3d08f6bcfefce5  -
+556824fe1c41509c472b4fb9e359090f78d1bdad2016e6570a061009b552d9bf  -
+556824fe1c41509c472b4fb9e359090f78d1bdad2016e6570a061009b552d9bf  -
 ```
 
 The checksum covers the names too. With another build of clang the edges can have other numbers, and then the checksum can be another one, the same in both directories. `splicefuzz/parameters` is not in it because it has the version of splicefuzz and the path of the target.
@@ -68,7 +68,7 @@ Two tests do the same comparison in every change: `the_same_seed_leaves_the_same
 
 ### The time of an entry
 
-With the schedules `explore` and `fast`, a campaign without `--deterministic` measures how long each entry takes, prefers the quick ones, and gives them more inputs. Two runs measure different times, so they make different inputs. The line `repeat` says so, and `cost` in the parameters is `time`. **To be able to repeat a campaign, start it with `--deterministic`.** `--cost work` alone is enough too: an entry then costs what its trace says, and the budget can still be a time. In 0.4.0 that was not necessary. An input that was saved can be [rebuilt](#rebuild-one-input) in any case.
+With the schedules `explore` and `fast`, a campaign without `--deterministic` measures how long each entry takes, prefers the quick ones, and gives them more inputs. Two runs measure different times, so they make different inputs. The line `repeat` says so, and `cost` in the parameters is `time`. **To be able to repeat a campaign, start it with `--deterministic`.** `--cost work` alone is enough too: an entry then costs what its trace says, and the budget can still be a time. In 0.4.0 that was not necessary. The time stays the default because [the ablation](ablation.md#the-cost-of-an-entry) found it better on two libraries of four. An input that was saved can be [rebuilt](#rebuild-one-input) in any case.
 
 ## Where it ends
 
@@ -96,7 +96,7 @@ If some positions of the trace change between runs of one input, the campaign ca
 
 The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them. The same is true of the runs that [trim](architecture.md#trimming) an entry.
 
-With `--deterministic`, all the schedules repeat, with every combination of the other switches: `--no-favored`, `--no-trim`, `--no-splice`, `--walk`, `--block-sizes` and `-x`. The test `every_combination_of_switches_repeats_and_rebuilds` runs the 192 of them twice in the engine, with a clock that goes at another speed the second time. `every_switch_reaches_a_real_target_and_repeats` does it with six of them on a compiled target.
+With `--deterministic`, all the schedules repeat, with every combination of the other switches: `--no-favored`, `--trim`, `--no-splice`, `--walk`, `--block-sizes` and `-x`. The test `every_combination_of_switches_repeats_and_rebuilds` runs the 192 of them twice in the engine, with a clock that goes at another speed the second time. `every_switch_reaches_a_real_target_and_repeats` does it with seven of them on a compiled target.
 
 ### With each executor
 
@@ -189,7 +189,7 @@ input      crashes/id:000005,sig:06, after 8 operations
 rebuilt    26 bytes, equal to the stored file
 ```
 
-It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. An input that comes from an entry that the campaign added has more steps, one for each entry on the way: the [README](../README.md#try-it) shows one with five. It does not run the target.
+It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. An input that comes from an entry that the campaign added has more steps, one for each entry on the way: the [README](../README.md#try-it) shows one with four. It does not run the target.
 
 **If they differ**, the exit code is 4 and the message names the input that does not agree. This is the same input with one byte added to its file:
 

@@ -137,7 +137,7 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         buckets: arguments.buckets.into(),
         schedule: arguments.queue.schedule.into(),
         favored: !arguments.queue.no_favored,
-        trim: !arguments.queue.no_trim,
+        trim: arguments.queue.trim,
         cost: arguments.queue.cost.map(Into::into),
         dictionaries: arguments.mutation.dictionaries,
         mutations: Mutations {

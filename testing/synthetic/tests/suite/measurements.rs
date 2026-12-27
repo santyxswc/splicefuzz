@@ -133,7 +133,9 @@ fn config(seed: u64, schedule: Schedule) -> CampaignConfig {
 fn how_many_executions_the_word_takes() {
     for (schedule, trims) in [
         (Schedule::Uniform, false),
+        (Schedule::Explore, false),
         (Schedule::Explore, true),
+        (Schedule::Fast, false),
         (Schedule::Fast, true),
     ] {
         for blocks in [BlockSizes::Even, BlockSizes::Small] {

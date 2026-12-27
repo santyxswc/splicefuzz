@@ -159,7 +159,7 @@ pub struct FuzzOptions {
     /// `true` by default. It changes nothing with [`Schedule::Uniform`].
     pub favored: bool,
     /// @brief Whether a new entry is made shorter, as long as it reaches the same.
-    /// `true` by default. A blind campaign never does it.
+    /// `false` by default. A blind campaign never does it.
     pub trim: bool,
     /// @brief What the effort of an entry is measured in. By default it is
     /// [`Cost::Work`] in a deterministic campaign and [`Cost::Time`] in any other.
@@ -214,7 +214,7 @@ impl FuzzOptions {
             buckets: engine.buckets,
             schedule: engine.schedule,
             favored: engine.favored,
-            trim: true,
+            trim: false,
             cost: None,
             dictionaries: Vec::new(),
             mutations: engine.mutations,

@@ -81,7 +81,11 @@ fn the_same_seed_leaves_the_same_tree_with_coverage() {
     // one has crashes of two kinds and no other entry than the trimmed seed.
     for (program, options, code) in [
         ("magic-bytes", "--budget 1500x --max-len 48", 0),
-        ("planted-coverage", "--budget 600x --max-findings 20", 1),
+        (
+            "planted-coverage",
+            "--budget 600x --max-findings 20 --trim",
+            1,
+        ),
     ] {
         let tree = |name: &str, seed: u32| {
             let place = Place::new(&format!("guided-same-{program}-{name}"), &SEED);
