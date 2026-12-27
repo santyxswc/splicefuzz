@@ -2,6 +2,8 @@
 
 **English** | [Español](README.es.md)
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18888/badge)](https://www.bestpractices.dev/projects/18888)
+
 A coverage-guided grey-box fuzzer for C and C++ programs on Linux, with its engine written from scratch in Rust. It runs a program with many mutated inputs, keeps the ones that reach new code, and saves the ones that make it crash or hang. It treats that program as hostile, and its campaigns can be repeated from their seed.
 
 The name comes from splicing, the mutation that joins the beginning of one input to the end of another. Version 0.5.0 has it.
