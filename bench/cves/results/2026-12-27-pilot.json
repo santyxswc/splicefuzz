@@ -1,0 +1,858 @@
+{
+  "schema": "splicefuzz.bench.cves/1",
+  "runs": [
+    {
+      "target": "c-ares",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 1.1,
+      "execs": 83276,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.07,
+          "execs": 8348,
+          "cve": "CVE-2016-5180",
+          "error": "heap-buffer-overflow",
+          "access": "WRITE",
+          "frames": [
+            "ares_create_query"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:29:32Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          11.84,
+          12.71,
+          8.86
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "c-ares",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 0.1,
+      "execs": 202,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.09,
+          "execs": 202,
+          "cve": "CVE-2016-5180",
+          "error": "heap-buffer-overflow",
+          "access": "WRITE",
+          "frames": [
+            "ares_create_query"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:29:32Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          11.84,
+          12.71,
+          8.86
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "cjson",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 1.2,
+      "execs": 12742,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.01,
+          "execs": 729,
+          "cve": "CVE-2019-11835",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "cJSON_Minify"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:29:33Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          12.18,
+          12.77,
+          8.9
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "cjson",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 0.1,
+      "execs": 1544,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.06,
+          "execs": 1544,
+          "cve": "CVE-2019-11835",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "cJSON_Minify"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:29:32Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          11.84,
+          12.71,
+          8.86
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "libplist",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 2.9,
+      "execs": 18830,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.52,
+          "execs": 3324,
+          "cve": "CVE-2017-5209",
+          "error": "global-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "base64decode_block",
+            "base64decode",
+            "xml_to_node",
+            "xml_to_node",
+            "plist_from_xml"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:32:07Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          15.82,
+          14.75,
+          10.26
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "libplist",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 0.3,
+      "execs": 220,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.28,
+          "execs": 220,
+          "cve": "CVE-2017-5209",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "base64decode_block",
+            "base64decode",
+            "xml_to_node",
+            "xml_to_node",
+            "plist_from_xml"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:59:34Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          10.98,
+          12.49,
+          13.74
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "libxml2",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 148.0,
+      "execs": 2589823,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 143.03,
+          "execs": 2481048,
+          "cve": "CVE-2015-8317",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "xmlParseXMLDecl",
+            "xmlParseDocument",
+            "xmlDoRead"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:29:35Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          12.18,
+          12.77,
+          8.9
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "libxml2",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 1800.4,
+      "execs": 5491269,
+      "crashes_seen": 0,
+      "not_found": [
+        "CVE-2015-8317"
+      ],
+      "first_of_each_bug": [],
+      "machine": {
+        "date": "2026-12-27T02:29:32Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          11.84,
+          12.71,
+          8.86
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "libxml2",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "max_len": 64,
+      "seconds": 232.2,
+      "execs": 3177168,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 232.21,
+          "execs": 3177168,
+          "cve": "CVE-2015-8317",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "xmlParseXMLDecl",
+            "xmlParseDocument",
+            "xmlDoRead"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T03:02:32Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          8.48,
+          10.04,
+          12.53
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "md4c",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 1800.2,
+      "execs": 17762058,
+      "crashes_seen": 621,
+      "not_found": [
+        "CVE-2018-11547"
+      ],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.51,
+          "execs": 26210,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_analyze_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 1.12,
+          "execs": 56241,
+          "cve": "CVE-2018-11546",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_named_entity_contents",
+            "md_is_entity_str",
+            "md_build_attribute",
+            "md_setup_fenced_code_detail",
+            "md_process_leaf_block",
+            "md_process_all_blocks"
+          ]
+        },
+        {
+          "seconds": 2.02,
+          "execs": 98071,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_html_block_end_condition",
+            "md_analyze_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 8.18,
+          "execs": 259254,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_inline_link_spec_helper",
+            "md_is_inline_link_spec",
+            "md_resolve_links",
+            "md_analyze_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        },
+        {
+          "seconds": 10.78,
+          "execs": 333836,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_analyze_permissive_url_autolink",
+            "md_analyze_marks",
+            "md_analyze_link_contents",
+            "md_analyze_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        },
+        {
+          "seconds": 28.55,
+          "execs": 747797,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_entity_str",
+            "md_build_attribute",
+            "md_enter_leave_span_a",
+            "md_process_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        },
+        {
+          "seconds": 41.01,
+          "execs": 936309,
+          "cve": "CVE-2018-11545",
+          "error": "heap-buffer-overflow",
+          "access": "WRITE",
+          "frames": [
+            "md_merge_lines",
+            "md_merge_lines_alloc",
+            "md_is_link_reference_definition_helper",
+            "md_is_link_reference_definition",
+            "md_consume_link_reference_definitions",
+            "md_end_current_block"
+          ]
+        },
+        {
+          "seconds": 59.12,
+          "execs": 1298499,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_ascii_case_eq",
+            "md_is_html_block_end_condition",
+            "md_analyze_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 103.32,
+          "execs": 2073193,
+          "cve": null,
+          "error": "SEGV",
+          "access": null,
+          "frames": [
+            "md_process_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 105.72,
+          "execs": 2153750,
+          "cve": null,
+          "error": "global-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_start_new_block",
+            "md_process_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 241.4,
+          "execs": 5552925,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_process_inlines",
+            "md_process_normal_block_contents",
+            "md_process_table_cell",
+            "md_process_table_row",
+            "md_process_table_block_contents",
+            "md_process_leaf_block"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:39:34Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          5
+        ],
+        "threads_of_the_same_core": "5,13",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          21.26,
+          17.88,
+          13.3
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "md4c",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 1799.8,
+      "execs": 19279800,
+      "crashes_seen": 1616,
+      "not_found": [
+        "CVE-2018-11545"
+      ],
+      "first_of_each_bug": [
+        {
+          "seconds": 1.09,
+          "execs": 47966,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_analyze_line",
+            "md_process_doc",
+            "md_parse",
+            "md_render_html"
+          ]
+        },
+        {
+          "seconds": 1.94,
+          "execs": 64593,
+          "cve": "CVE-2018-11546",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_named_entity_contents",
+            "md_is_entity_str",
+            "md_build_attribute",
+            "md_setup_fenced_code_detail",
+            "md_process_leaf_block",
+            "md_process_all_blocks"
+          ]
+        },
+        {
+          "seconds": 21.26,
+          "execs": 264089,
+          "cve": "CVE-2018-11547",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_link_label",
+            "md_is_link_reference_definition_helper",
+            "md_is_link_reference_definition",
+            "md_consume_link_reference_definitions",
+            "md_end_current_block",
+            "md_process_doc"
+          ]
+        },
+        {
+          "seconds": 22.38,
+          "execs": 273997,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_inline_link_spec_helper",
+            "md_is_inline_link_spec",
+            "md_resolve_links",
+            "md_analyze_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        },
+        {
+          "seconds": 121.45,
+          "execs": 1295980,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_analyze_permissive_url_autolink",
+            "md_analyze_marks",
+            "md_analyze_link_contents",
+            "md_analyze_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        },
+        {
+          "seconds": 865.56,
+          "execs": 8208578,
+          "cve": null,
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "md_is_entity_str",
+            "md_build_attribute",
+            "md_enter_leave_span_a",
+            "md_process_inlines",
+            "md_process_normal_block_contents",
+            "md_process_leaf_block"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:39:34Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          4
+        ],
+        "threads_of_the_same_core": "4,12",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          21.26,
+          17.88,
+          13.3
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "oniguruma",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 4.3,
+      "execs": 175109,
+      "crashes_seen": 2,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 0.96,
+          "execs": 61413,
+          "cve": null,
+          "error": "SEGV",
+          "access": null,
+          "frames": [
+            "bbuf_free",
+            "onig_node_free",
+            "parse_branch",
+            "parse_subexp",
+            "parse_regexp",
+            "onig_parse_make_tree"
+          ]
+        },
+        {
+          "seconds": 1.04,
+          "execs": 66967,
+          "cve": "CVE-2017-9226",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "next_state_val",
+            "parse_char_class",
+            "parse_char_class",
+            "parse_char_class",
+            "parse_char_class",
+            "parse_char_class"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:32:03Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          16.24,
+          14.81,
+          10.26
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "oniguruma",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 1.4,
+      "execs": 79350,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 1.4,
+          "execs": 79350,
+          "cve": "CVE-2017-9226",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "next_state_val",
+            "parse_char_class",
+            "parse_exp",
+            "parse_branch",
+            "parse_subexp",
+            "parse_regexp"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:59:33Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          6
+        ],
+        "threads_of_the_same_core": "6,14",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          11.06,
+          12.53,
+          13.76
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "openssl",
+      "engine": "aflpp",
+      "limit_seconds": 1800,
+      "seconds": 7.1,
+      "execs": 111045,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 6.49,
+          "execs": 107659,
+          "cve": "CVE-2014-0160",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "tls1_process_heartbeat",
+            "ssl3_read_bytes",
+            "ssl3_get_message",
+            "ssl3_get_client_hello",
+            "ssl3_accept"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:39:38Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          21.26,
+          17.88,
+          13.3
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    },
+    {
+      "target": "openssl",
+      "engine": "libfuzzer",
+      "limit_seconds": 1800,
+      "seconds": 2.6,
+      "execs": 30959,
+      "crashes_seen": 1,
+      "not_found": [],
+      "first_of_each_bug": [
+        {
+          "seconds": 2.55,
+          "execs": 30959,
+          "cve": "CVE-2014-0160",
+          "error": "heap-buffer-overflow",
+          "access": "READ",
+          "frames": [
+            "tls1_process_heartbeat",
+            "ssl3_read_bytes",
+            "ssl3_get_message",
+            "ssl3_get_client_hello",
+            "ssl3_accept"
+          ]
+        }
+      ],
+      "machine": {
+        "date": "2026-12-27T02:39:34Z",
+        "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+        "logical_cpus": 16,
+        "cpus_used": [
+          7
+        ],
+        "threads_of_the_same_core": "7,15",
+        "governor": "powersave",
+        "kernel": "7.3.9-arch1-1",
+        "load_average": [
+          21.26,
+          17.88,
+          13.3
+        ],
+        "clang": "23.1.9",
+        "aflpp": "5.03c"
+      }
+    }
+  ]
+}

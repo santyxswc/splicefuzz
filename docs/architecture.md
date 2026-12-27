@@ -256,6 +256,8 @@ They are subcommands of `xtask`, and CI runs them on every change.
 
 **`cargo xtask doc-style`** checks the convention of [ADR 0008](adr/0008-documentation-tags-inside-rustdoc.md): the header of every Rust, C, shell, Python and Docker file and of every workflow, and the tags in the documentation of Rust items. It does not check the comments of C functions.
 
+**`cargo xtask binaries`** fails if a file of the repository starts with the magic number of ELF: programs, libraries and object files are built and not committed.
+
 **`cargo xtask proto-header`** writes the C header of the runtime from the definitions in `splicefuzz-proto`. With `--check` it fails if the file is out of date.
 
 **`cargo xtask runtime`** compiles each file of the runtime with `-Wall -Wextra -Wconversion -Werror`, with and without optimizations, and runs the analyzer of clang and clang-tidy on it, with the rules in [`.clang-tidy`](../.clang-tidy). It needs the development image.

@@ -90,6 +90,7 @@ The advisories are checked again every week, because one can be published agains
 | --- | --- | --- |
 | Pinned actions | Every third-party action is named by its full commit SHA | `.github/workflows/` |
 | Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed | `rust-toolchain.toml`, `builder/` |
+| Third-party code of the bench | AFL++ and the vulnerable libraries that the [bench](../bench/README.md) uses are named by their full commit, and each download has a SHA-256 that is checked before it is unpacked. They are built and run without network, and take no part in a release | `builder/bench.Dockerfile`, `bench/cves/*/cve.toml` |
 | Waiting period | A new version of a dependency or an action is not proposed or resolved until a week after it was published | `.cargo/config.toml`, `.github/dependabot.yml` |
 | Admission of dependencies | Allowed licenses, one registry, no C code, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |
 | Builds without network | On a developer's machine, build scripts and macros of dependencies run in a container with no network and no access to the user's files | `dev.sh`, [ADR 0011](adr/0011-development-tools-in-containers-without-network.md) |
@@ -162,6 +163,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 - **The fuzz targets are outside part of the admission rules.** They are a workspace of their own, `fuzz/`. Its lock file is checked for advisories, licenses and sources, but `cargo vet` does not read it, and the ban on C code does not apply there, because libFuzzer is C++. Nothing in it reaches a release.
 - **Outgoing connections of the CI are recorded and not blocked.** harden-runner is in audit mode: it would show a strange connection afterwards.
 - **The compiler of the test programs is pinned by its major version only.** clang comes from the repository of the LLVM project, which keeps just the last build of each one. It takes no part in the released binary, which is linked with the linker of the Rust toolchain. The binary carries the C runtime as source, and `splicefuzz cc` compiles it on the machine of the user, with the clang of the user.
+- **The bench runs old code with known bugs.** That is its purpose. It runs in a container without network and without privileges, which shares the kernel of the host. The build tools that its image takes from Debian are not pinned.
 - **Nothing is on crates.io yet.** The workflow that publishes there exists and has not run. The first version that it publishes will be 0.2.0 or a later one: it refuses 0.1.0, where a crate still has a name that was abandoned. Until then, the archive on the GitHub releases page is the only published form.
 - **GitHub is trusted.** It hosts the source, runs the build and signs the result. The reproducible build is the only check that does not depend on it.
 - **Two builds on one machine share its flaws.** They find differences caused by paths and by chance, and not a compiler that is itself compromised.

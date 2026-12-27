@@ -1,0 +1,40 @@
+# Three bugs of the same version in how a Markdown link is read.
+
+project = "MD4C"
+upstream = "https://github.com/mity/md4c"
+version = "release-0.2.5"
+commit = "00ca0604f6ed8893d24eb8b227a6ef8445cd87c0"
+license = "MIT"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/mity/md4c/archive/00ca0604f6ed8893d24eb8b227a6ef8445cd87c0.tar.gz"
+sha256 = "c459da6eb650fd1fe79bf9e076c0869f9011d9afac89a474780e02684050b984"
+
+[[bug]]
+cve = "CVE-2018-11545"
+errors = ["heap-buffer-overflow"]
+access = "WRITE"
+frames = ["md_merge_lines"]
+reference = "https://github.com/mity/md4c/issues/39"
+
+[[bug]]
+cve = "CVE-2018-11546"
+errors = ["heap-buffer-overflow"]
+access = "READ"
+frames = ["md_is_named_entity_contents"]
+reference = "https://github.com/mity/md4c/issues/38"
+
+[[bug]]
+cve = "CVE-2018-11547"
+# The report of the project names the second function, in line 1931 of md4c.c.
+# That line is in the first, which the compiler puts inside of the second.
+errors = ["heap-buffer-overflow"]
+access = "READ"
+frames = ["md_is_link_label", "md_is_link_reference_definition_helper"]
+reference = "https://github.com/mity/md4c/issues/37"
+
+[run]
+# No flags for the parser and the renderer, and one letter.
+seed_hex = "0000000000000000610a"

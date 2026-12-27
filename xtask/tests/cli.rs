@@ -90,6 +90,7 @@ fn an_unknown_subcommand_prints_the_usage() {
 fn the_subcommands_refuse_other_arguments() {
     for (args, message) in [
         (&["doc-style", "x"][..], "doc-style takes no arguments"),
+        (&["binaries", "x"], "binaries takes no arguments"),
         (&["layers", "x"], "usage: cargo xtask layers [--list LAYER]"),
         (
             &["layers", "--list"],
@@ -188,6 +189,47 @@ fn doc_style_needs_files() {
     let (code, _, errors) = run(&empty.0.join("missing"), &["doc-style"]);
     assert_eq!(code, Some(1));
     assert!(errors.starts_with("xtask: "), "{errors}");
+}
+
+#[test]
+fn binaries_accepts_and_rejects() {
+    let good = Repository::new(
+        "sources",
+        &[
+            ("a.c", "int x;\n"),
+            ("short", "\x7fEL"),
+            ("inside", "a \x7fELF"),
+            ("empty", ""),
+            (".gitignore", "/out/\n"),
+            ("out/program", "\x7fELF\x02"),
+        ],
+    );
+    let (code, output, errors) = good.run(&["binaries"]);
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    assert_eq!(output, "binaries: 5 files checked\n");
+
+    let bad = Repository::new(
+        "programs",
+        &[
+            ("a.c", ""),
+            ("b/program", "\x7fELF\x02"),
+            ("c.o", "\x7fELF"),
+        ],
+    );
+    let (code, output, errors) = bad.run(&["binaries"]);
+    assert_eq!((code, output.as_str()), (Some(1), ""));
+    assert_eq!(
+        errors,
+        "b/program: is a compiled program\nc.o: is a compiled program\n\
+         xtask: binaries: 2 violations\n"
+    );
+
+    let nothing = Repository::new("nothing", &[("target/a", "")]);
+    let (code, _, errors) = nothing.run(&["binaries"]);
+    assert_eq!(
+        (code, errors.as_str()),
+        (Some(1), "xtask: binaries: found no files\n")
+    );
 }
 
 /// @brief Lock file of a repository with one crate.

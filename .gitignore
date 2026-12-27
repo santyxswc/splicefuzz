@@ -18,6 +18,9 @@ lcov.info
 *.o
 *.a
 
+# The scripts of bench/
+__pycache__/
+
 # Campaign output
 /out/
 /findings/

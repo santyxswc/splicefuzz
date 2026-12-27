@@ -1,0 +1,38 @@
+# Encoded data of one or two characters makes a length wrap, and the decoder
+# goes on after the end of the text.
+
+project = "libplist"
+upstream = "https://github.com/libimobiledevice/libplist"
+version = "1.12"
+commit = "27ed36c03297713d2cfa79431cdc8105602e80c2"
+license = "LGPL-2.1-or-later"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/libimobiledevice/libplist/archive/27ed36c03297713d2cfa79431cdc8105602e80c2.tar.gz"
+sha256 = "2bd0e1d00c94f7afeb44b11d81742be447fb8f6b75c04611b12840d025622987"
+
+[[source]]
+name = "xplist_fuzzer.cc"
+url = "https://raw.githubusercontent.com/libimobiledevice/libplist/2a01dfbe9627a7e3263c1e4eb74b2c53db659ae8/fuzz/xplist_fuzzer.cc"
+sha256 = "43963e0a96ee2f76ff6123d72e678c1b435d4f821d930fa9d3000291978fa7eb"
+
+[[source]]
+name = "xplist.dict"
+url = "https://raw.githubusercontent.com/libimobiledevice/libplist/2a01dfbe9627a7e3263c1e4eb74b2c53db659ae8/fuzz/xplist.dict"
+sha256 = "78870a58e5c03b4cce24abc60c54e90536a61944be642c89e864c6df01cbf1e3"
+
+[[bug]]
+cve = "CVE-2017-5209"
+# The commit that fixes it, 3a55ddd, ends two ways of reading out of bounds in
+# this function: the length that wraps, and a letter that is not ASCII, which is
+# an index before the table.
+errors = ["heap-buffer-overflow", "global-buffer-overflow"]
+frames = ["base64decode_block"]
+reference = "https://github.com/libimobiledevice/libplist/issues/84"
+
+[run]
+# What the project gives to this harness.
+seed_files = "library/test/data/*.plist"
+dictionary = "xplist.dict"

@@ -1,0 +1,36 @@
+# Heartbleed: a heartbeat message says that it is longer than it is, and the
+# answer copies what is after it in memory.
+
+project = "OpenSSL"
+upstream = "https://github.com/openssl/openssl"
+version = "OpenSSL_1_0_1f"
+commit = "0d8776344cd7965fadd870e361503985df9c45bb"
+license = "OpenSSL"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/openssl/openssl/archive/0d8776344cd7965fadd870e361503985df9c45bb.tar.gz"
+sha256 = "9debba36ef2db9022dbc8aca5da050b51e0d0e0b12548ef6ff39369b2ee1dca3"
+
+[[source]]
+name = "server.pem"
+url = "https://raw.githubusercontent.com/google/fuzzer-test-suite/6955fc97efedfda7dcc0979658b169d7eeb5ccd6/openssl-1.0.1f/runtime/server.pem"
+sha256 = "ddd79604ceab1708ea495e6fcf7b5039239cb6320fc7187de45cf1131f611802"
+
+[[source]]
+name = "server.key"
+url = "https://raw.githubusercontent.com/google/fuzzer-test-suite/6955fc97efedfda7dcc0979658b169d7eeb5ccd6/openssl-1.0.1f/runtime/server.key"
+sha256 = "c45dd9421ed96c0f65c2377e2c1d7a3cf63b759f0ff5da6af60d06853c921a45"
+
+[[bug]]
+cve = "CVE-2014-0160"
+errors = ["heap-buffer-overflow"]
+access = "READ"
+frames = ["tls1_process_heartbeat"]
+reference = "https://www.openssl.org/news/secadv/20140407.txt"
+
+[run]
+# A ClientHello of TLS 1.0 with one cipher and no extensions, the first message
+# of a handshake. The project of the harness gives no seeds.
+seed_hex = "160301002d0100002903010000000000000000000000000000000000000000000000000000000000000000000002002f0100"
