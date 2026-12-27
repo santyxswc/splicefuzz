@@ -26,7 +26,7 @@ The user is trusted, and so are the command line arguments, the build of the tar
 
 ## Trust boundaries
 
-In the design, the fuzzer is divided into three processes with different permissions. [ADR 0009](adr/0009-target-is-hostile.md) gives the reasons. This division does not exist yet: in v0.3.0 one process, which is not confined, starts the target and reads what it writes. The boundaries in the second table that name the control channel or the auxiliary process are planned too. The shared map exists since v0.3.0.
+In the design, the fuzzer is divided into three processes with different permissions. [ADR 0009](adr/0009-target-is-hostile.md) gives the reasons. This division does not exist yet: in v0.3.0 one process, which is not confined, starts the target and reads what it writes. The boundary in the second table that names the auxiliary process is planned too. The shared map exists since v0.3.0. The control channel exists in the code that follows v0.3.0, and [no command uses it yet](#what-comes-after-v030).
 
 | Process | What it may do | What it reads |
 | --- | --- | --- |
@@ -98,6 +98,27 @@ Each row is about the part of the threat that it names, and the rest of that thr
 * **A greeting runs code of the target before any input.** To say how many edges it has, the target is started once by `fuzz` and twice by `showmap`. It ends before its `main`, but the constructors of its libraries run. It has the deadline and the cleaning of an execution, and no more confinement than one.
 * **`splicefuzz cc` trusts the compiler and its arguments.** The compiler is a program of the user, with the environment of the user and no deadline. The wrapper does not look inside response files (`@file`) or configuration files of clang, so an option in them can change what is compiled without its knowledge. If it is killed, its private directory `splicefuzz-cc-*` stays in the temporary directory. It has the source of the runtime and its object, and only the user can read it.
 * **Through the shared memory, a target can lie about its own coverage, and only about that.** It writes the counts, the number of edges and the table of addresses. [What is not promised](#what-is-not-promised) says what follows from it.
+
+### What comes after v0.3.0
+
+The control channel exists, as `Session` in `splicefuzz-exec`, with the forkserver and the persistent loop in the runtime. **`splicefuzz fuzz` does not use them yet**, so these controls protect whoever uses that crate, and no campaign has them or needs them. The tests are in `crates/splicefuzz/tests/session/`, unless another place is named.
+
+| # | Control | Test |
+| --- | --- | --- |
+| 5 | What an input leaves outside its group is ended when its child ends, and every 100 inputs of a persistent child. The rest ends with the session | `what_a_child_for_one_input_leaves_is_ended_at_once`, `what_a_persistent_child_leaves_is_ended_every_so_many_inputs` and `an_input_that_does_not_end_ends_the_session` in `modes.rs`; `a_child_that_is_said_to_have_ended_is_ended_with_the_session` in `hostile.rs` |
+| 6 | The kernel ends the forkserver with the fuzzer, and each child with the forkserver. A target can turn that off in its own children | `the_kernel_ends_the_children_when_nobody_else_can` in `server.rs` |
+| 7 | A target that kills its forkserver ends the session with a typed error, and another one can be started. Nothing stops a target from sending signals to other processes of the user. The fuzzer sends none to a number that the target gave | `server.rs`; `no_signal_goes_to_the_process_that_the_target_names` in `hostile.rs` |
+| 9 | Messages of a fixed size with one form, checked against the child and the input that are current, with a deadline for every wait, and a write that does not wait. A closed pipe is no event. Every violation is a typed error that ends the session | `hostile.rs`, with one target for each violation; `crates/splicefuzz-proto/tests/suite/channel.rs`; the tests in `crates/splicefuzz-os/src/channel.rs` |
+| 10 | The counts of a persistent child are copied while it is alive. The copy is judged, as always | `a_harness_counts_the_same_in_every_mode` in `modes.rs` |
+| 16 | The decoder of the messages and the rules of their order are fuzzed together | `fuzz/fuzz_targets/channel.rs` |
+
+The input goes to the target through memory that only the fuzzer can write (`nobody_else_can_write_an_input` in `crates/splicefuzz-os/src/shared/tests.rs`), or, for a program with its own `main`, through a file that the target can change and the fuzzer never reads (`a_target_cannot_stop_the_next_input` in `crates/splicefuzz-os/src/memfd.rs`).
+
+**What a session opens.**
+
+* **The verdict comes from the target.** In a new process, the kernel tells the fuzzer how it ended. In a session the forkserver does, and it is a process of the target. A target that took it over can invent a crash or hide one. Whatever a session finds has to be repeated in a new process before it is believed.
+* **Inputs are not independent.** A child inherits what an earlier one did to a shared file, or to the forkserver, and a persistent child keeps its whole memory. A crash can have its cause in an earlier input.
+* **A process that was left can disturb the next inputs** of a persistent child until the next search. It can write in the counts, in the standard error and in the status pipe.
 
 The confinement arrives late in this list. Versions before v0.8.0 rely on process groups, deadlines and limits. Until then, targets should only be fuzzed in a disposable virtual machine or container, without network access and without credentials.
 

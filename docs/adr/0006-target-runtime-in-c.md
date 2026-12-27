@@ -84,3 +84,9 @@ The runtime will be compiled with `-Wall -Wextra -Wconversion -Werror`, checked 
 * The source is in the crate `splicefuzz-proto`, next to the layouts that it shares with the fuzzer, so that it is in the package that is published. The generated header has the layouts of the shared memory, because there are no messages yet.
 * `splicefuzz cc` compiles it each time that it links a program. Of the flags of the user, it only takes the ones that choose the machine or say where its files are.
 * CI covers the oldest supported clang, which is 14, with one target. The strict warnings, the analyzer and all the tests are for clang 23.
+
+**Note of 0.4.0 (2026-12-27).** The runtime creates a child for each input, has a persistent loop, and provides a `main` for `LLVMFuzzerTestOneInput`. It records no comparisons yet. `splicefuzz fuzz` does not use the forkserver yet.
+
+* It has three files: the counting, the forkserver with the persistent loop, and the `main`. The last one is linked only if it is asked for. It is the only one that uses the heap, because each input is a block of its own.
+* The generated header has the messages too.
+* The objects were linked before the ones of the program until 0.3.0. They are now the last, because the constructor of the forkserver has to run after those of the program.

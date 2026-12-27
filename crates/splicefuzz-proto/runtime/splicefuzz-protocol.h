@@ -18,14 +18,20 @@
 #define SPLICEFUZZ_MAP_VARIABLE "SPLICEFUZZ_MAP_FD"
 /** @brief Variable with the descriptor of the table of addresses. */
 #define SPLICEFUZZ_TABLE_VARIABLE "SPLICEFUZZ_TABLE_FD"
+/** @brief Variable with the descriptor of the commands. */
+#define SPLICEFUZZ_CONTROL_VARIABLE "SPLICEFUZZ_CONTROL_FD"
+/** @brief Variable with the descriptor of the reports. */
+#define SPLICEFUZZ_STATUS_VARIABLE "SPLICEFUZZ_STATUS_FD"
+/** @brief Variable with the descriptor of the input region. */
+#define SPLICEFUZZ_INPUT_VARIABLE "SPLICEFUZZ_INPUT_FD"
 
 /** @brief First field of the coverage region. */
 #define SPLICEFUZZ_MAP_MAGIC UINT64_C(0x70616d66636c7073)
 /** @brief First field of the table of addresses. */
 #define SPLICEFUZZ_TABLE_MAGIC UINT64_C(0x62617466636c7073)
 
-/** @brief Version of both layouts. */
-#define SPLICEFUZZ_VERSION UINT32_C(1)
+/** @brief Version of the layouts and of the messages. */
+#define SPLICEFUZZ_VERSION UINT32_C(2)
 /** @brief Every module loaded at the start is numbered. */
 #define SPLICEFUZZ_MAP_FLAG_FIXED UINT32_C(1)
 /** @brief A module was loaded later. */
@@ -42,6 +48,48 @@
 #define SPLICEFUZZ_ENTRY_FLAG_FUNCTION UINT32_C(1)
 /** @brief The end of the path is missing. */
 #define SPLICEFUZZ_MODULE_FLAG_PATH_CUT UINT32_C(1)
+/** @brief First field of every message. */
+#define SPLICEFUZZ_MESSAGE_MAGIC UINT32_C(1835823219)
+/** @brief How the children are going to be used. */
+#define SPLICEFUZZ_COMMAND_MODE UINT32_C(1)
+/** @brief Create a child. */
+#define SPLICEFUZZ_COMMAND_SPAWN UINT32_C(2)
+/** @brief Run one input, in a persistent child. */
+#define SPLICEFUZZ_COMMAND_RUN UINT32_C(3)
+/** @brief The persistent child ends. */
+#define SPLICEFUZZ_COMMAND_RETIRE UINT32_C(4)
+/** @brief The forkserver ends. */
+#define SPLICEFUZZ_COMMAND_EXIT UINT32_C(5)
+/** @brief The forkserver is there. */
+#define SPLICEFUZZ_REPORT_HELLO UINT32_C(16)
+/** @brief The runtime cannot go on, and ends. */
+#define SPLICEFUZZ_REPORT_REFUSED UINT32_C(17)
+/** @brief The child was created. */
+#define SPLICEFUZZ_REPORT_STARTED UINT32_C(18)
+/** @brief The input was run. */
+#define SPLICEFUZZ_REPORT_DONE UINT32_C(19)
+/** @brief The child has ended. */
+#define SPLICEFUZZ_REPORT_ENDED UINT32_C(20)
+/** @brief Each child runs one input. */
+#define SPLICEFUZZ_MODE_SINGLE UINT32_C(1)
+/** @brief A child runs inputs until it is told to end. */
+#define SPLICEFUZZ_MODE_PERSISTENT UINT32_C(2)
+/** @brief The program has the driver of a harness. */
+#define SPLICEFUZZ_CAPABILITY_DRIVER UINT32_C(1)
+/** @brief The program cannot do the mode. */
+#define SPLICEFUZZ_REFUSAL_MODE UINT32_C(1)
+/** @brief There is no usable input region. */
+#define SPLICEFUZZ_REFUSAL_INPUT UINT32_C(2)
+/** @brief The input is longer than its region. */
+#define SPLICEFUZZ_REFUSAL_LENGTH UINT32_C(3)
+/** @brief A command is not one, or came when it could not. */
+#define SPLICEFUZZ_REFUSAL_COMMAND UINT32_C(4)
+/** @brief The system creates no process. */
+#define SPLICEFUZZ_REFUSAL_FORK UINT32_C(5)
+/** @brief The system gives no memory. */
+#define SPLICEFUZZ_REFUSAL_MEMORY UINT32_C(6)
+/** @brief The end of the child cannot be seen. */
+#define SPLICEFUZZ_REFUSAL_WAIT UINT32_C(7)
 
 /** @brief Bytes before the first count. */
 #define SPLICEFUZZ_MAP_HEADER_LEN ((size_t)4096)
@@ -132,5 +180,34 @@ _Static_assert(offsetof(struct splicefuzz_module, path_len) == 24, "layout");
 _Static_assert(offsetof(struct splicefuzz_module, flags) == 28, "layout");
 _Static_assert(offsetof(struct splicefuzz_module, path) == 32, "layout");
 _Static_assert(sizeof(struct splicefuzz_module) == 1024, "layout");
+
+/** @brief A message, in both directions. A field without a meaning is zero. */
+struct splicefuzz_message {
+    /** @brief SPLICEFUZZ_MESSAGE_MAGIC. */
+    uint32_t magic;
+    /** @brief SPLICEFUZZ_COMMAND_* or SPLICEFUZZ_REPORT_*. */
+    uint32_t kind;
+    /** @brief The child that it is about. */
+    uint64_t generation;
+    /** @brief The input of that child that it is about. */
+    uint64_t iteration;
+    /** @brief What it means depends on the kind. */
+    uint32_t value;
+    /** @brief Guards of the program, in a hello. */
+    uint32_t guards;
+    /** @brief SPLICEFUZZ_CAPABILITY_*: what the program has, or what a mode needs. */
+    uint32_t capabilities;
+    /** @brief Zero. */
+    uint32_t reserved;
+};
+_Static_assert(offsetof(struct splicefuzz_message, magic) == 0, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, kind) == 4, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, generation) == 8, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, iteration) == 16, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, value) == 24, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, guards) == 28, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, capabilities) == 32, "layout");
+_Static_assert(offsetof(struct splicefuzz_message, reserved) == 36, "layout");
+_Static_assert(sizeof(struct splicefuzz_message) == 40, "layout");
 
 #endif

@@ -105,3 +105,5 @@ A fixed map of 64 KiB remains available as an option, only so that the ablation 
 * **The region is replaced if a process of the target could not be ended**, because that process could still write in it.
 
 The fixed map of 64 KiB for the ablation does not exist yet.
+
+**Note of 0.4.0 (2026-12-27).** The layout of the map has not changed for the forkserver, apart from the number of the version, which is also the one of the messages. The greeting still has no channel. The hello of a forkserver repeats the number of guards, and another number than in the greeting is an error. In a persistent child the counts are taken while the child waits for its next input.

@@ -11,11 +11,13 @@
 //!
 //! Nothing here looks at a file or starts anything. The arguments of the user
 //! are passed on as they are and in their order, and what is added goes before
-//! them, so that an option of the user wins over the one that is added.
+//! them, so that an option of the user wins over the one that is added. Two
+//! things are different: the runtime is linked after everything else, and the
+//! request for libFuzzer is taken out, because the runtime does its work.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use splicefuzz_proto::runtime;
 
@@ -28,6 +30,18 @@ pub const COVERAGE: &str = "-fsanitize-coverage=trace-pc-guard,pc-table";
 /// look for these functions in it. The linker exports them by itself only for
 /// the libraries that it sees.
 const EXPORT: &str = "-Wl,--export-dynamic-symbol=__sanitizer_cov_*";
+
+/// @brief How an option that turns sanitizers on starts. Their names follow.
+const SANITIZE: &[u8] = b"-fsanitize=";
+
+/// @brief How an option that turns sanitizers off starts.
+const NO_SANITIZE: &[u8] = b"-fno-sanitize=";
+
+/// @brief The name that asks clang for libFuzzer, with its `main`.
+const FUZZER: &[u8] = b"fuzzer";
+
+/// @brief The name that asks clang only for what libFuzzer needs in the code.
+const FUZZER_NO_LINK: &[u8] = b"fuzzer-no-link";
 
 /// @brief What keeps the runtime of UndefinedBehaviorSanitizer out of a program
 /// without sanitizers. Clang links it because of [`COVERAGE`]. It handles
@@ -221,6 +235,13 @@ struct Request<'a> {
     has_sanitizer: bool,
     /// @brief The arguments that choose the machine.
     machine: Vec<&'a OsStr>,
+    /// @brief Whether the last word about libFuzzer asks for its `main`.
+    wants_driver: bool,
+    /// @brief The arguments for the compiler, without libFuzzer.
+    args: Vec<OsString>,
+    /// @brief How many of them come before a `--`, after which there are only
+    /// inputs. All of them, if there is none.
+    options: usize,
 }
 
 impl<'a> Request<'a> {
@@ -235,20 +256,34 @@ impl<'a> Request<'a> {
         // Whether the language that `-x` chose for the next inputs is a header.
         let mut language_is_header = None;
         let mut words = args.iter().map(OsString::as_os_str);
+        let mut inputs_from = None;
         while let Some(word) = words.next() {
             let bytes = word.as_bytes();
             if bytes == b"--" {
+                inputs_from = Some(request.args.len());
+                request.args.push(word.into());
                 for input in words.by_ref() {
+                    request.args.push(input.into());
                     request.input(input, language_is_header);
                 }
-            } else if bytes == b"-" || !bytes.starts_with(b"-") {
+                break;
+            }
+            if let Some(names) = bytes.strip_prefix(SANITIZE) {
+                request.sanitizers(names);
+                continue;
+            }
+            request.args.push(word.into());
+            if bytes == b"-" || !bytes.starts_with(b"-") {
                 request.input(word, language_is_header);
             } else if word == LANGUAGE {
-                language_is_header = words.next().and_then(header_language);
+                let language = words.next();
+                request.args.extend(language.map(OsString::from));
+                language_is_header = language.and_then(header_language);
             } else if let Some(language) = bytes.strip_prefix(LANGUAGE.as_bytes()) {
                 language_is_header = header_language(OsStr::from_bytes(language));
             } else if WITH_VALUE.iter().any(|option| word == *option) {
                 let value = words.next();
+                request.args.extend(value.map(OsString::from));
                 request.option(word);
                 if word == "-Xlinker" || word == "--for-linker" {
                     request.linker(value.unwrap_or_default());
@@ -264,7 +299,29 @@ impl<'a> Request<'a> {
                 }
             }
         }
+        request.options = inputs_from.unwrap_or(request.args.len());
         request
+    }
+
+    /// @brief Takes note of the sanitizers that are turned on, and passes them on
+    /// without libFuzzer.
+    ///
+    /// @param names Their names, with commas between them.
+    fn sanitizers(&mut self, names: &[u8]) {
+        let mut rest = Vec::new();
+        for name in names.split(|byte| *byte == b',') {
+            if name == FUZZER {
+                self.wants_driver = true;
+            } else if name != FUZZER_NO_LINK {
+                rest.push(name);
+            }
+        }
+        // An option without names is an error of the user, and stays one.
+        if !rest.is_empty() {
+            let option = [SANITIZE, &rest.join(&b',')].concat();
+            self.args.push(OsStr::from_bytes(&option).into());
+            self.has_sanitizer = true;
+        }
     }
 
     /// @brief Takes note of an input.
@@ -293,7 +350,10 @@ impl<'a> Request<'a> {
             .any(|option| word == *option)
             || bytes.starts_with(b"-print-")
             || bytes.starts_with(b"--print-");
-        self.has_sanitizer |= bytes.starts_with(b"-fsanitize=");
+        if let Some(names) = bytes.strip_prefix(NO_SANITIZE) {
+            let mut names = names.split(|byte| *byte == b',');
+            self.wants_driver &= !names.any(|name| name == FUZZER || name == b"all");
+        }
         self.has_debug_level |= word == "-g"
             || DEBUG_LEVELS
                 .iter()
@@ -346,8 +406,12 @@ pub struct Plan<'a> {
     added: Vec<&'static str>,
     /// @brief The options of the machine, if the runtime is needed.
     runtime: Option<Vec<&'a OsStr>>,
-    /// @brief The arguments of the user.
-    args: &'a [OsString],
+    /// @brief Whether the driver is needed too.
+    driver: bool,
+    /// @brief The arguments of the user, without libFuzzer.
+    args: Vec<OsString>,
+    /// @brief How many of them come before a `--`.
+    options: usize,
 }
 
 impl<'a> Plan<'a> {
@@ -367,7 +431,9 @@ impl<'a> Plan<'a> {
             return Self {
                 added: Vec::new(),
                 runtime: None,
-                args,
+                driver: false,
+                args: args.clone(),
+                options: args.len(),
             };
         }
         let request = Request::read(args);
@@ -392,7 +458,9 @@ impl<'a> Plan<'a> {
         Self {
             added,
             runtime: links.then_some(request.machine),
-            args,
+            driver: links && (options.driver || request.wants_driver),
+            args: request.args,
+            options: request.options,
         }
     }
 
@@ -404,23 +472,47 @@ impl<'a> Plan<'a> {
         self.runtime.as_deref()
     }
 
+    /// @brief Tells whether the program gets the `main` of a harness.
+    ///
+    /// @return Whether the driver is linked. Never without the runtime.
+    pub fn driver(&self) -> bool {
+        self.driver
+    }
+
     /// @brief Gives the arguments for the compiler.
     ///
-    /// @param object The compiled runtime, if it is needed. It comes before any
-    /// `-x` of the user, which would make the compiler read it as source.
+    /// @param objects The compiled runtime, if it is needed. Each file goes to the
+    /// linker with an option, because a `-x` of the user would make the compiler
+    /// read it as source. They are the last, so that the forkserver starts after
+    /// the constructors of the program. Only what comes after a `--` is behind
+    /// them, because no option can be there.
     ///
     /// @return The arguments, without the name of the compiler.
-    pub fn arguments(&self, object: Option<&Path>) -> Vec<OsString> {
-        let mut arguments: Vec<OsString> = Vec::new();
-        if !self.added.is_empty() {
-            // Some commands have no use for some of these, such as one that
-            // assembles, and `-Werror` would make an error of that.
-            arguments.push("--start-no-unused-arguments".into());
-            arguments.extend(self.added.iter().map(OsString::from));
-            arguments.extend(object.map(OsString::from));
-            arguments.push("--end-no-unused-arguments".into());
-        }
-        arguments.extend_from_slice(self.args);
+    pub fn arguments(&self, objects: &[PathBuf]) -> Vec<OsString> {
+        // Some commands have no use for some of these, such as one that
+        // assembles, and `-Werror` would make an error of that.
+        let quiet = |added: Vec<OsString>| {
+            let mut words = Vec::new();
+            if !added.is_empty() {
+                words.push("--start-no-unused-arguments".into());
+                words.extend(added);
+                words.push("--end-no-unused-arguments".into());
+            }
+            words
+        };
+        let (options, inputs) = self
+            .args
+            .split_at_checked(self.options)
+            .unwrap_or((&self.args, &[]));
+        let mut arguments = quiet(self.added.iter().map(OsString::from).collect());
+        arguments.extend_from_slice(options);
+        arguments.extend(quiet(
+            objects
+                .iter()
+                .flat_map(|object| ["-Xlinker".into(), object.into()])
+                .collect(),
+        ));
+        arguments.extend_from_slice(inputs);
         arguments
     }
 }

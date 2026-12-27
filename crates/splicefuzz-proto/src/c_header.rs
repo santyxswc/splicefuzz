@@ -61,8 +61,8 @@ struct Structure {
     fields: &'static [Field],
 }
 
-/// @brief The structures of the two regions.
-const STRUCTURES: [Structure; 4] = [
+/// @brief The structures of the two regions and of the messages.
+const STRUCTURES: [Structure; 5] = [
     Structure {
         name: "splicefuzz_map_header",
         brief: "The start of the coverage region.",
@@ -209,11 +209,65 @@ const STRUCTURES: [Structure; 4] = [
             },
         ],
     },
+    Structure {
+        name: "splicefuzz_message",
+        brief: "A message, in both directions. A field without a meaning is zero.",
+        len: layout::MESSAGE_LEN,
+        fields: &[
+            field(
+                "uint32_t",
+                "magic",
+                layout::MESSAGE_MAGIC_AT,
+                "SPLICEFUZZ_MESSAGE_MAGIC.",
+            ),
+            field(
+                "uint32_t",
+                "kind",
+                layout::MESSAGE_KIND_AT,
+                "SPLICEFUZZ_COMMAND_* or SPLICEFUZZ_REPORT_*.",
+            ),
+            field(
+                "uint64_t",
+                "generation",
+                layout::MESSAGE_GENERATION_AT,
+                "The child that it is about.",
+            ),
+            field(
+                "uint64_t",
+                "iteration",
+                layout::MESSAGE_ITERATION_AT,
+                "The input of that child that it is about.",
+            ),
+            field(
+                "uint32_t",
+                "value",
+                layout::MESSAGE_VALUE_AT,
+                "What it means depends on the kind.",
+            ),
+            field(
+                "uint32_t",
+                "guards",
+                layout::MESSAGE_GUARDS_AT,
+                "Guards of the program, in a hello.",
+            ),
+            field(
+                "uint32_t",
+                "capabilities",
+                layout::MESSAGE_CAPABILITIES_AT,
+                "SPLICEFUZZ_CAPABILITY_*: what the program has, or what a mode needs.",
+            ),
+            field("uint32_t", "reserved", 36, "Zero."),
+        ],
+    },
 ];
 
 /// @brief The numbers of 32 bits that both sides use, by the end of their name.
-const NUMBERS: [(&str, u32, &str); 9] = [
-    ("VERSION", layout::VERSION, "Version of both layouts."),
+const NUMBERS: [(&str, u32, &str); 30] = [
+    (
+        "VERSION",
+        layout::VERSION,
+        "Version of the layouts and of the messages.",
+    ),
     (
         "MAP_FLAG_FIXED",
         layout::MAP_FLAG_FIXED,
@@ -253,6 +307,95 @@ const NUMBERS: [(&str, u32, &str); 9] = [
         "MODULE_FLAG_PATH_CUT",
         layout::MODULE_FLAG_PATH_CUT,
         "The end of the path is missing.",
+    ),
+    (
+        "MESSAGE_MAGIC",
+        layout::MESSAGE_MAGIC,
+        "First field of every message.",
+    ),
+    (
+        "COMMAND_MODE",
+        layout::COMMAND_MODE,
+        "How the children are going to be used.",
+    ),
+    ("COMMAND_SPAWN", layout::COMMAND_SPAWN, "Create a child."),
+    (
+        "COMMAND_RUN",
+        layout::COMMAND_RUN,
+        "Run one input, in a persistent child.",
+    ),
+    (
+        "COMMAND_RETIRE",
+        layout::COMMAND_RETIRE,
+        "The persistent child ends.",
+    ),
+    ("COMMAND_EXIT", layout::COMMAND_EXIT, "The forkserver ends."),
+    (
+        "REPORT_HELLO",
+        layout::REPORT_HELLO,
+        "The forkserver is there.",
+    ),
+    (
+        "REPORT_REFUSED",
+        layout::REPORT_REFUSED,
+        "The runtime cannot go on, and ends.",
+    ),
+    (
+        "REPORT_STARTED",
+        layout::REPORT_STARTED,
+        "The child was created.",
+    ),
+    ("REPORT_DONE", layout::REPORT_DONE, "The input was run."),
+    ("REPORT_ENDED", layout::REPORT_ENDED, "The child has ended."),
+    (
+        "MODE_SINGLE",
+        layout::MODE_SINGLE,
+        "Each child runs one input.",
+    ),
+    (
+        "MODE_PERSISTENT",
+        layout::MODE_PERSISTENT,
+        "A child runs inputs until it is told to end.",
+    ),
+    (
+        "CAPABILITY_DRIVER",
+        layout::CAPABILITY_DRIVER,
+        "The program has the driver of a harness.",
+    ),
+    (
+        "REFUSAL_MODE",
+        layout::REFUSAL_MODE,
+        "The program cannot do the mode.",
+    ),
+    (
+        "REFUSAL_INPUT",
+        layout::REFUSAL_INPUT,
+        "There is no usable input region.",
+    ),
+    (
+        "REFUSAL_LENGTH",
+        layout::REFUSAL_LENGTH,
+        "The input is longer than its region.",
+    ),
+    (
+        "REFUSAL_COMMAND",
+        layout::REFUSAL_COMMAND,
+        "A command is not one, or came when it could not.",
+    ),
+    (
+        "REFUSAL_FORK",
+        layout::REFUSAL_FORK,
+        "The system creates no process.",
+    ),
+    (
+        "REFUSAL_MEMORY",
+        layout::REFUSAL_MEMORY,
+        "The system gives no memory.",
+    ),
+    (
+        "REFUSAL_WAIT",
+        layout::REFUSAL_WAIT,
+        "The end of the child cannot be seen.",
     ),
 ];
 
@@ -309,13 +452,22 @@ pub fn c_header() -> String {
         "\n/** @brief Variable with the descriptor of the coverage region. */\n\
          #define SPLICEFUZZ_MAP_VARIABLE \"{}\"\n\
          /** @brief Variable with the descriptor of the table of addresses. */\n\
-         #define SPLICEFUZZ_TABLE_VARIABLE \"{}\"\n\n\
+         #define SPLICEFUZZ_TABLE_VARIABLE \"{}\"\n\
+         /** @brief Variable with the descriptor of the commands. */\n\
+         #define SPLICEFUZZ_CONTROL_VARIABLE \"{}\"\n\
+         /** @brief Variable with the descriptor of the reports. */\n\
+         #define SPLICEFUZZ_STATUS_VARIABLE \"{}\"\n\
+         /** @brief Variable with the descriptor of the input region. */\n\
+         #define SPLICEFUZZ_INPUT_VARIABLE \"{}\"\n\n\
          /** @brief First field of the coverage region. */\n\
          #define SPLICEFUZZ_MAP_MAGIC UINT64_C({:#018x})\n\
          /** @brief First field of the table of addresses. */\n\
          #define SPLICEFUZZ_TABLE_MAGIC UINT64_C({:#018x})\n\n",
         layout::MAP_VARIABLE,
         layout::TABLE_VARIABLE,
+        layout::CONTROL_VARIABLE,
+        layout::STATUS_VARIABLE,
+        layout::INPUT_VARIABLE,
         layout::MAP_MAGIC,
         layout::TABLE_MAGIC,
     );

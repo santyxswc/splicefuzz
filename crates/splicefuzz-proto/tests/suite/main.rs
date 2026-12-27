@@ -10,6 +10,7 @@
 //! @brief Tests of the public interface of the crate.
 
 mod c_header;
+mod channel;
 mod greeting;
 mod support;
 mod table;

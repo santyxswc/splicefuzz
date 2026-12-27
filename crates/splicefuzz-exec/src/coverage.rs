@@ -191,6 +191,18 @@ impl CoverageMap {
         }
         Ok(())
     }
+
+    /// @brief Leaves the counts at zero, for a target that goes on with the same
+    /// region.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` Never: the range is the one of the map.
+    pub(crate) fn discard(&mut self) -> io::Result<()> {
+        self.region
+            .clear(MAP_HEADER_LEN, self.positions)
+            .map_err(io::Error::other)
+    }
 }
 
 /// @brief Judges a greeting.

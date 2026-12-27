@@ -4,9 +4,10 @@ What the two sides of [splicefuzz](https://github.com/santyxswc/splicefuzz) shar
 
 What it has:
 
-* `layout` has the names of the environment variables and the positions of every field in the shared memory, and `map_len` and `table_len`, which give the size of each region. `c_header` writes the same definitions as the C header of the runtime.
+* `layout` has the names of the environment variables and the positions of every field in the shared memory and in the messages, and `map_len` and `table_len`, which give the size of each region. `c_header` writes the same definitions as the C header of the runtime.
 * `MapHeader` and `decode_greeting` read what the runtime says about a program: how many edges it has, and what went wrong, as a `ProtoError`.
 * `AddressTable` turns the number of an edge into a module and an offset, which is what a symbolizer asks for.
+* `channel` has the messages between the fuzzer and a target that stays alive. `Command` and `Report` are encoded and decoded, and `Dialogue` says which report is an answer and which one breaks the protocol.
 * `runtime` has the C source of the runtime as text, and the options to compile it. `splicefuzz cc` does that, each time that it links a program.
 
 ```rust
@@ -18,4 +19,4 @@ assert_eq!(decode_greeting(&[0; 4096], 1000), Err(ProtoError::NoMagic));
 
 Everything that is decoded was written by a program that is taken for hostile. The decoders work on a private copy, believe no count and no offset in it, and return typed errors.
 
-The crate is `no_std`. Its lints deny panics, unchecked indexing and unchecked arithmetic. It has shared memory only: there are no messages yet, and each execution is a new process. The two sides have to be of the same version of the layout. The protocol is specified in [docs/protocol.md](https://github.com/santyxswc/splicefuzz/blob/main/docs/protocol.md).
+The crate is `no_std`. Its lints deny panics, unchecked indexing and unchecked arithmetic. The command `splicefuzz fuzz` uses only the shared memory, and starts a process for each input: it does not use the messages yet. The two sides have to be of the same version of the protocol. The protocol is specified in [docs/protocol.md](https://github.com/santyxswc/splicefuzz/blob/main/docs/protocol.md).

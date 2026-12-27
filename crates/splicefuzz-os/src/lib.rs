@@ -13,11 +13,15 @@
 //! interface is safe, and `docs/unsafe.md` lists every unsafe piece with the
 //! reason why it is correct.
 //!
-//! * [`memfd`]: the input that the target can read and not change, and the
-//!   file of limited size that receives its standard error.
+//! * [`memfd`]: the input that the target can read and not change, the one that
+//!   is written again for each execution, and the file of limited size that
+//!   receives its standard error.
 //! * [`spawn`]: starting a target, waiting for it with a deadline, and ending
 //!   everything that it left behind.
-//! * [`shared`]: memory that the target writes and the fuzzer copies out of.
+//! * [`shared`]: memory that the target writes and the fuzzer copies out of, and
+//!   memory that only the fuzzer writes.
+//! * [`channel`]: messages of a fixed size to a target and back, with a
+//!   deadline.
 //! * [`tool`]: running a program that the user trusts, such as a compiler.
 //! * [`probe`]: what the kernel and the host offer.
 //! * [`file`](mod@file): reading a file that can be a trap, and finding a program.
@@ -27,13 +31,14 @@
 //! * [`random`]: a number that nobody can guess, to start a campaign from.
 //!
 //! The target is hostile (ADR 0009). Everything that comes back from it is
-//! data without trust: its exit status, the bytes of the capture, and what is in
-//! the shared memory.
+//! data without trust: its exit status, the bytes of the capture, what is in the
+//! shared memory, and every message.
 //!
 //! On any other operating system the crate is empty (ADR 0010).
 
 #![cfg(target_os = "linux")]
 
+pub mod channel;
 pub mod directory;
 pub mod file;
 pub mod memfd;

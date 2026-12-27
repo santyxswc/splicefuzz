@@ -35,9 +35,10 @@ pub enum Exit {
 /// @brief The codes of the commands that run a compiler, for their help.
 pub const CC_HELP: &str = "\
 Under the name splicefuzz-cc or splicefuzz-c++, such as a link to this program,
-every argument is one of the compiler, and SPLICEFUZZ_ASAN=1 and
-SPLICEFUZZ_UBSAN=1 add the sanitizers. SPLICEFUZZ_CLANG and SPLICEFUZZ_CLANGXX
-name another compiler than clang and clang++.
+every argument is one of the compiler, and SPLICEFUZZ_ASAN=1,
+SPLICEFUZZ_UBSAN=1 and SPLICEFUZZ_DRIVER=1 do what the options do.
+SPLICEFUZZ_CLANG and SPLICEFUZZ_CLANGXX name another compiler than clang and
+clang++.
 
 Exit codes: the one of the compiler. If it could not do its work:
   2  The arguments or a variable were refused

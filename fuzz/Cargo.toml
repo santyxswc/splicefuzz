@@ -28,6 +28,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "channel"
+path = "fuzz_targets/channel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "coverage_map"
 path = "fuzz_targets/coverage_map.rs"
 test = false

@@ -10,9 +10,9 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
-| [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
-| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
-| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input, and reads its coverage if it is asked to. `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
+| [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
+| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
+| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input, and reads its coverage if it is asked to. `Session`: a target that stays alive and creates its own children, described [below](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
@@ -22,7 +22,7 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. The table can have coverage: a word that is compared byte by byte, loops, and positions that change between runs. Its own tests are those of `campaign` |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
-The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill. The tests of the executor with the memory that a target shares are in `testing/e2e` too. Those of the runtime alone are in [`crates/splicefuzz/tests`](../crates/splicefuzz/tests/coverage), because they start targets with the `system` crate, which a `tool` crate may not use.
+The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill. The tests of the executor with the memory that a target shares are in `testing/e2e` too. Those of the runtime alone, and those of `Session`, are in [`crates/splicefuzz/tests`](../crates/splicefuzz/tests), because they start targets with the `system` crate, which a `tool` crate may not use.
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
@@ -45,9 +45,32 @@ With coverage, the target also gets a descriptor of the memory in which it count
 
 A target that could not be started is an error and never a verdict. Nothing of this confines the target. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
+## A target that stays alive
+
+**No command uses this yet.** `splicefuzz fuzz` starts a process for each input. `Session`, in `splicefuzz-exec`, is what an executor will be built on.
+
+The runtime of `splicefuzz cc` is also a forkserver ([ADR 0012](adr/0012-two-pipes-to-a-forkserver.md)). The target is started once, and it calls `fork` when it is told to. A program with its own `main` gets a child for each input. A harness of libFuzzer can also have a child that runs many. The messages, the order and the deadlines are in [`protocol.md`](protocol.md#the-channel). The parts are these:
+
+- **The rules are pure.** `Dialogue` in `splicefuzz-proto` knows which report may come after which command. It has no input or output and no clock, so its tests try every order of messages up to twelve steps, and it is fuzzed.
+- **The waits are in one place.** `Channel` in `splicefuzz-os` waits for a whole message, for the end of the process that was started or for the deadline, and never writes more than fits.
+- **The states are types.** `Launched::start` starts the target, `greet` gives a `Greeted`, and `forking` or `persistent` gives a `Session` of that mode. An input before the hello, or a persistent child in the wrong mode, does not compile. Inside a session the state is a value, and a command out of its turn is an error that changes nothing.
+- **An outcome is what the target says**, except for a timeout. A violation of the protocol is an error with its name, and never an outcome. After either, everything of the target is killed, and the session only gives what the last input left.
+- **The cleaning is the one of `ForkExec`**, with a difference: the process group has the forkserver in it, so it is killed only at the end. What an input leaves is found among the children that this process adopted, after each child that ends and every 100 inputs of a persistent child.
+
+**What it costs.** One processor of the same machine, with clang 23, on 2026-12-26. Other programs were running, and the load average of the last minute was between 12 and 19 on 16 threads. The counts are taken after each input (`target/release/examples/session`, of `splicefuzz-exec`):
+
+| Target | New process | A child for each input | One child for all |
+| --- | --- | --- | --- |
+| A harness that does nothing | 1608 µs | 241 µs | 9.8 µs |
+| [`harness.c`](../testing/programs/harness.c) | 1422 µs | 248 µs | 10.0 µs |
+| The same with AddressSanitizer | 4737 µs | 1456 µs | 10.1 µs |
+| [`session-main.c`](../testing/programs/session-main.c), with its own `main` | 1349 µs | 253 µs | — |
+
+Starting a session and ending it takes about 0.8 ms, and 3.8 ms with AddressSanitizer. Looking for processes that were left takes 12 µs, which is more than an input of a persistent child, and that is why it is not done after each one. About half of the time of a new process is not the process: `ForkExec` reads all of the file for the standard error, which has 1 MiB, also when it is empty. With a file of 4 KiB the first number is 731 µs.
+
 ## How a target reports its coverage
 
-`splicefuzz cc` compiles a target with the instrumentation of clang and links a runtime of about 500 lines of C ([ADR 0006](adr/0006-target-runtime-in-c.md)). The runtime is inside the crate `splicefuzz-proto`, so that it is part of the package that is published, and the wrapper compiles it for each program. The runtime counts the hits of each edge in memory that the fuzzer owns. [`protocol.md`](protocol.md) says what is in that memory and in which order things happen.
+`splicefuzz cc` compiles a target with the instrumentation of clang and links a runtime in C, of about 1200 lines with its comments ([ADR 0006](adr/0006-target-runtime-in-c.md)). The runtime is inside the crate `splicefuzz-proto`, so that it is part of the package that is published, and the wrapper compiles it for each program. The runtime counts the hits of each edge in memory that the fuzzer owns. [`protocol.md`](protocol.md) says what is in that memory and in which order things happen.
 
 These are its parts:
 
@@ -235,7 +258,7 @@ They are subcommands of `xtask`, and CI runs them on every change.
 
 **`cargo xtask proto-header`** writes the C header of the runtime from the definitions in `splicefuzz-proto`. With `--check` it fails if the file is out of date.
 
-**`cargo xtask runtime`** compiles the runtime with `-Wall -Wextra -Wconversion -Werror`, with and without optimizations, and runs the analyzer of clang and clang-tidy on it, with the rules in [`.clang-tidy`](../.clang-tidy). It needs the development image.
+**`cargo xtask runtime`** compiles each file of the runtime with `-Wall -Wextra -Wconversion -Werror`, with and without optimizations, and runs the analyzer of clang and clang-tidy on it, with the rules in [`.clang-tidy`](../.clang-tidy). It needs the development image.
 
 **`cargo xtask coverage-plot`** is not a check. It draws the positions that a campaign saw, from its log, as the picture in [`roadblocks.md`](roadblocks.md).
 

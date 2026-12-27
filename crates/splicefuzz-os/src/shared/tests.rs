@@ -105,6 +105,76 @@ fn a_range_that_is_not_inside_changes_nothing() {
 }
 
 #[test]
+fn an_input_goes_to_the_start_and_nowhere_else() {
+    let original = Simulated::new().into_bytes();
+    for len in [0, 1, 7, 8, 63, 64, 65] {
+        let simulated = Simulated::new();
+        let memory = WriteOnly {
+            base: NonNull::new(simulated.0.get().cast()).unwrap(),
+            len: 64,
+            memory: PhantomData,
+        };
+        let result = memory.fill(&vec![0xaa; len]);
+        let mut expected = original;
+        if len > 64 {
+            let region = 64;
+            let offset = 0;
+            assert_eq!(
+                result,
+                Err(OutOfRange {
+                    offset,
+                    len,
+                    region
+                })
+            );
+        } else {
+            assert_eq!(result, Ok(()));
+            expected[..len].fill(0xaa);
+        }
+        assert_eq!(simulated.into_bytes(), expected);
+    }
+}
+
+#[test]
+#[cfg(not(miri))]
+fn nobody_else_can_write_an_input() {
+    use rustix::io::Errno;
+    use std::os::unix::fs::FileExt as _;
+
+    let mut region = InputRegion::new(4096).unwrap();
+    region.fill(b"before").unwrap();
+    let given = File::from(region.descriptor().unwrap());
+    let again = memfd::reopen(&given, OpenOptions::new().read(true).write(true)).unwrap();
+    let map = |file: &File, access| {
+        // SAFETY: The kernel chooses the address, and nothing uses the mapping.
+        let result =
+            unsafe { rustix::mm::mmap(ptr::null_mut(), 4096, access, MapFlags::SHARED, file, 0) };
+        result.map(|base| {
+            // SAFETY: It is the mapping that was just made.
+            let writable =
+                unsafe { rustix::mm::mprotect(base, 4096, rustix::mm::MprotectFlags::WRITE) };
+            // SAFETY: It is the same mapping, and nobody has its address.
+            unsafe { rustix::mm::munmap(base, 4096) }.unwrap();
+            writable
+        })
+    };
+    for file in [&given, &again] {
+        assert_eq!(map(file, ProtFlags::READ), Ok(Err(Errno::ACCESS)));
+        assert!(map(file, ProtFlags::WRITE).is_err());
+        assert!(file.write_all_at(b"x", 0).is_err());
+        assert!(file.set_len(0).is_err());
+        assert!(rustix::fs::fcntl_add_seals(file, SealFlags::WRITE).is_err());
+        let hole = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
+        assert!(rustix::fs::fallocate(file, hole, 0, 4096).is_err());
+    }
+    // The mapping from before the seal still works.
+    region.fill(b"after!").unwrap();
+    let mut seen = [0; 6];
+    given.read_exact_at(&mut seen, 0).unwrap();
+    assert_eq!(&seen, b"after!");
+}
+
+#[test]
 fn an_error_says_which_range_and_which_region() {
     let error = OutOfRange {
         offset: 60,

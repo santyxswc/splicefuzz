@@ -64,7 +64,8 @@ impl Place {
             .current_dir(&self.0)
             .env("TMPDIR", self.0.join("tmp"))
             .env_remove("SPLICEFUZZ_ASAN")
-            .env_remove("SPLICEFUZZ_UBSAN");
+            .env_remove("SPLICEFUZZ_UBSAN")
+            .env_remove("SPLICEFUZZ_DRIVER");
         // The build script of the test programs has found clang there.
         if let Some(clang) = std::env::var_os("CC") {
             command.env("SPLICEFUZZ_CLANG", clang);
@@ -206,6 +207,68 @@ fn the_sanitizers_are_options_or_variables() {
     place.is_clean();
 }
 
+/// @brief A harness that says what it got.
+const HARNESS: &str = "\
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    printf(\"%zu %.*s\\n\", size, (int)size, (const char *)data);
+    return 0;
+}
+";
+
+#[test]
+fn a_harness_gets_a_main_in_three_ways() {
+    let place = Place::new("cc-driver");
+    place.write("harness.c", HARNESS);
+    place.write("one", "first");
+    place.write("two", "");
+    let run = |name: &str, words: &[&str], code: i32| {
+        let mut command = place.command(&place.0.join(name));
+        let output = command.args(words).output().unwrap();
+        let errors = String::from_utf8(output.stderr.clone()).unwrap();
+        (stdout(&output, code), errors)
+    };
+
+    let words = ["cc", "--driver", "--", "harness.c", "-o", "option"];
+    assert_eq!(stdout(&place.run(&words), 0), "");
+    let sanitize = "-fsanitize=fuzzer,address";
+    let words = ["cc", "--", sanitize, "harness.c", "-o", "sanitize"];
+    assert_eq!(stdout(&place.run(&words), 0), "");
+    let output = place
+        .command(&place.link("splicefuzz-cc"))
+        .env("SPLICEFUZZ_DRIVER", "1")
+        .args(["harness.c", "-o", "variable"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&output, 0), "");
+    for name in ["option", "sanitize", "variable"] {
+        let (text, errors) = run(name, &["one", "-runs=1", "two"], 0);
+        assert_eq!(text, "5 first\n0 \n");
+        assert_eq!(
+            errors,
+            "splicefuzz: ignoring -runs=1: the driver has no options\n"
+        );
+    }
+    // The test gives no standard input, and that is an empty one.
+    assert_eq!(run("option", &[], 0), ("0 \n".into(), String::new()));
+    let (text, errors) = run("option", &["one", "absent", "two"], 1);
+    assert_eq!(text, "5 first\n");
+    assert_eq!(errors, "splicefuzz: cannot read absent\n");
+
+    // Without the driver there is no `main`, and with two there is one too many.
+    let without = place.run(&["cc", "--", "harness.c", "-o", "none"]);
+    assert_eq!(without.status.code(), Some(1));
+    place.write("hello.c", HELLO);
+    let twice = place.run(&["cc", "--driver", "--", "hello.c", "harness.c"]);
+    assert_eq!(twice.status.code(), Some(1));
+    // A command that links nothing has no use for it, and says nothing.
+    let object = place.run(&["cc", "--driver", "--", "-Werror", "-c", "harness.c"]);
+    assert_eq!((stdout(&object, 0), object.stderr), (String::new(), vec![]));
+    place.is_clean();
+}
+
 #[test]
 fn a_build_system_can_use_the_names() {
     let place = Place::new("cc-names");
@@ -290,17 +353,24 @@ fn the_compiler_gets_the_arguments_as_they_are() {
         .unwrap();
     let text = stdout(&output, 0);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!((lines.len(), lines[1], lines[3]), (4, "700", "700"));
+    // One compilation for each file of the runtime, and then the program.
+    assert_eq!(lines.len(), 6);
+    assert_eq!([lines[1], lines[3], lines[5]], ["700"; 3]);
     assert!(
         lines[0].starts_with("<-m32><-x><c><-std=c11><-O2><-fPIC><-fno-sanitize=all><-c><-o>"),
         "{text}"
     );
     assert!(lines[0].ends_with("/splicefuzz-runtime.c>"), "{text}");
+    assert!(lines[2].ends_with("/splicefuzz-server.c>"), "{text}");
+    let (_, after) = lines[4].split_once("<--end-no-unused-arguments>").unwrap();
     assert!(
-        lines[2].ends_with(
-            "/splicefuzz-runtime.o><--end-no-unused-arguments>\
-             <-m32><a b.cc><--asan><><@file><-x><c>"
+        after.starts_with(
+            "<-m32><a b.cc><--asan><><@file><-x><c><--start-no-unused-arguments><-Xlinker></"
         ),
+        "{text}"
+    );
+    assert!(
+        after.ends_with("/splicefuzz-server.o><--end-no-unused-arguments>"),
         "{text}"
     );
     place.is_clean();
@@ -380,7 +450,13 @@ fn the_help_says_how_a_build_system_uses_it() {
     for name in ["cc", "c++"] {
         let output = splicefuzz().args([name, "--help"]).output().unwrap();
         let text = stdout(&output, 0);
-        for words in ["--asan", "SPLICEFUZZ_UBSAN=1", "splicefuzz-c++", "ARGUMENT"] {
+        for words in [
+            "--asan",
+            "SPLICEFUZZ_UBSAN=1",
+            "SPLICEFUZZ_DRIVER=1",
+            "splicefuzz-c++",
+            "ARGUMENT",
+        ] {
             assert!(text.contains(words), "{name}: {words}");
         }
     }

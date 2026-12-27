@@ -32,6 +32,9 @@ const ASAN: &str = "SPLICEFUZZ_ASAN";
 /// @brief The variable that adds UndefinedBehaviorSanitizer.
 const UBSAN: &str = "SPLICEFUZZ_UBSAN";
 
+/// @brief The variable that links the `main` of a harness.
+const DRIVER: &str = "SPLICEFUZZ_DRIVER";
+
 /// @brief Tells whether this program was started as a compiler.
 ///
 /// @param program The name it was started with, which can be a path.
@@ -55,9 +58,12 @@ pub fn language(program: &OsStr) -> Option<Language> {
 pub fn run(language: Language, arguments: CcArguments) -> ExitCode {
     compile(
         language,
-        arguments.asan,
-        arguments.ubsan,
-        arguments.arguments,
+        CcOptions {
+            asan: arguments.asan,
+            ubsan: arguments.ubsan,
+            driver: arguments.driver,
+            ..CcOptions::new(language, arguments.arguments)
+        },
     )
 }
 
@@ -69,10 +75,18 @@ pub fn run(language: Language, arguments: CcArguments) -> ExitCode {
 ///
 /// @return The exit code of the compiler, or one of [`Exit`].
 pub fn run_as_compiler(language: Language, arguments: Vec<OsString>) -> ExitCode {
-    let switches = switch(ASAN).and_then(|asan| Ok((asan, switch(UBSAN)?)));
-    match switches {
-        Ok((asan, ubsan)) => compile(language, asan, ubsan, arguments),
+    let options = || {
+        Ok(CcOptions {
+            asan: switch(ASAN)?,
+            ubsan: switch(UBSAN)?,
+            driver: switch(DRIVER)?,
+            ..CcOptions::new(language, arguments)
+        })
+    };
+    match options() {
+        Ok(options) => compile(language, options),
         Err(message) => {
+            let message: String = message;
             output::complain(&message);
             Exit::Rejected.into()
         }
@@ -102,19 +116,11 @@ fn switch(name: &str) -> Result<bool, String> {
 ///
 /// @param language The language.
 ///
-/// @param asan Whether AddressSanitizer is added.
-///
-/// @param ubsan Whether UndefinedBehaviorSanitizer is added.
-///
-/// @param arguments The arguments for the compiler.
+/// @param options What to compile, and how. The compiler is the usual one, and
+/// is replaced if a variable names another.
 ///
 /// @return Its exit code, or one of [`Exit`] after reporting the error.
-fn compile(language: Language, asan: bool, ubsan: bool, arguments: Vec<OsString>) -> ExitCode {
-    let mut options = CcOptions {
-        asan,
-        ubsan,
-        ..CcOptions::new(language, arguments)
-    };
+fn compile(language: Language, mut options: CcOptions) -> ExitCode {
     let named = env::var_os(match language {
         Language::C => "SPLICEFUZZ_CLANG",
         Language::Cxx => "SPLICEFUZZ_CLANGXX",

@@ -24,6 +24,36 @@ int main(int argc, char **argv) {
         };
         return fwrite(&header, sizeof header, 1, stdout) != 1;
     }
+    if (argc > 1 && strcmp(argv[1], "message") == 0) {
+        struct splicefuzz_message message = {
+            .magic = SPLICEFUZZ_MESSAGE_MAGIC,
+            .kind = 0x01020304,
+            .generation = 0x05060708090a0b0c,
+            .iteration = 0x0d0e0f1011121314,
+            .value = 0x15161718,
+            .guards = 0x191a1b1c,
+            .capabilities = 0x1d1e1f20,
+            .reserved = 0x21222324,
+        };
+        return fwrite(&message, sizeof message, 1, stdout) != 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "reports") == 0) {
+        /* One of each kind, as the runtime writes them. */
+        struct splicefuzz_message reports[] = {
+            {.kind = SPLICEFUZZ_REPORT_HELLO,
+             .value = SPLICEFUZZ_VERSION,
+             .guards = 29,
+             .capabilities = SPLICEFUZZ_CAPABILITY_DRIVER},
+            {.kind = SPLICEFUZZ_REPORT_REFUSED, .value = SPLICEFUZZ_REFUSAL_FORK},
+            {.kind = SPLICEFUZZ_REPORT_STARTED, .generation = 3, .value = 77},
+            {.kind = SPLICEFUZZ_REPORT_DONE, .generation = 3, .iteration = 1ULL << 40},
+            {.kind = SPLICEFUZZ_REPORT_ENDED, .generation = 1ULL << 50, .value = 0x8b},
+        };
+        for (size_t i = 0; i < sizeof reports / sizeof *reports; i++) {
+            reports[i].magic = SPLICEFUZZ_MESSAGE_MAGIC;
+        }
+        return fwrite(reports, sizeof reports, 1, stdout) != 1;
+    }
     static struct {
         struct splicefuzz_table_header header;
         struct splicefuzz_entry entries[3];

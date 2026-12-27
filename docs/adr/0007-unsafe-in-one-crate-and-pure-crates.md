@@ -92,3 +92,5 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 ## Notes
 
 **Note of 0.3.0 (2026-12-26).** `splicefuzz-proto` has the layouts of the shared memory, the decoders of what the target writes in it, and the C source of the runtime as text. It gets the messages of the control channel when that channel exists.
+
+**Note of 0.4.0 (2026-12-27).** `splicefuzz-proto` has the messages of the channel, and the rules of their order as a type without input, output or clock. The new `unsafe` code is the memory for the input, in `splicefuzz-os`. The pipes need none.

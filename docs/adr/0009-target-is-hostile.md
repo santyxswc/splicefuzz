@@ -103,3 +103,8 @@ There will be one hostile target for each threat in the [threat model](../threat
 
 * The counts are copied and cleared in one pass, after every process of the target was ended. Its cost is in [the architecture document](../architecture.md#what-it-costs).
 * `showmap` runs `llvm-symbolizer` on the debug information of the target. It is a process of its own, with an empty environment, a deadline and a maximum for its answer, and it is not confined. The [threat model](../threat-model.md#what-exists-in-v030) says what that leaves open.
+
+**Note of 0.4.0 (2026-12-27).** The channel exists ([ADR 0012](0012-two-pipes-to-a-forkserver.md)), and `splicefuzz fuzz` does not use it yet. The separate processes and the confinement do not exist.
+
+* Every message has the number of the child and of the input, every wait has a deadline, and the fuzzer sends no signal to a number that came from the target.
+* The verdict of a session comes from a process of the target. So a finding of a session is a claim until it is repeated in a new process.
