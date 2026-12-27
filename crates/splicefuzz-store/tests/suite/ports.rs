@@ -83,7 +83,7 @@ impl FindingSink for OnDisk {
 impl Inspect for OnDisk {
     /// @brief Reads the findings from the disk, as another process would.
     ///
-    /// @return The crashes and then the hangs.
+    /// @return The crashes, the hangs, and what was not reproduced.
     fn seen(&self) -> Vec<Seen> {
         let output = OutputDirectory::open(&self.out, StoreLimits::default()).unwrap();
         let read = |saved| {
@@ -92,14 +92,18 @@ impl Inspect for OnDisk {
             Seen {
                 kind: match saved {
                     SavedInput::Crash { signal, .. } => FindingKind::Crashed { signal },
+                    SavedInput::NotReproduced { signal, .. } => {
+                        FindingKind::NotReproduced { signal }
+                    }
                     _ => FindingKind::TimedOut,
                 },
                 input,
                 lineage: output.lineage(saved).unwrap(),
                 diagnostics: output.diagnostics(saved).unwrap(),
+                earlier: output.earlier(saved).unwrap(),
             }
         };
-        ["crashes", "hangs"]
+        ["crashes", "hangs", "not-reproduced"]
             .into_iter()
             .flat_map(|folder| inputs(&self.out, folder))
             .map(read)
@@ -113,6 +117,7 @@ impl Inspect for OnDisk {
         let folder = match kind {
             FindingKind::Crashed { .. } => "crashes",
             FindingKind::TimedOut => "hangs",
+            FindingKind::NotReproduced { .. } => "not-reproduced",
         };
         let next = inputs(&self.out, folder).len();
         let record = format!("splicefuzz/lineage/{folder}/{next:06}");

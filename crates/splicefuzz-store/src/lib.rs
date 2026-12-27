@@ -54,6 +54,7 @@
 //!         ops: vec![MutationOp::SetByte { offset: 0, value: b'J' }],
 //!     },
 //!     diagnostics: b"what the target wrote on standard error",
+//!     earlier: &[],
 //! })?;
 //! assert_eq!(saved.to_string(), "crashes/id:000000,sig:06");
 //! assert_eq!(campaign.output().rebuild(saved)?.bytes, b"Jello");

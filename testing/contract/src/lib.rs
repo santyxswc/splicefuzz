@@ -102,6 +102,17 @@ pub trait Subject {
     /// @return The way, or why there are none.
     fn processes(&self) -> Processes;
 
+    /// @brief Tells which processes of an executor stay alive on purpose between
+    /// two inputs, such as a forkserver.
+    ///
+    /// @param _executor The executor.
+    ///
+    /// @return Their PIDs. None, for an executor that starts a process for each
+    /// input.
+    fn residents(&self, _executor: &Self::Executor) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// @brief Reads the clock with which the executor is measured from outside.
     ///
     /// @return The time since a fixed moment.

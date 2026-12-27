@@ -99,6 +99,7 @@ fn a_bad_seed_is_a_finding_and_never_a_parent() {
     assert!(events.contains(&Event::SeedRun {
         entry: entries[3],
         verdict: Verdict::TimedOut,
+        slow: false,
     }));
     assert!(events.contains(&Event::FindingRecorded {
         kind: crash(11),

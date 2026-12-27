@@ -62,13 +62,13 @@ mod scheduler;
 mod showmap;
 
 pub use campaign::{
-    Budget, CampaignConfig, CampaignError, Coverage, Ports, PortsError, ProgressInterval,
-    Reproducibility, StopReason, Summary, campaign,
+    Budget, CampaignConfig, CampaignError, Coverage, Deadline, DeadlineRule, Ports, PortsError,
+    ProgressInterval, Reproducibility, StopReason, Summary, campaign,
 };
 pub use control::{Clock, StopSignal};
 pub use corpus::Corpus;
 pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
-pub use executor::{Execution, Executor};
+pub use executor::{Evidence, Execution, Executor, Standing};
 pub use feedback::{CoverageFeedback, Ending, Feedback, PositionCounts};
 pub use finding::{Finding, FindingKind, FindingSink};
 pub use mutator::Mutator;

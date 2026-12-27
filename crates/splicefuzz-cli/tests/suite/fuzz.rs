@@ -27,7 +27,7 @@ fn it_finds_the_planted_bug_and_repro_repeats_it() {
     assert!(text.starts_with("seed       1\n"), "{text}");
     assert!(text.contains("  SIGABRT (signal 6): 8 saved, "), "{text}");
     assert!(
-        text.contains("\nrepeat     --seed 1 --budget 500x\n"),
+        text.contains("\nrepeat     --seed 1 --budget 500x --executor forkexec\n"),
         "{text}"
     );
 
@@ -90,7 +90,7 @@ fn a_seed_from_the_system_can_be_given_again() {
         .to_owned();
     // It is known from the first line, before anything can go wrong.
     let errors = String::from_utf8(output.stderr).unwrap();
-    let line = format!("started    --seed {seed}, 3 seeds in the queue");
+    let line = format!("started    --seed {seed}, 3 seeds in the queue, forkexec executor");
     assert_eq!(errors.lines().next(), Some(line.as_str()));
     assert_eq!(first.events()[0]["seed"], seed.as_str());
 
@@ -178,6 +178,12 @@ fn the_summary_has_the_fields_of_the_document() {
             "schema": "splicefuzz.fuzz/1",
             "seed": "18446744073709551615",
             "deterministic": true,
+            "executor": "forkexec",
+            "iterations": null,
+            "timeout_us": 120_000_000,
+            "slow": 0,
+            "confirmations": 0,
+            "suspicious": 0,
             "executions": 400,
             "elapsed_us": null,
             "stop": "budget_spent",
@@ -212,9 +218,10 @@ fn the_log_tells_the_campaign_from_start_to_end() {
         .map(|event| event["event"].as_str().unwrap())
         .collect();
     assert_eq!(
-        names[..5],
+        names[..6],
         [
             "started",
+            "executor_chosen",
             "seed_skipped",
             "seed_run",
             "seed_run",

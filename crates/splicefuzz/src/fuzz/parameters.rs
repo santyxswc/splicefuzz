@@ -17,12 +17,12 @@ use std::fmt::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 
 use splicefuzz_core::Escaped;
-use splicefuzz_engine::{Budget, CampaignConfig};
+use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
 use splicefuzz_exec::CoverageMode;
 use splicefuzz_monitor::json::{self, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
-use super::FuzzOptions;
+use super::{ExecutorKind, FuzzOptions};
 
 /// @brief Writes the text of `splicefuzz/parameters`.
 ///
@@ -32,9 +32,16 @@ use super::FuzzOptions;
 ///
 /// @param havoc The bounds of the mutator.
 ///
+/// @param executor The executor that was chosen.
+///
 /// @return One line for each fact: a word, a space, and the value up to the end
 /// of the line. What the user gave is escaped.
-pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocConfig) -> String {
+pub fn describe(
+    options: &FuzzOptions,
+    config: &CampaignConfig,
+    havoc: &HavocConfig,
+    executor: ExecutorKind,
+) -> String {
     let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
     let executions = match config.budget {
         Budget::Executions(u64::MAX) | Budget::Duration(_) => "none".to_owned(),
@@ -60,7 +67,28 @@ pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocCon
     line("buckets", json::buckets(config.buckets).to_owned());
     line("calibration-runs", config.calibration_runs.to_string());
     line("budget-executions", executions);
-    line("timeout-us", microseconds(options.timeout).to_string());
+    line("executor", executor.name().to_owned());
+    line(
+        "iterations",
+        options
+            .iterations_of(executor)
+            .map_or_else(|| "none".to_owned(), |most| most.to_string()),
+    );
+    // The deadline that the seeds give is another one each time. The log has it.
+    line(
+        "timeout-us",
+        match config.deadline {
+            Deadline::Fixed => microseconds(options.first_timeout()).to_string(),
+            Deadline::Calibrated(_) => "calibrated".to_owned(),
+        },
+    );
+    line(
+        "hang-timeout-us",
+        options.hang_timeout.map_or_else(
+            || "default".to_owned(),
+            |time| microseconds(time).to_string(),
+        ),
+    );
     line("target", escaped(&options.target));
     for argument in &options.args {
         line("argument", escaped(argument));
@@ -86,13 +114,17 @@ mod tests {
         options.env = vec![("A".into(), "b=\r\u{202e}".into())];
         options.max_len = 64;
         options.buckets = Buckets::V5;
-        options.timeout = Duration::from_millis(1500);
+        options.timeout = Some(Duration::from_millis(1500));
+        options.hang_timeout = Some(Duration::from_secs(9));
         options.budget = Some(Budget::Executions(2000));
         let havoc = HavocConfig {
             max_len: 64,
             ..HavocConfig::default()
         };
-        let text = describe(&options, &options.config(7).unwrap(), &havoc);
+        let describe = |options: &FuzzOptions, executor| {
+            super::describe(options, &options.config(7).unwrap(), &havoc, executor)
+        };
+        let text = describe(&options, ExecutorKind::Persistent);
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(
             text,
@@ -100,17 +132,33 @@ mod tests {
                 "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
                  max-stack 64\nmax-findings 8\n\
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
-                 budget-executions 2000\ntimeout-us 1500000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
+                 budget-executions 2000\nexecutor persistent\niterations 1000\n\
+                 timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
             )
         );
         for budget in [None, Some(Budget::Duration(Duration::from_secs(1)))] {
             options.budget = budget;
-            let text = describe(&options, &options.config(7).unwrap(), &havoc);
+            let text = describe(&options, ExecutorKind::Forkserver);
             assert!(text.contains("\nbudget-executions none\n"), "{text}");
+            assert!(
+                text.contains("\nexecutor forkserver\niterations none\n"),
+                "{text}"
+            );
         }
+        options.timeout = None;
+        options.hang_timeout = None;
+        let text = describe(&options, ExecutorKind::ForkExec);
+        assert!(
+            text.contains("\ntimeout-us calibrated\nhang-timeout-us default\n"),
+            "{text}"
+        );
+        options.budget = Some(Budget::Executions(1));
+        options.deterministic = true;
+        let text = describe(&options, ExecutorKind::ForkExec);
+        assert!(text.contains("\ntimeout-us 1000000\n"), "{text}");
         options.coverage = CoverageMode::Off;
-        let text = describe(&options, &options.config(7).unwrap(), &havoc);
+        let text = describe(&options, ExecutorKind::ForkExec);
         assert!(
             text.contains("\ncoverage blind\nmax-edges none\n"),
             "{text}"

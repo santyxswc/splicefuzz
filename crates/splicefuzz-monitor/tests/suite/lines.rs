@@ -10,7 +10,7 @@
 //! @brief The line of each event, with every field.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -117,10 +117,11 @@ fn the_first_event_has_the_seed_and_the_configuration() {
 
 #[test]
 fn what_happens_to_an_input_has_its_verdict() {
-    let run = |verdict| {
+    let run = |verdict, slow| {
         line(&Event::SeedRun {
             entry: EntryId::new(4),
             verdict,
+            slow,
         })
     };
     let signal = Signal::new(6).unwrap();
@@ -135,8 +136,10 @@ fn what_happens_to_an_input_has_its_verdict() {
         ),
         (Verdict::TimedOut, r#"{"kind":"timed_out"}"#),
     ] {
-        let fields = format!(r#""event":"seed_run","entry":4,"verdict":{text}"#);
-        assert_eq!(run(verdict), expected(&fields));
+        for slow in [false, true] {
+            let fields = format!(r#""event":"seed_run","entry":4,"verdict":{text},"slow":{slow}"#);
+            assert_eq!(run(verdict, slow), expected(&fields));
+        }
     }
 
     let saved = |kind, origin| {
@@ -165,6 +168,21 @@ fn what_happens_to_an_input_has_its_verdict() {
             r#""execution":12,"parent":2,"operations":5"#
         ))
     );
+    let doubtful = FindingKind::NotReproduced { signal };
+    assert_eq!(
+        saved(doubtful, origin),
+        expected(concat!(
+            r#""event":"finding_saved","verdict":{"kind":"not_reproduced","signal":6,"#,
+            r#""signal_name":"SIGABRT"},"execution":12,"parent":2,"operations":5"#
+        ))
+    );
+    assert_eq!(
+        line(&Event::DeadlineChosen {
+            slowest: Duration::from_micros(1500),
+            timeout: Duration::from_millis(100),
+        }),
+        expected(r#""event":"deadline_chosen","slowest_us":1500,"timeout_us":100000"#)
+    );
     assert_eq!(
         line(&Event::ReproducibilityLost { execution: 9 }),
         expected(r#""event":"reproducibility_lost","execution":9"#)
@@ -178,16 +196,18 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
         line(&Event::Progress {
             executions: 1000,
             findings: findings.clone(),
+            slow: 7,
             coverage: None,
             elapsed: Duration::from_micros(1_234_567),
         }),
         expected(&format!(
-            r#""event":"progress","executions":1000,{text},"elapsed_us":1234567"#
+            r#""event":"progress","executions":1000,{text},"slow":7,"elapsed_us":1234567"#
         ))
     );
     let mut summary = Summary {
         executions: 2000,
         findings,
+        slow: 7,
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: None,
@@ -196,7 +216,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
     assert_eq!(
         line(&Event::Finished(summary.clone())),
         expected(&format!(
-            r#""event":"finished","executions":2000,{text},"stop":"budget_spent","first_timeout":null,"elapsed_us":18446744073709551615"#
+            r#""event":"finished","executions":2000,{text},"slow":7,"stop":"budget_spent","first_timeout":null,"elapsed_us":18446744073709551615"#
         ))
     );
     summary.stop = StopReason::StopRequested;
@@ -257,16 +277,18 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
         line(&Event::Progress {
             executions: 10,
             findings: findings.clone(),
+            slow: 7,
             coverage: Some(coverage),
             elapsed: Duration::ZERO,
         }),
         expected(&format!(
-            r#""event":"progress","executions":10,{known},{reached},"elapsed_us":0"#
+            r#""event":"progress","executions":10,{known},"slow":7,{reached},"elapsed_us":0"#
         ))
     );
     let summary = Summary {
         executions: 10,
         findings,
+        slow: 7,
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: Some(coverage),
@@ -275,7 +297,7 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
     assert_eq!(
         line(&Event::Finished(summary)),
         expected(&format!(
-            r#""event":"finished","executions":10,{known},"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
+            r#""event":"finished","executions":10,{known},"slow":7,"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
         ))
     );
 }
@@ -304,6 +326,7 @@ fn an_entry_is_told_when_it_is_added_and_when_it_is_calibrated() {
     for (outcome, text) in [
         (CalibrationOutcome::Stable, r#""stable""#),
         (CalibrationOutcome::Unstable, r#""unstable""#),
+        (CalibrationOutcome::Slow, r#""slow""#),
         (CalibrationOutcome::Unfinished, r#""unfinished""#),
         (
             CalibrationOutcome::Finding(FindingKind::TimedOut),
@@ -342,4 +365,16 @@ fn a_name_cannot_control_whoever_prints_it() {
     assert_eq!(value["event"], "seed_skipped");
     assert_eq!(value["name"], r#"a"\\\x1b[2J\x0d\x0a\xff\xe2\x80\xae\x00b"#);
     assert_eq!(value["reason"], r"because \x1b[31m\xe2\x80\xae");
+}
+
+#[test]
+fn the_executor_has_a_line() {
+    let mut lines = JsonLines::new(Vec::new());
+    lines.executor_chosen("forkserver", None);
+    lines.executor_chosen("persistent", NonZeroU32::new(1000));
+    let text = String::from_utf8(lines.finish().unwrap()).unwrap();
+    let start = r#"{"schema":"splicefuzz.event/1","event":"executor_chosen","executor":"#;
+    let expected =
+        format!("{start}\"forkserver\"}}\n{start}\"persistent\",\"iterations\":1000}}\n");
+    assert_eq!(text, expected);
 }

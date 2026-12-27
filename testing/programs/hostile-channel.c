@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -131,9 +133,35 @@ static void leave_writer(void) {
     (void)!read(ready[0], &byte, 1);
 }
 
+/* Answers whoever asks how many guards there are, as an honest target does, so
+ * that a whole campaign can be started on this one. */
+static int announce(void) {
+    struct stat size;
+    int region = number(SPLICEFUZZ_MAP_VARIABLE);
+    if (region < 0 || fstat(region, &size) != 0 || size.st_size != SPLICEFUZZ_MAP_HEADER_LEN) {
+        return 0;
+    }
+    struct splicefuzz_map_header *map =
+        mmap(NULL, SPLICEFUZZ_MAP_HEADER_LEN, PROT_READ | PROT_WRITE, MAP_SHARED, region, 0);
+    if (map == MAP_FAILED) {
+        _exit(95);
+    }
+    map->version = SPLICEFUZZ_VERSION;
+    map->flags = SPLICEFUZZ_MAP_FLAG_FIXED;
+    map->guards = GUARDS;
+    map->magic = SPLICEFUZZ_MAP_MAGIC;
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    if (announce()) {
+        return 0;
+    }
     const char *attack = argc > 1 ? argv[1] : "";
-    uint32_t claimed = argc > 2 ? (uint32_t)atoi(argv[2]) : (uint32_t)getpid();
+    /* Another argument than a number is only there to find the process. */
+    char *end = NULL;
+    int lies = argc > 2 && (strtol(argv[2], &end, 10), *end == '\0');
+    uint32_t claimed = lies ? (uint32_t)atoi(argv[2]) : (uint32_t)getpid();
     control = number(SPLICEFUZZ_CONTROL_VARIABLE);
     status = number(SPLICEFUZZ_STATUS_VARIABLE);
     greet(attack);
@@ -170,6 +198,13 @@ int main(int argc, char **argv) {
             } else {
                 say(SPLICEFUZZ_REPORT_DONE, child, command.iteration, 0);
             }
+            if (strcmp(attack, "dies-late") == 0 && command.iteration == 3) {
+                say(SPLICEFUZZ_REPORT_ENDED, child, 0, SIGSEGV);
+            }
+            continue;
+        }
+        if (command.kind == SPLICEFUZZ_COMMAND_RETIRE && strcmp(attack, "dies-retired") == 0) {
+            say(SPLICEFUZZ_REPORT_ENDED, child, 0, SIGABRT);
             continue;
         }
         if (command.kind != SPLICEFUZZ_COMMAND_SPAWN) {

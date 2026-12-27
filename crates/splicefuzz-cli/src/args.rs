@@ -13,14 +13,14 @@
 //! the documentation comments, tags included.
 
 use std::ffi::OsString;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
-use splicefuzz::{Buckets, Budget};
+use splicefuzz::{Buckets, Budget, ExecutorKind, ITERATIONS};
 
 use crate::{exit, value};
 
@@ -166,7 +166,8 @@ pub struct FuzzArguments {
         value_name = "K",
         default_value = "8",
         value_parser = value::count,
-        help = "Save at most so many inputs for each way of ending: a timeout, or a signal"
+        help = "Save at most so many inputs for each way of ending: a timeout, a signal, or a \
+                signal that a new process did not get again"
     )]
     pub max_findings: NonZeroUsize,
     /// @brief Whether the coverage is not looked at.
@@ -199,15 +200,42 @@ pub struct FuzzArguments {
     /// @brief Whether the progress is not shown.
     #[arg(long, help = "Do not write the progress on the standard error")]
     pub quiet: bool,
+    /// @brief How an input is run.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = Executor::Auto,
+        help = "How an input is run. With --blind it is always forkexec"
+    )]
+    pub executor: Executor,
+    /// @brief Most inputs of one process.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = ITERATIONS,
+        help = "With the persistent executor, run so many inputs in one process before another one \
+                takes its place. With 1, no input sees what another one left in memory"
+    )]
+    pub iterations: NonZeroU32,
     /// @brief How long one execution may take.
     #[arg(
         long,
         value_name = "TIME",
-        default_value = "1s",
         value_parser = value::duration,
-        help = "How long one execution may take: 1s, 250ms, or a number of seconds"
+        help = "How long one execution may take: 1s, 250ms, or a number of seconds. By default it \
+                is 1s for the seeds, and then ten times what the slowest of them took, between \
+                100ms and 1s; with --deterministic it stays at 1s"
     )]
-    pub timeout: Duration,
+    pub timeout: Option<Duration>,
+    /// @brief How long an input may take the second time.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = value::duration,
+        help = "How long an input that did not end in time may take in a new process, before it is \
+                saved as a hang. By default three times the other deadline, and at least 1s"
+    )]
+    pub hang_timeout: Option<Duration>,
     /// @brief Largest input.
     #[arg(
         long,
@@ -239,6 +267,37 @@ pub struct FuzzArguments {
                 input; without it, the input is the standard input"
     )]
     pub target: Vec<OsString>,
+}
+
+/// @brief The values of `--executor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Executor {
+    /// @brief The fastest one that the target allows.
+    #[value(help = "persistent for a harness, and forkserver for any other target")]
+    Auto,
+    /// @brief A new process for each input.
+    #[value(name = "forkexec", help = "Start the program again for each input")]
+    ForkExec,
+    /// @brief A copy of the target for each input.
+    #[value(help = "Start the program once, and let it create a copy of itself for each input")]
+    Forkserver,
+    /// @brief A copy of the target for many inputs.
+    #[value(help = "Run many inputs in each copy. Only for a harness with the driver")]
+    Persistent,
+}
+
+impl Executor {
+    /// @brief Gives the choice of a name.
+    ///
+    /// @return The executor, or `None` if the target decides.
+    pub const fn kind(self) -> Option<ExecutorKind> {
+        match self {
+            Self::Auto => None,
+            Self::ForkExec => Some(ExecutorKind::ForkExec),
+            Self::Forkserver => Some(ExecutorKind::Forkserver),
+            Self::Persistent => Some(ExecutorKind::Persistent),
+        }
+    }
 }
 
 /// @brief The values of `--buckets`.

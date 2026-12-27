@@ -54,6 +54,7 @@ fn every_copy_is_the_same_queue_and_its_entries_can_be_parents() {
                 input: b"Hello",
                 lineage: &lineage,
                 diagnostics: b"",
+                earlier: &[],
             })
         }
     };

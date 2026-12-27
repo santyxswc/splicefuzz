@@ -18,7 +18,7 @@ use splicefuzz_core::mutation::{MutationOp, apply_all};
 use splicefuzz_os::directory::Directory;
 
 use crate::error::StoreError;
-use crate::layout::{FORMAT, FORMAT_START, SavedInput, StoredFile, own_name};
+use crate::layout::{FORMAT, FORMAT_START, MAX_EARLIER, SavedInput, StoredFile, own_name};
 
 /// @brief How large the files of an output directory can be.
 ///
@@ -194,6 +194,30 @@ impl OutputDirectory {
         let mut bytes = Vec::new();
         self.read(StoredFile::Diagnostics(input), maximum, &mut bytes)?;
         Ok(bytes)
+    }
+
+    /// @brief Reads the inputs that the same process had run before a finding.
+    ///
+    /// @param input The finding.
+    ///
+    /// @return They, the oldest one first. None, except for
+    /// [`SavedInput::NotReproduced`].
+    ///
+    /// @retval `Err(_)` The same as [`OutputDirectory::input`], except that a file
+    /// that is missing only ends the list.
+    pub fn earlier(&self, input: SavedInput) -> Result<Vec<Vec<u8>>, StoreError> {
+        let mut inputs = Vec::new();
+        for distance in 1..=MAX_EARLIER {
+            let mut bytes = Vec::new();
+            let maximum = self.limits.max_input_len.into();
+            match self.read(StoredFile::Before(input, distance), maximum, &mut bytes) {
+                Ok(()) => inputs.push(bytes),
+                Err(error) if error.is_missing() => break,
+                Err(error) => return Err(error),
+            }
+        }
+        inputs.reverse();
+        Ok(inputs)
     }
 
     /// @brief Reads where an input comes from.

@@ -144,6 +144,7 @@ fn a_very_long_chain_is_followed_without_recursion() {
             input: b"Jello",
             lineage: &set_first(last, b'J'),
             diagnostics: b"",
+            earlier: &[],
         })
         .unwrap();
     let rebuilt = campaign.output().rebuild(saved).unwrap();
@@ -286,6 +287,7 @@ fn a_seed_that_is_a_finding_is_compared_with_its_entry() {
             input: b"hello",
             lineage: &unchanged(0),
             diagnostics: b"",
+            earlier: &[],
         })
         .unwrap();
     let rebuilt = campaign.output().rebuild(saved).unwrap();

@@ -44,7 +44,7 @@ fn the_name_of_a_seed_is_always_escaped() {
             assert_eq!(parse(&text)["warnings"][0], warning);
         }
         harmless(&fs::read(place.out.join("events.jsonl")).unwrap());
-        assert_eq!(place.events()[1]["name"], format!("{SHOWN}2"));
+        assert_eq!(place.events()[2]["name"], format!("{SHOWN}2"));
         let seeds = fs::read(place.out.join("splicefuzz/seeds")).unwrap();
         harmless(&seeds);
         assert!(String::from_utf8(seeds).unwrap().contains(SHOWN));

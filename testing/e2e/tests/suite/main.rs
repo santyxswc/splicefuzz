@@ -13,6 +13,7 @@ mod coverage;
 mod crashes;
 mod descendants;
 mod environment;
+mod executors;
 mod facade;
 mod failures;
 mod hostile_map;

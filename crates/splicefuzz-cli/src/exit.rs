@@ -50,11 +50,12 @@ pub const HELP: &str = "\
 Exit codes:
   0  The command finished. For repro, showmap and fuzz: the target always
      ended by itself, with any exit code, and that is not a finding
-  1  There is a finding: the target crashed or did not end in time
+  1  There is a finding: the target crashed or did not end in time. For fuzz,
+     also if a new process did not do it again
   2  The arguments, the input, the seeds or the output directory were refused
   3  The target is missing or cannot be executed; for showmap, and for fuzz
-     without --blind, it was not built with splicefuzz cc or its coverage
-     cannot be read
+     without --blind, it was not built with splicefuzz cc, its coverage
+     cannot be read or it cannot do what --executor needs
   4  The system failed or a file could not be written; for repro, the verdict
      cannot be trusted: the target completed and left a sanitizer report; for
      lineage, the output directory contradicts itself";

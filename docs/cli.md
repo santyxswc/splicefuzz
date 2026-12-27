@@ -10,7 +10,9 @@ splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
-                [--quiet] [--timeout 1s] [--max-len 1MiB] [--env NAME=VALUE]...
+                [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
+                [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
+                [--env NAME=VALUE]...
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz showmap <INPUT> [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
@@ -31,10 +33,10 @@ splicefuzz doctor [--format text|json]
 | Code | Meaning |
 | --- | --- |
 | 0 | The command finished. For `repro`, `showmap` and `fuzz`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
-| 1 | `repro`, `showmap` or `fuzz` has a finding: the target crashed or did not end in time |
+| 1 | `repro`, `showmap` or `fuzz` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again |
 | 2 | The arguments, the input, the seeds or the output directory were refused |
-| 3 | The target is missing or cannot be executed. For `showmap`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason |
-| 4 | The system failed, or the output or a file of the campaign could not be written. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
+| 3 | The target is missing or cannot be executed. For `showmap`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
@@ -160,7 +162,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 
 ## `splicefuzz fuzz`
 
-`-i`, or `--input`, is a directory with the seeds. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or time out is saved as a finding and not mutated. If all of them do, the command ends with the code 2, and they stay in the output directory.
+`-i`, or `--input`, is a directory with the seeds. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or hang is saved as a finding and not mutated. One that ends, but later than its deadline, is not mutated either. If none is left, the command ends with the code 2, and they stay in the output directory.
 
 `-o`, or `--output`, is the directory for the results. It must not exist, or be empty. What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
 
@@ -171,25 +173,28 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--seed N` | from the system | The seed of every random decision: a number of 64 bits, in decimal, or in hexadecimal after `0x` |
 | `--budget BUDGET` | none | When the campaign ends by itself: after a number of executions, as `1000000x`, or after a time, as `90s`, `30m` or `2h`. The runs of the seeds count. Without it, the campaign runs until it is interrupted |
 | `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, and the progress is reported every 1000 executions |
-| `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout or a crash with a given signal. The others are counted |
+| `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout, a crash with a given signal, or a crash with a given signal that a new process did not repeat. The others are counted |
+| `--executor EXECUTOR` | `auto` | [How an input is run](#how-an-input-is-run): `forkexec`, `forkserver`, `persistent`, or `auto` |
+| `--iterations N` | `1000` | With `persistent`, how many inputs one process runs before another one takes its place |
 | `--max-edges N` | `1048576` | The most edges that the target may have. The map has a byte for each edge that the target really has, so the option costs nothing by itself. It is a limit for what a hostile target can ask for: reading a map of the default maximum takes about 0.1 ms, which is a small part of starting a process |
 | `--blind` | off | Does not look at the coverage. The target can be any program |
 | `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It changes nothing with `--blind` |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
-| `--timeout TIME` | `1s` | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds |
+| `--timeout TIME` | from the seeds | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds. [Below](#deadlines) is what happens without it |
+| `--hang-timeout TIME` | 3 times the deadline, at least `1s` | How long an input that was running at its deadline may take in a new process. If it does not end either, it is a hang. It cannot be shorter than the deadline |
 | `--max-len SIZE` | `1MiB` | No longer input is made, and no longer seed is used. A whole number followed by `KiB` or `MiB`, or alone for bytes, up to `256MiB` |
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
-**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution times out. The line `repeat` of the summary has the options for it, or says which execution timed out first. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
+**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution reaches its deadline. The line `repeat` of the summary has the options for it, with the executor that ran, or says which execution reached its deadline first. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
 
-**Coverage.** Before the campaign, the target is started once to ask how many edges it has. It ends before its `main`, but the constructors of its libraries run. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs. The [protocol](protocol.md) says what the target and the fuzzer share.
+**Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs. The [protocol](protocol.md) says what the target and the fuzzer share.
 
 There is one warning if the target loaded an instrumented library after its start, with `dlopen`, because its edges are not told apart, and one if it has more instrumented modules than the runtime has room for.
 
 **Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
 
-**Processes.** After each execution, everything that the target left running is ended, also if it changed its session. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
+**Processes.** After each execution, everything that the target left running is ended, also if it changed its session. With `persistent` that is done when a process ends and every 100 inputs. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
 
 **Core dumps** are always suppressed, unlike in `repro`: a fuzzer can make a target crash thousands of times.
 
@@ -198,6 +203,32 @@ There is one warning if the target loaded an instrumented library after its star
 **Environment.** As in `repro`, the target only gets the variables of `--env` and the options of the sanitizers. The variables are written in the output directory, in `splicefuzz/parameters`, so do not give a secret to the target that others may not find there.
 
 **What is printed.** The summary goes to the standard output. The progress, at most once per second without `--deterministic`, and the warnings go to the standard error. At most 10 seeds that are not used have a warning of their own, and the log names them all. Nothing that the target writes is printed. The names of files are escaped, as in `repro`.
+
+### How an input is run
+
+| Executor | What it does | Which targets |
+| --- | --- | --- |
+| `forkexec` | A new process for each input | All of them. The only one with `--blind` |
+| `forkserver` | The target is started once, and makes a copy of itself for each input, just before its `main` | What was compiled with `splicefuzz cc` |
+| `persistent` | One copy runs many inputs, one after the other | A harness of libFuzzer with the [driver](#a-harness-for-libfuzzer) |
+
+`auto` is `persistent` for a harness, `forkserver` for any other target, and `forkexec` with `--blind`. The first line on the standard error, the log, the summary and `splicefuzz/parameters` say which one it was. [Their speed](architecture.md#the-executors-of-a-campaign) was measured: on the target of the roadblocks, a forkserver runs more than twice as many inputs per second as new processes do.
+
+An executor that the target cannot use is refused before anything is created. With the code 2, that is `--blind` with another one than `forkexec`. With the code 3, that is `persistent` without a driver, and both of the fast ones for a target that does not answer as a forkserver, for example because it was compiled with an older `splicefuzz cc`. The message says what to do.
+
+**A crash has to happen again in a new process.** With `forkserver` and `persistent` a process of the target says how an input ended, and with `persistent` an input can crash because of the ones before it. So each crash and each timeout is run once more in a new process. If it crashes there too, it is a finding, with the report of that process. If not, it goes to [`not-reproduced/`](output-directory.md), with up to 8 inputs that the same process had run before. The exit code is 1 in both cases.
+
+If a harness keeps something in its memory between inputs, `persistent` gives results that depend on it. **`--iterations 1`** gives each input a process of its own. To see whether a harness has such state, [compare](reproducibility.md#with-each-executor) a campaign with it and one without.
+
+**If the target stops working**, for example because an input made it kill its own parent, it is started again, and a new process runs the input that it had. The summary warns. If it cannot be started 3 times in a row, the campaign ends with the code 4, and what was saved stays.
+
+`persistent` ends a process without its destructors and its `atexit` handlers, so a bug in them is only found with the other two. LeakSanitizer is off with every executor.
+
+### Deadlines
+
+Without `--timeout`, the deadline is 1 s while the seeds are run for the first time and calibrated. Then it is 10 times the longest of those runs, rounded up to 10 ms, and at least 100 ms and at most 1 s. The log has the measured time and the deadline, and the summary has the deadline. It depends on how busy the machine is, so **with `--deterministic` it is not measured, and stays at 1 s**.
+
+An input that is still running at the deadline is run once more, in a new process, with the time of `--hang-timeout`. If it ends, it was slow. It is counted, and not saved or mutated. If not, it is a hang, and it goes to `hangs/`.
 
 ### Example
 
@@ -213,9 +244,9 @@ The program is [`testing/programs/planted-overflow.c`](../testing/programs/plant
 The standard error:
 
 ```text
-started    --seed 7, 1 seed in the queue
-progress   1000 executions in 10.7 s (92 per second), 4 findings saved, 311 more not saved
-progress   2000 executions in 21.1 s (94 per second), 4 findings saved, 626 more not saved
+started    --seed 7, 1 seed in the queue, forkexec executor
+progress   1000 executions in 4.2 s (234 per second), 4 findings saved, 311 more not saved
+progress   2000 executions in 8.4 s (236 per second), 4 findings saved, 626 more not saved
 splicefuzz: warning: the seed old is not used: it is not a regular file
 ```
 
@@ -224,10 +255,11 @@ The standard output, from a build without optimizations. The exit code is 1.
 ```text
 seed       7
 ended      the budget is spent
-ran        2000 executions in 21.1 s (94 per second)
+ran        2000 executions in 8.4 s (236 per second)
 findings   4 findings saved, 626 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 626 over the limit
-repeat     --seed 7 --budget 2000x
+executor   forkexec, with a deadline of 1000 ms
+repeat     --seed 7 --budget 2000x --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
 output     target/campaign
@@ -254,8 +286,11 @@ The same campaign with `--format json`, in another output directory:
   "schema": "splicefuzz.fuzz/1",
   "seed": "7",
   "deterministic": true,
+  "executor": "forkexec",
+  "iterations": null,
+  "timeout_us": 1000000,
   "executions": 2000,
-  "elapsed_us": 20024344,
+  "elapsed_us": 8570600,
   "stop": "budget_spent",
   "first_timeout": null,
   "findings": [
@@ -268,6 +303,9 @@ The same campaign with `--format json`, in another output directory:
       "over_limit": 626
     }
   ],
+  "slow": 0,
+  "confirmations": 0,
+  "suspicious": 0,
   "target": "/work/target/planted-overflow",
   "output": "target/again",
   "seeds": {
@@ -287,9 +325,11 @@ The same campaign with `--format json`, in another output directory:
 ```
 
 - `seed` is a string, because many readers of JSON round a number of 64 bits.
+- `executor` is `forkexec`, `forkserver` or `persistent`. `iterations` is the most inputs of one process, or `null` if each input had its own. `timeout_us` is the deadline at the end of the campaign.
+- `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
 - `stop` is `budget_spent` or `stop_requested`.
-- `first_timeout` is the number of the first execution that timed out, counted from 1, or `null`. From it on, the campaign may not repeat.
-- `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, and then `timed_out`, which has no `signal`. `signal_name` is `null` for a signal without a name.
+- `first_timeout` is the number of the first execution that was running at its deadline, counted from 1, or `null`. It can have been slow or a hang. From it on, the campaign may not repeat.
+- `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, then `timed_out`, which has no `signal`, and then `not_reproduced`, by the signal of the process that died. `signal_name` is `null` for a signal without a name.
 - With coverage, there is an object `guards` with `announced` (the edges of the target), `late` (those of libraries that came after the start) and `all_placed` (whether every guard has a position), an object `coverage` with `entries`, `map_len`, `positions` (those that were seen), `unstable` and `stability_permille`, and each object of `findings` has `known_trace`, the findings that reached nothing new. With `--blind`, all of them are left out.
 - `incomplete_sweeps` counts the executions after which some process of the target could not be ended at once. `cleanup_complete` is `false` if that was still so after the last one.
 - `log.complete` is `false` if the log could not be written up to the end. The exit code is then 4.

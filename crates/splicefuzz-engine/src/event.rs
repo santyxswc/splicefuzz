@@ -47,12 +47,16 @@ pub enum Event {
         entry: EntryId,
         /// @brief How it ended. If it is a finding, the entry is not mutated.
         verdict: Verdict,
+        /// @brief Whether it had not ended at the deadline, but did within a
+        /// longer one. Then it is not mutated either.
+        slow: bool,
     },
-    /// @brief The first timeout. It is emitted at most once.
+    /// @brief The first time that a deadline passed, also if the input ended
+    /// within a longer one. It is emitted at most once.
     ///
     /// @see [`Reproducibility`](crate::Reproducibility)
     ReproducibilityLost {
-        /// @brief The number of the execution that timed out.
+        /// @brief The number of the execution whose deadline passed.
         execution: u64,
     },
     /// @brief A finding was saved. Those that are dropped are only counted.
@@ -83,6 +87,15 @@ pub enum Event {
     /// @brief An entry was run several times: a seed that completed, or a new
     /// entry. Without coverage there is none.
     Calibrated(Calibration),
+    /// @brief Every seed was run, and the deadline of an execution was taken from
+    /// them. It is emitted at most once, before the first input that is not a
+    /// seed, and only with [`Deadline::Calibrated`](crate::Deadline::Calibrated).
+    DeadlineChosen {
+        /// @brief The longest run of a seed that completed.
+        slowest: Duration,
+        /// @brief The deadline from now on.
+        timeout: Duration,
+    },
     /// @brief The state of the campaign, at the pace of
     /// [`CampaignConfig::progress`].
     Progress {
@@ -90,6 +103,9 @@ pub enum Event {
         executions: u64,
         /// @brief The findings of each kind that was seen.
         findings: BTreeMap<FindingKind, FindingCounts>,
+        /// @brief Executions that did not end at the deadline, and did within a
+        /// longer one.
+        slow: u64,
         /// @brief What was reached. `None` if the executor reports no coverage.
         coverage: Option<Coverage>,
         /// @brief What the clock says. It is an observation, and it differs when
@@ -133,6 +149,9 @@ pub enum CalibrationOutcome {
     /// unstable in what matters most: the same input completes and does not.
     /// The run was treated as any other finding.
     Finding(FindingKind),
+    /// @brief A run did not end at the deadline, and did within a longer one. It
+    /// was the last one, because each of the others could wait as long.
+    Slow,
     /// @brief The campaign ended before the last run.
     Unfinished,
 }

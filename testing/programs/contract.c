@@ -26,6 +26,11 @@
  *          97. The codes from 90 to 96 mean that the program could not do its
  *          part. The same table is in testing/contract/src/table.rs, with what
  *          an executor has to say about each row.
+ *
+ *          With HARNESS it is a harness for libFuzzer that does the same. The
+ *          function returns for an input that ends with 0, so the process goes on.
+ *          Only a process that leaves a child exits, because then nobody has to
+ *          look for the child of a process that is alive.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.2.0
@@ -37,6 +42,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -47,26 +53,6 @@ enum { BLOCK = 4096 };
 
 /* Pages that are not used cost nothing. */
 static unsigned char input[1 << 24];
-
-/**
- * @brief Reads the whole input.
- * @param[in] file Descriptor of the input.
- * @return Its length.
- */
-static size_t read_input(int file) {
-    size_t length = 0;
-    ssize_t count;
-    while ((count = read(file, input + length, sizeof input - length)) > 0) {
-        length += (size_t)count;
-    }
-    if (count < 0) {
-        _exit(NO_INPUT);
-    }
-    if (length == sizeof input) {
-        _exit(TOO_LONG);
-    }
-    return length;
-}
 
 /**
  * @brief Writes to standard error, whatever happens to it.
@@ -195,13 +181,13 @@ static int descend(unsigned char how, unsigned char end) {
     return 0;
 }
 
-int main(int argc, char **argv) {
-    const char *path = argc > 2 ? argv[2] : "/proc/self/fd/0";
-    int file = argc > 2 ? open(path, O_RDONLY) : STDIN_FILENO;
-    if (file < 0) {
-        return NO_INPUT;
-    }
-    size_t length = read_input(file);
+/**
+ * @brief Does what the input says.
+ * @param[in] length Length of the input.
+ * @param[in] path   Path of its file.
+ * @return The exit code.
+ */
+static int behave(size_t length, const char *path) {
     if (length == 0) {
         return checksum(length);
     }
@@ -239,3 +225,57 @@ int main(int argc, char **argv) {
         return UNKNOWN;
     }
 }
+
+#ifdef HARNESS
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    if (size >= sizeof input) {
+        _exit(TOO_LONG);
+    }
+    memcpy(input, data, size);
+    if (size > 0 && input[0] == 'M') {
+        /* There is no file with it, only the bytes that were given. */
+        memset((void *)(uintptr_t)data, 'x', size);
+        return 0;
+    }
+    int code = behave(size, "/proc/self/fd/0");
+    if (code != 0 || (size > 0 && input[0] == 'D')) {
+        exit(code);
+    }
+    return 0;
+}
+
+#else
+
+/**
+ * @brief Reads the whole input.
+ * @param[in] file Descriptor of the input.
+ * @return Its length.
+ */
+static size_t read_input(int file) {
+    size_t length = 0;
+    ssize_t count;
+    while ((count = read(file, input + length, sizeof input - length)) > 0) {
+        length += (size_t)count;
+    }
+    if (count < 0) {
+        _exit(NO_INPUT);
+    }
+    if (length == sizeof input) {
+        _exit(TOO_LONG);
+    }
+    return length;
+}
+
+int main(int argc, char **argv) {
+    const char *path = argc > 2 ? argv[2] : "/proc/self/fd/0";
+    int file = argc > 2 ? open(path, O_RDONLY) : STDIN_FILENO;
+    if (file < 0) {
+        return NO_INPUT;
+    }
+    return behave(read_input(file), path);
+}
+
+#endif

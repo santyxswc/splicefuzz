@@ -19,7 +19,8 @@
 //!
 //! With coverage the campaign asks first whether the execution reached something
 //! new for its ending. One that did not is only counted here, and the rule above
-//! is for the others.
+//! is for the others. A crash that was not reproduced has no trace of its own, so
+//! it is not asked about.
 //!
 //! It counts too much, because different inputs that reach one bug are
 //! different findings. It also counts too little, because two bugs with the
@@ -27,7 +28,8 @@
 //! the task of the triage, planned for a later version.
 //!
 //! The memory is bounded: a bucket keeps a copy of what it recorded, and there
-//! are at most 65 buckets, one for each signal and one for timeouts.
+//! are at most 129 buckets: one for each signal, one for timeouts, and one for
+//! each signal of a crash that was not reproduced.
 
 #[cfg(test)]
 mod tests;

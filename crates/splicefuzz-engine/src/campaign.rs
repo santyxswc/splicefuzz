@@ -18,7 +18,6 @@ use core::mem;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 
-use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::{Classified, LengthMismatch, Novelty, Positions, Raw, Trace};
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_core::mutation::MutationOp;
@@ -26,12 +25,13 @@ use splicefuzz_core::rng::Streams;
 
 use crate::policy::FindingPolicy;
 use crate::{
-    Clock, Corpus, Ending, Event, EventSink, Executor, Feedback, Finding, FindingKind, FindingSink,
-    Mutator, Origin, PositionCounts, Scheduler, StopSignal,
+    Clock, Corpus, Ending, Event, EventSink, Evidence, Execution, Executor, Feedback, Finding,
+    FindingKind, FindingSink, Mutator, Origin, PositionCounts, Scheduler, Standing, StopSignal,
 };
 
 pub use config::{
-    Budget, CampaignConfig, Coverage, ProgressInterval, Reproducibility, StopReason, Summary,
+    Budget, CampaignConfig, Coverage, Deadline, DeadlineRule, ProgressInterval, Reproducibility,
+    StopReason, Summary,
 };
 pub use error::CampaignError;
 
@@ -95,10 +95,15 @@ pub type PortsError<X, C, F> =
 /// This counts too much, as different inputs can reach one bug, and too little,
 /// as two bugs that end with the same signal share a limit.
 ///
+/// **What the executor doubts** is not lost. A crash that it could not reproduce
+/// is a finding of its own kind, [`FindingKind::NotReproduced`], and the input is
+/// treated as the new process says. An input that is only slow is counted, and it
+/// is no finding and no entry. See [`Standing`].
+///
 /// **What repeats.** The random decisions come from [`Streams`]: the scheduler
 /// has the stream `selection` and the mutator has `mutation`. The clock is read
 /// for the times in the events, and it decides something only if the budget or
-/// the progress is a duration. So with [`CampaignConfig::is_deterministic`], a
+/// the progress is a duration, or the deadline comes from the seeds. So with [`CampaignConfig::is_deterministic`], a
 /// target that depends only on its input, and no request to stop, two campaigns
 /// with the same configuration and corpus save the same entries and findings in
 /// the same order, and emit the same events apart from the times. A timeout is the
@@ -168,6 +173,8 @@ where
         config,
         policy: FindingPolicy::new(config.max_findings_per_kind),
         executions: 0,
+        slow: 0,
+        slowest: None,
         reproducibility: Reproducibility::Kept,
         last_progress: Duration::ZERO,
         input: Vec::new(),
@@ -181,6 +188,7 @@ where
     let summary = Summary {
         executions: run.executions,
         findings: run.policy.counts(),
+        slow: run.slow,
         stop,
         reproducibility: run.reproducibility,
         coverage: run.coverage(),
@@ -200,6 +208,10 @@ struct Run<'a, X, C, F, B, S, M, V, K, T> {
     policy: FindingPolicy,
     /// @brief Executions that took place.
     executions: u64,
+    /// @brief Those that did not end at the deadline, and did later.
+    slow: u64,
+    /// @brief The longest run that completed. It is only looked at after the seeds.
+    slowest: Option<Duration>,
     /// @brief Whether there was a timeout.
     reproducibility: Reproducibility,
     /// @brief When the last progress event was emitted. It stays at zero if the
@@ -219,6 +231,17 @@ struct Run<'a, X, C, F, B, S, M, V, K, T> {
     first: Trace<Classified>,
     /// @brief The positions that changed since then.
     changed: Positions,
+}
+
+/// @brief What is left to do after an execution was looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looked {
+    /// @brief It completed, and what it reached can be judged.
+    Completed,
+    /// @brief It completed, but not at the deadline. Its input is forgotten.
+    Slow,
+    /// @brief It is a finding, which was dealt with.
+    Finding(FindingKind),
 }
 
 /// @brief Gives a trace without positions.
@@ -255,15 +278,19 @@ where
                 return Ok(reason);
             }
             self.load(entry)?;
-            let verdict = self.execute()?;
-            self.ports.events.emit(&Event::SeedRun { entry, verdict });
-            if let Some(kind) = FindingKind::of(verdict) {
-                // Not `Lineage::Seed`, which only an entry has: the finding is
-                // another input, equal to the entry.
-                self.finding(kind, Origin::Seed { entry }, || Lineage::Derived {
-                    parent: entry,
-                    ops: Vec::new(),
-                })?;
+            let execution = self.execute()?;
+            self.ports.events.emit(&Event::SeedRun {
+                entry,
+                verdict: execution.verdict,
+                slow: execution.standing == Standing::Slow,
+            });
+            // Not `Lineage::Seed`, which only an entry has: a finding is another
+            // input, equal to the entry.
+            let lineage = || Lineage::Derived {
+                parent: entry,
+                ops: Vec::new(),
+            };
+            if self.look(execution, Origin::Seed { entry }, lineage)? != Looked::Completed {
                 self.report_progress();
                 continue;
             }
@@ -278,6 +305,7 @@ where
         let Some(mut count) = NonZeroUsize::new(parents.len()) else {
             return Err(CampaignError::NoUsableSeed { seeds: entries });
         };
+        self.choose_deadline();
 
         let Streams {
             mut selection,
@@ -301,16 +329,16 @@ where
             self.ports
                 .mutator
                 .mutate(&mut self.input, &mut mutation, &mut ops);
-            let verdict = self.execute()?;
-            if let Some(kind) = FindingKind::of(verdict) {
-                let origin = Origin::Derived {
-                    parent,
-                    operations: ops.len(),
-                };
-                self.finding(kind, origin, || Lineage::Derived {
-                    parent,
-                    ops: ops.clone(),
-                })?;
+            let execution = self.execute()?;
+            let origin = Origin::Derived {
+                parent,
+                operations: ops.len(),
+            };
+            let lineage = || Lineage::Derived {
+                parent,
+                ops: ops.clone(),
+            };
+            if self.look(execution, origin, lineage)? != Looked::Completed {
                 self.report_progress();
                 continue;
             }
@@ -328,6 +356,20 @@ where
                 return Ok(reason);
             }
         }
+    }
+
+    /// @brief Gives the executor the deadline that follows from the seeds, if it
+    /// is to come from them.
+    fn choose_deadline(&mut self) {
+        let (Deadline::Calibrated(rule), Some(slowest)) = (self.config.deadline, self.slowest)
+        else {
+            return;
+        };
+        let timeout = rule.deadline(slowest);
+        self.ports.executor.set_timeout(timeout);
+        self.ports
+            .events
+            .emit(&Event::DeadlineChosen { slowest, timeout });
     }
 
     /// @brief Adds the working buffer to the corpus.
@@ -418,7 +460,7 @@ where
 
     /// @brief Runs the target on the working buffer and counts the execution.
     ///
-    /// @return How it ended.
+    /// @return What the executor says.
     ///
     /// @retval `Err(CampaignError::Executor)` It did not take place, and is not
     /// counted.
@@ -427,17 +469,15 @@ where
     /// map.
     ///
     /// @post What it reached is in `last`.
-    fn execute(&mut self) -> Result<Verdict, PortsError<X, C, F>> {
+    fn execute(&mut self) -> Result<Execution, PortsError<X, C, F>> {
         let execution = self.executions.saturating_add(1);
         // The executor of a wrong length must not find what the last one left.
         self.raw = mem::replace(&mut self.last, no_trace()).recycle();
-        // How long it took is not looked at: it would be a decision by time.
-        let verdict = self
+        let ended = self
             .ports
             .executor
             .run(&self.input, &mut self.raw)
-            .map_err(|source| CampaignError::Executor { execution, source })?
-            .verdict;
+            .map_err(|source| CampaignError::Executor { execution, source })?;
         self.executions = execution;
         let found = self.raw.len();
         if found != self.map_len {
@@ -448,7 +488,61 @@ where
             });
         }
         self.last = mem::take(&mut self.raw).classify(&self.config.buckets);
-        Ok(verdict)
+        // How long it took decides nothing but the deadline, and only if the
+        // configuration says so.
+        if ended.standing != Standing::Slow && !ended.verdict.is_finding() {
+            self.slowest = self.slowest.max(Some(ended.elapsed));
+        }
+        Ok(ended)
+    }
+
+    /// @brief Looks at how the last execution ended, and deals with what is a
+    /// finding.
+    ///
+    /// @param execution What the executor said.
+    ///
+    /// @param origin Where the input comes from.
+    ///
+    /// @param lineage Gives the same with all its operations. It is called only
+    /// if something is saved, because it allocates.
+    ///
+    /// @return What is left to do.
+    ///
+    /// @retval `Err(_)` The errors of [`Run::finding`].
+    fn look(
+        &mut self,
+        execution: Execution,
+        origin: Origin,
+        lineage: impl Fn() -> Lineage,
+    ) -> Result<Looked, PortsError<X, C, F>> {
+        let Execution {
+            verdict, standing, ..
+        } = execution;
+        let kind = FindingKind::of(verdict);
+        let slow = standing == Standing::Slow;
+        if slow {
+            self.slow = self.slow.saturating_add(1);
+        }
+        if (slow || kind == Some(FindingKind::TimedOut))
+            && self.reproducibility == Reproducibility::Kept
+        {
+            let execution = self.executions;
+            self.reproducibility = Reproducibility::Lost { execution };
+            self.ports
+                .events
+                .emit(&Event::ReproducibilityLost { execution });
+        }
+        if let Standing::NotReproduced { signal } = standing {
+            self.finding(FindingKind::NotReproduced { signal }, origin, &lineage)?;
+        }
+        match kind {
+            Some(kind) => {
+                self.finding(kind, origin, &lineage)?;
+                Ok(Looked::Finding(kind))
+            }
+            None if slow => Ok(Looked::Slow),
+            None => Ok(Looked::Completed),
+        }
     }
 
     /// @brief Asks how new the last execution is.
@@ -486,12 +580,11 @@ where
 
     /// @brief Deals with an execution that is a finding: the last one.
     ///
-    /// @param kind How it ended.
+    /// @param kind The kind of the finding.
     ///
     /// @param origin Where the input comes from.
     ///
-    /// @param lineage Gives the same with all its operations. It is called only
-    /// if the finding is saved, because it allocates.
+    /// @param lineage Gives the same with all its operations.
     ///
     /// @return Nothing.
     ///
@@ -502,22 +595,29 @@ where
         &mut self,
         kind: FindingKind,
         origin: Origin,
-        lineage: impl FnOnce() -> Lineage,
+        lineage: &impl Fn() -> Lineage,
     ) -> Result<(), PortsError<X, C, F>> {
         let execution = self.executions;
-        if kind == FindingKind::TimedOut && self.reproducibility == Reproducibility::Kept {
-            self.reproducibility = Reproducibility::Lost { execution };
-            self.ports
-                .events
-                .emit(&Event::ReproducibilityLost { execution });
-        }
-        if self.map_len != 0 && !self.judge(kind.into())?.is_new() {
+        let ending = Ending::of(kind).filter(|_| self.map_len != 0);
+        if let Some(ending) = ending
+            && !self.judge(ending)?.is_new()
+        {
             self.policy.drop_known(kind);
             return Ok(());
         }
         if !self.policy.admit(kind, &self.input) {
             return Ok(());
         }
+        let Evidence {
+            diagnostics,
+            earlier,
+        } = match kind {
+            FindingKind::NotReproduced { .. } => self.ports.executor.evidence(),
+            FindingKind::Crashed { .. } | FindingKind::TimedOut => Evidence {
+                diagnostics: self.ports.executor.diagnostics(),
+                earlier: &[],
+            },
+        };
         self.ports
             .findings
             .record(&Finding {
@@ -525,7 +625,8 @@ where
                 execution,
                 input: &self.input,
                 lineage: &lineage(),
-                diagnostics: self.ports.executor.diagnostics(),
+                diagnostics,
+                earlier,
             })
             .map_err(|source| CampaignError::Findings { execution, source })?;
         self.ports.events.emit(&Event::FindingRecorded {
@@ -557,6 +658,7 @@ where
         self.ports.events.emit(&Event::Progress {
             executions: self.executions,
             findings: self.policy.counts(),
+            slow: self.slow,
             coverage: self.coverage(),
             elapsed,
         });

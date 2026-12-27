@@ -26,8 +26,9 @@ use splicefuzz_core::lineage::EntryId;
 pub enum CampaignError<X, C, F> {
     /// @brief The corpus has no entries.
     NoSeeds,
-    /// @brief Every seed crashed or timed out, so there is nothing to mutate.
-    /// They were given to the sink of findings.
+    /// @brief Every seed crashed or did not end at its deadline, so there is
+    /// nothing to mutate. The crashes and the timeouts were given to the sink of
+    /// findings. A seed that is only slow was not.
     NoUsableSeed {
         /// @brief How many seeds there are.
         seeds: u32,

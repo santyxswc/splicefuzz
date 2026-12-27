@@ -16,8 +16,8 @@
 //! What they do not say, because it cannot be seen through both implementations:
 //!
 //! * [`Finding::execution`] is kept by the one in memory and not by the store.
-//! * The order between findings of different kinds. The store counts crashes and
-//!   hangs apart, so the order is checked within each group.
+//! * The order between findings of different kinds. The store counts the
+//!   crashes, the hangs and what was not reproduced apart, so the order is checked within each group.
 //! * What a corpus does with an entry that does not exist, which the campaign
 //!   never asks for.
 
@@ -37,13 +37,32 @@ pub struct Seen {
     pub lineage: Lineage,
     /// @brief What the target wrote.
     pub diagnostics: Vec<u8>,
+    /// @brief What the process that crashed had run before.
+    pub earlier: Vec<Vec<u8>>,
+}
+
+impl Seen {
+    /// @brief Tells to which group a finding belongs. Each one has an order of its
+    /// own.
+    ///
+    /// @return 0 for a crash, 1 for a timeout, and 2 for a crash that was not
+    /// reproduced.
+    #[must_use]
+    pub const fn group(&self) -> u8 {
+        match self.kind {
+            FindingKind::Crashed { .. } => 0,
+            FindingKind::TimedOut => 1,
+            FindingKind::NotReproduced { .. } => 2,
+        }
+    }
 }
 
 /// @brief A sink of findings that a test can look into.
 pub trait Inspect: FindingSink {
     /// @brief Lists what was recorded.
     ///
-    /// @return The crashes in their order, and then the timeouts in theirs.
+    /// @return The crashes in their order, then the timeouts in theirs, and then
+    /// the crashes that were not reproduced in theirs.
     fn seen(&self) -> Vec<Seen>;
 
     /// @brief Makes the next call fail, if it is for a finding of this kind.
@@ -161,6 +180,18 @@ fn samples() -> Vec<Seen> {
         input: input.to_vec(),
         lineage,
         diagnostics: diagnostics.to_vec(),
+        earlier: Vec::new(),
+    };
+    let doubted = |number, input: &[u8], earlier: &[&[u8]]| Seen {
+        earlier: earlier.iter().map(|input| input.to_vec()).collect(),
+        ..sample(
+            FindingKind::NotReproduced {
+                signal: Signal::new(number).expect("the signal exists"),
+            },
+            input,
+            derived(0, vec![flip]),
+            b"what the process wrote",
+        )
     };
     vec![
         // An entry that is a finding itself.
@@ -169,6 +200,10 @@ fn samples() -> Vec<Seen> {
         sample(crash(6), b"\xe1", derived(0, vec![flip]), b"\xff"),
         sample(crash(11), &[0; 5000], derived(1, vec![flip, flip]), b"x"),
         sample(FindingKind::TimedOut, b"a", derived(0, vec![]), b"slow"),
+        // The same input as a crash, with inputs before it: one that is empty,
+        // two that are equal, and a long one.
+        doubted(6, b"\xe1", &[b"", b"x", b"x", &[7; 5000]]),
+        doubted(11, b"", &[]),
     ]
 }
 
@@ -176,14 +211,11 @@ fn samples() -> Vec<Seen> {
 ///
 /// @param findings The findings, in the order of their executions.
 ///
-/// @return The crashes and then the timeouts.
+/// @return The groups one after the other.
 fn grouped(findings: &[Seen]) -> Vec<Seen> {
-    let (mut crashes, timeouts): (Vec<_>, Vec<_>) = findings
-        .iter()
-        .cloned()
-        .partition(|seen| seen.kind != FindingKind::TimedOut);
-    crashes.extend(timeouts);
-    crashes
+    let mut findings = findings.to_vec();
+    findings.sort_by_key(Seen::group);
+    findings
 }
 
 /// @brief Records a finding.
@@ -205,6 +237,7 @@ fn record<F: FindingSink>(sink: &mut F, index: usize, finding: &Seen) -> Result<
         input: &finding.input,
         lineage: &finding.lineage,
         diagnostics: &finding.diagnostics,
+        earlier: &finding.earlier,
     })
 }
 

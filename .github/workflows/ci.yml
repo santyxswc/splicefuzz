@@ -249,6 +249,28 @@ jobs:
           done
           echo "::error::no campaign found the crash"
           exit 1
+      # The campaigns above chose the forkserver by themselves. Here both ways to
+      # stay alive are asked for, so that none of them can be left out unseen. The
+      # other harness ends its own forkserver if an input says so, and this one
+      # only crashes.
+      - name: Fuzz a harness and a program that stay alive
+        env:
+          SPLICEFUZZ_CLANG: clang-14
+        run: |
+          target/release/splicefuzz cc -- -std=gnu17 -O2 -Wall -Wextra -Werror \
+            -fsanitize=fuzzer -I crates/splicefuzz-proto/runtime \
+            testing/programs/planted-harness.c -o "$RUNNER_TEMP/oldest/planted-harness"
+          cd "$RUNNER_TEMP/oldest"
+          fuzz() {
+            "$GITHUB_WORKSPACE/target/release/splicefuzz" fuzz -i "$1" -o "alive-$2" --seed 1 \
+              --max-len 8 --budget "$3" --deterministic --quiet --format json --executor "$2" \
+              -- "$4" > "$2.json" || test "$?" -eq 1
+            cat "$2.json"
+            jq --exit-status --arg executor "$2" --argjson runs "${3%x}" \
+              '.executor == $executor and .executions == $runs and .suspicious == 0' "$2.json"
+          }
+          fuzz seeds persistent 20000x ./planted-harness
+          fuzz seeds forkserver 5000x ./magic-bytes
 
   docs:
     name: Documentation

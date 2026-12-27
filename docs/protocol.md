@@ -6,8 +6,8 @@ This is version 2 of the protocol. Version 1, of splicefuzz 0.3.0, had only the 
 
 On the side of the fuzzer, there are two users:
 
-- `ForkExec` starts a process for each input, and uses only the shared memory. [`fuzz`](cli.md#splicefuzz-fuzz) and [`showmap`](cli.md#splicefuzz-showmap) use it.
-- `Session`, in [`splicefuzz-exec`](../crates/splicefuzz-exec), uses the channel. **`splicefuzz fuzz` does not use the forkserver yet**, and no other command does.
+- `ForkExec` starts a process for each input, and uses only the shared memory. [`showmap`](cli.md#splicefuzz-showmap) uses it, and [`fuzz`](cli.md#splicefuzz-fuzz) does to confirm a finding, or for every input if it is asked to.
+- `Session`, in [`splicefuzz-exec`](../crates/splicefuzz-exec), uses the channel. The executors `Forkserver` and `Persistent` of `fuzz` are built on it. No other command uses it.
 
 The one definition of every number here is the crate [`splicefuzz-proto`](../crates/splicefuzz-proto/src/layout.rs). `cargo xtask proto-header` writes the C header of the runtime from it, and CI fails if the two differ.
 
@@ -274,7 +274,7 @@ This file cannot have a seal against writing, because the fuzzer writes to it. S
 
 - **What the program reached before the forkserver started belongs to every input.** The forkserver takes those counts out of the map, and each child adds them again: a child for one input before it goes on, and a persistent child after it reads run. So an input has the same counts as in a new process, from the first input of a child on.
 - **A persistent child may write counts between reading run and writing done**, and at no other moment. In between the fuzzer takes the counts and leaves zeros. A thread of the harness that goes on after done breaks this rule, and its counts go to one input or the next.
-- Code that runs after the harness, such as a destructor or an `atexit` handler, runs for each input in the other modes and only once in a persistent child.
+- Code that runs after the harness, such as a destructor or an `atexit` handler, runs for each input in the other modes. In a persistent child it does not run: a child that is told to end does it with `_exit`. It only runs if the harness itself calls `exit`.
 - The header of the region is written once, at the start.
 
 ### Signals and descriptors
@@ -310,7 +310,7 @@ If a variable is there and what it names cannot be used, the runtime writes one 
 - The fuzzer never has a reference to the shared memory. It copies the bytes and looks at the copy.
 - Each number is checked before it is used, and a violation is a typed error of `splicefuzz-proto`, never a verdict about an input.
 - A target can lie. It can hide edges, invent them, or say that it has fewer guards than it has. The campaign then wastes time, and nothing else is at risk.
-- With the channel, a target can lie about its verdict too. The forkserver is a process of the target, so a target that took it over can say that an input was done, or that a child ended with a signal, when it did not. In a new process for each input the verdict comes from the kernel. A crash that comes from a session has to be repeated in a new process before it is believed, and a crash that the target hides is lost.
+- With the channel, a target can lie about its verdict too. The forkserver is a process of the target, so a target that took it over can say that an input was done, or that a child ended with a signal, when it did not. In a new process for each input the verdict comes from the kernel. `fuzz` believes a crash of a session only if a new process repeats it, and a crash that the target hides is lost.
 - A target cannot make the fuzzer wait beyond a deadline, send a signal to another process, or take an old answer for a new one.
 
 What the fuzzer finds in the shared memory:

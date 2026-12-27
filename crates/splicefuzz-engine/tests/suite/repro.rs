@@ -73,10 +73,7 @@ impl Executor for Fake {
     fn run(&mut self, input: &[u8], _trace: &mut Trace<Raw>) -> Result<Execution, Broken> {
         self.inputs.push(input.to_vec());
         let verdict = self.verdict.ok_or(Broken)?;
-        Ok(Execution {
-            verdict,
-            elapsed: ELAPSED,
-        })
+        Ok(Execution::firm(verdict, ELAPSED))
     }
 
     fn diagnostics(&self) -> &[u8] {

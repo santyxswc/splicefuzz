@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use splicefuzz::{
-    Coverage, FindingCounts, FindingKind, FuzzReport, LineageReport, Reproducibility, StopReason,
-    signal_name,
+    Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport, LineageReport, Reproducibility,
+    Signal, StopReason, signal_name,
 };
 
 use super::{bytes, path, tenths};
@@ -32,15 +32,18 @@ type Findings = BTreeMap<FindingKind, FindingCounts>;
 ///
 /// @param map_len How many positions the executor reports.
 ///
+/// @param executor How the inputs are run, if it is known.
+///
 /// @return The line, with its line feed.
-pub fn started(seed: u64, entries: u32, map_len: usize) -> String {
+pub fn started(seed: u64, entries: u32, map_len: usize, executor: Option<ExecutorKind>) -> String {
     let seeds = plural(entries.into(), "seed");
     let map = if map_len == 0 {
         String::new()
     } else {
         format!(", {map_len} positions in the map")
     };
-    format!("started    --seed {seed}, {seeds} in the queue{map}\n")
+    let executor = executor.map_or_else(String::new, |kind| format!(", {} executor", kind.name()));
+    format!("started    --seed {seed}, {seeds} in the queue{map}{executor}\n")
 }
 
 /// @brief Writes a line that says how a campaign is going.
@@ -137,13 +140,40 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     if let Some(coverage) = &summary.coverage {
         lines.push(format!("coverage   {}", reached(coverage)));
     }
-    let again = format!("--seed {} --budget {}x", report.seed, summary.executions);
+    if summary.slow > 0 {
+        lines.push(format!(
+            "slow       {} needed more than the deadline and ended, and {} not saved",
+            plural(summary.slow, "input"),
+            if summary.slow == 1 { "is" } else { "are" }
+        ));
+    }
+    let iterations = report
+        .iterations
+        .map_or_else(String::new, |most| format!(" --iterations {most}"));
+    let executor = format!("{}{iterations}", report.executor.name());
+    let confirmed = match report.confirmations {
+        0 => String::new(),
+        count => format!(
+            ", and {} run again in a new process",
+            plural(count, "input")
+        ),
+    };
+    lines.push(format!(
+        "executor   {}, with a deadline of {} ms{confirmed}",
+        report.executor.name(),
+        report.timeout.as_millis(),
+    ));
+    let again = format!(
+        "--seed {} --budget {}x --executor {executor}",
+        report.seed, summary.executions
+    );
     lines.push(match summary.reproducibility {
         // The program refuses a budget of zero.
         Reproducibility::Kept if summary.executions == 0 => "repeat     nothing was run".to_owned(),
         Reproducibility::Kept => format!("repeat     {again}"),
         Reproducibility::Lost { execution } => format!(
-            "repeat     {}: execution {execution} timed out, and what follows it may differ",
+            "repeat     {}: execution {execution} reached its deadline, and what follows it may \
+             differ",
             style.paint(Tone::Attention, "not exactly")
         ),
     });
@@ -193,15 +223,19 @@ pub fn lineage(report: &LineageReport) -> String {
 ///
 /// @return The words.
 fn ending(kind: FindingKind) -> String {
+    let name = |signal: Signal| {
+        let number = signal.number();
+        signal_name(signal).map_or_else(
+            || format!("signal {number}"),
+            |name| format!("{name} (signal {number})"),
+        )
+    };
     match kind {
-        FindingKind::Crashed { signal } => {
-            let number = signal.number();
-            signal_name(signal).map_or_else(
-                || format!("signal {number}"),
-                |name| format!("{name} (signal {number})"),
-            )
-        }
+        FindingKind::Crashed { signal } => name(signal),
         FindingKind::TimedOut => "timeout".to_owned(),
+        FindingKind::NotReproduced { signal } => {
+            format!("{}, not reproduced in a new process", name(signal))
+        }
     }
 }
 

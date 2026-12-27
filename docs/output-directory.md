@@ -6,7 +6,11 @@ This is the specification of the directory in which splicefuzz keeps what a camp
 <out>/
   queue/id:000000              an input that others are made from: the seeds, and what a campaign with coverage adds
   crashes/id:000000,sig:06     an input that made the target crash, with the number of the signal
-  hangs/id:000000              an input that timed out
+  hangs/id:000000              an input that timed out, also in a new process
+  not-reproduced/              crashes that a new process did not repeat
+    id:000000,sig:06           the input with which a process of the target died
+    id:000000,sig:06,before:01 the input that the same process had run just before it
+    id:000000,sig:06,before:02 the one before that, and so on
   events.jsonl                 what happened, as JSON Lines
   splicefuzz/                  what only splicefuzz reads
     format                     the version of this layout
@@ -15,17 +19,22 @@ This is the specification of the directory in which splicefuzz keeps what a camp
     lineage/queue/000000       where each input comes from
     lineage/crashes/000000
     lineage/hangs/000000
+    lineage/not-reproduced/000000
     diagnostics/crashes/000000 what the target wrote on its standard error
     diagnostics/hangs/000000
+    diagnostics/not-reproduced/000000
 ```
 
-The three directories at the top follow the layout of AFL, which other tools already read.
+The first three directories follow the layout of AFL, which other tools already read. `not-reproduced/` is ours. It is apart from `crashes/` so that whoever reads that one can rely on it: every input in it made a new process crash.
+
+**A crash that was not reproduced** comes from a target that stays alive ([`--executor`](cli.md#how-an-input-is-run)). A process of it died with an input, or was found dead after it, and a new process with the same input did not crash. The cause can be in what earlier inputs left in the memory of the process, so the last ones are there too. They are plain bytes in the order in which they can be given to the target again: the highest number first, then down to `before:01`, and then the input.
 
 ## Names
 
 - A number is decimal and has at least six digits, with zeros on the left. From 1000000 on it has more, without zeros. It fits in 32 bits.
-- The queue, the crashes and the hangs are counted apart, each from 0. The numbers of the queue have no gaps: the seeds come first, and each entry that is added has the next one. In the other two a number is missing if storing that finding failed.
+- The queue, the crashes, the hangs and the crashes that were not reproduced are counted apart, each from 0. The numbers of the queue have no gaps: the seeds come first, and each entry that is added has the next one. In the others a number is missing if storing that finding failed.
 - `sig:` is followed by the number of the signal, from 01 to 64, with two digits.
+- `before:` is followed by how many inputs earlier it was, from 01 to 64, with two digits. This version keeps up to 8.
 - An input has exactly one name. A reader refuses any other form, such as `id:0` or `id:000000,sig:6`.
 - No part of a name comes from the target or from the name of a seed, and none is a time.
 - A name that starts with `.splicefuzz-tmp-` is a file that is being written, or that a killed process left. Its contents mean nothing, and readers ignore it.
@@ -34,7 +43,7 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 ## Contents
 
-**Inputs** are the bytes that the target received, and nothing else.
+**Inputs** are the bytes that the target received, and nothing else. An earlier input of a crash that was not reproduced has no lineage and no diagnostics.
 
 **`splicefuzz/format`** is the line `splicefuzz-output 1`. It is the last file that is written when a campaign is created, after everything else is on the disk. A directory without it is not opened: the campaign was killed or failed before it started, and no file in it means anything. The number changes when a reader of version 1 could no longer read the directory correctly.
 
@@ -55,16 +64,19 @@ max-edges none
 buckets classic
 calibration-runs 5
 budget-executions 2000
+executor forkexec
+iterations none
 timeout-us 1000000
+hang-timeout-us default
 target target/planted-overflow
 argument @@
 ```
 
-`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
+`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. `executor` is the one that ran, also if `auto` chose it, and `iterations` is the most inputs of one process, or `none` if each input had its own. `timeout-us` is the deadline of an execution, or `calibrated` if it came from the seeds: the measured value is another one in each run, and is only in the log. `hang-timeout-us` is the one of `--hang-timeout`, or `default`. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
 
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number, so the records of an input form a **chain** that ends in a seed: a finding can come from entry 40, that one from entry 12, and that one from the seed 3. A reader refuses a record that names a later entry or the entry itself, a parent that is not there, and a finding that ends the chain itself. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
-**`splicefuzz/diagnostics/`** has the start of what the target wrote on its standard error, up to a limit that is 1 MiB by default. The target controls these bytes: they can have escape sequences for the terminal.
+**`splicefuzz/diagnostics/`** has the start of what the target wrote on its standard error, up to a limit that is 1 MiB by default. It is what the new process wrote that confirmed the finding. For a crash that was not reproduced, it is what the process that died had written since its last input came. The target controls these bytes: they can have escape sequences for the terminal.
 
 ## The log
 
@@ -73,27 +85,29 @@ argument @@
 | `event` | When | Other fields |
 | --- | --- | --- |
 | `started` | First | `seed`, `entries` (seeds in the queue), `budget`, `progress` (how often there is a `progress` event), `max_findings`, `deterministic`, `coverage` |
-| `seed_skipped` | After `started`, for each entry of the directory of seeds that is not used | `name`, `reason` |
-| `seed_run` | A seed was run for the first time | `entry` (its number in the queue), `verdict` |
-| `reproducibility_lost` | The first timeout. From there on the campaign may not repeat | `execution` |
+| `executor_chosen` | After `started` | `executor` (`forkexec`, `forkserver` or `persistent`), and `iterations` with `persistent` |
+| `seed_skipped` | After `executor_chosen`, for each entry of the directory of seeds that is not used | `name`, `reason` |
+| `seed_run` | A seed was run for the first time | `entry` (its number in the queue), `verdict`, `slow` (whether it was running at the deadline and ended later) |
+| `deadline_chosen` | After the seeds and their calibration, if the deadline comes from them | `slowest_us` (the longest of their runs), `timeout_us` (the deadline from there on) |
+| `reproducibility_lost` | The first execution that was running at its deadline. From there on the campaign may not repeat | `execution` |
 | `finding_saved` | A finding is in the output directory | `verdict`, `execution`, `parent` (an entry of the queue), `operations` (how many were done to it; 0 if the finding is the entry itself) |
 | `entry_added` | An input reached something new and is in the queue. Only with coverage | `entry`, `parent`, `operations`, `execution`, `novelty`, `positions` |
 | `entry_calibrated` | A seed that completed, or a new entry, was run several times. Only with coverage | `entry`, `execution` (of its last run), `runs`, `reached`, `unstable`, `outcome`, `verdict`, `positions` |
-| `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `coverage`, `elapsed_us` |
-| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `stop`, `first_timeout`, `coverage`, `elapsed_us` |
+| `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `slow`, `coverage`, `elapsed_us` |
+| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `slow`, `stop`, `first_timeout`, `coverage`, `elapsed_us` |
 
 ```json
 {"schema":"splicefuzz.event/1","event":"finding_saved","verdict":{"kind":"crashed","signal":6,"signal_name":"SIGABRT"},"execution":2,"parent":0,"operations":64}
 ```
 
 - `budget` and `progress` are `{"executions":N}` or `{"duration_us":N}`. `budget` is `null` if there is none.
-- `verdict` has the form that it has in [`repro`](cli.md#json), and `findings`, `stop` and `first_timeout` the one that they have in [`fuzz`](cli.md#summary-as-json).
+- `verdict` has the form that it has in [`repro`](cli.md#json). In `finding_saved` it can also be `{"kind":"not_reproduced","signal":6,"signal_name":"SIGABRT"}`. `findings`, `slow`, `stop` and `first_timeout` have the form that they have in [`fuzz`](cli.md#summary-as-json).
 - Executions are counted from 1, and the runs of the seeds and of the calibration count.
 - **Without coverage, which is with `--blind`, there is no field `coverage` and no event `entry_added` or `entry_calibrated`.**
 - `coverage` in `started` has `map_len` (positions of the map), `buckets` (`classic` or `v5`) and `calibration_runs`. In `progress` and `finished` it has the form that it has in [`fuzz`](cli.md#summary-as-json).
 - `novelty` is `new_position` if the input reached a position that no input that completed had, and `new_bucket` if it only reached a known one another number of times. `positions` is how many were reached up to there, by all the inputs that completed.
-- `reached` is how many positions some run of the entry reached, and `unstable` how many of them were not the same in all the runs. `outcome` is `stable`, `unstable`, `finding` if the last run crashed or timed out, or `unfinished` if the campaign ended before. Only with `finding` there is a `verdict`. The entry stays in the queue in every case.
-- The first `finding_saved` with a crash is about `crashes/id:000000`, the second about `crashes/id:000001`, and so on. The timeouts and `hangs/` are the same. The seeds are the first entries of `queue/`, and each `entry_added` has the number of its file.
+- `reached` is how many positions some run of the entry reached, and `unstable` how many of them were not the same in all the runs. `outcome` is `stable`, `unstable`, `finding` if the last run crashed or timed out, `slow` if it was running at the deadline and ended later, or `unfinished` if the campaign ended before. Only with `finding` there is a `verdict`. The entry stays in the queue in every case.
+- The first `finding_saved` with a crash is about `crashes/id:000000`, the second about `crashes/id:000001`, and so on. The timeouts and `hangs/` are the same, and so are `not_reproduced` and `not-reproduced/`. One execution can have two of them: the crash that was not reproduced, and a timeout of the new process. The seeds are the first entries of `queue/`, and each `entry_added` has the number of its file.
 - Every string is printable ASCII, also after a JSON reader has undone its own escapes. Nothing that the target wrote is in the log.
 
 A line is written whole, in one call and after what it tells. If the program is killed, the last line can be cut: **a reader has to ignore a last line without a line feed**. If the log cannot be written, for example because the disk is full, the campaign goes on and writes nothing more to it, and at the end there is a warning and the exit code is 4. The log is not synced, so its end can be lost if the power fails.
@@ -102,7 +116,7 @@ It is created once the directory is complete, only if there is nothing with that
 
 ## The part that repeats
 
-`queue/`, `crashes/`, `hangs/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters` are the **reproducible part**. They depend only on the files of the seeds, with their names, on the parameters, and on what the campaign decided. When the same version of splicefuzz stores the same inputs in the same order, these files are equal byte by byte, names included. The names of the seeds are in this part because they already decide the order of the queue.
+`queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters` are the **reproducible part**. They depend only on the files of the seeds, with their names, on the parameters, and on what the campaign decided. When the same version of splicefuzz stores the same inputs in the same order, these files are equal byte by byte, names included. The names of the seeds are in this part because they already decide the order of the queue.
 
 `splicefuzz/diagnostics/` is not in it: a report has process numbers and addresses, which change in each execution. Neither is `events.jsonl`, which has times, nor are temporary files.
 
@@ -113,7 +127,7 @@ It is created once the directory is complete, only if there is nothing with that
 - A file is written under a temporary name and renamed without replacing. Whoever sees a final name sees all of the contents, also if the process was killed.
 - The files of a finding, those of an entry that is added to the queue, and `format`, are also synced before they are renamed, and their directory after it. They are on the disk before the campaign goes on.
 - The other files of a new campaign, which are the seeds, their lineage, the list of their names and the parameters, are not synced one by one. The whole file system is synced once when all of them are written, and `format` is created after that. If the power fails before, they can be lost or incomplete, and there is no `format`.
-- An input is written after its lineage and its diagnostics. Whoever sees an input finds both. An entry of the queue has no diagnostics. There can be a lineage without its input, if the process was killed between the two.
+- An input is written after its lineage and its diagnostics, and after the inputs that came before it. Whoever sees an input finds all of them. An entry of the queue has no diagnostics. There can be a lineage or an earlier input without the input, if the process was killed between the two.
 - Before each file, its directory is opened again without following links, and compared with the one that the campaign created. If it is a link or another directory, nothing is written.
 
 The file system has to support renaming without replacing (`RENAME_NOREPLACE`). Where it does not, creating the campaign fails.
@@ -128,4 +142,4 @@ The limits are not part of the format. The library reads inputs of up to 1 MiB b
 
 ## What is stable
 
-Until 1.0 the layout can change between versions, and then the number in `format` changes too. Tools of others should rely only on `queue/`, `crashes/` and `hangs/` and their names, and accept more fields after a comma, because later versions can add them.
+Until 1.0 the layout can change between versions, and then the number in `format` changes too. `not-reproduced/` was added in 0.4.0 without another number, because a reader of the rest does not need to know it. Tools of others should rely only on `queue/`, `crashes/` and `hangs/` and their names, and accept more fields after a comma, because later versions can add them.

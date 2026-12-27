@@ -35,6 +35,7 @@ fn hang(lineage: &Lineage) -> Finding<'_> {
         input: b"",
         lineage,
         diagnostics: b"",
+        earlier: &[],
     }
 }
 
@@ -63,6 +64,7 @@ fn a_finding_is_read_back_as_it_was_given() {
                 input: b"Jello",
                 lineage: &lineage,
                 diagnostics: b"\x1b[31mreport\0",
+                earlier: &[],
             })
             .unwrap();
         assert_eq!(saved.to_string(), path);
@@ -196,6 +198,7 @@ fn two_equal_campaigns_give_equal_trees() {
                     lineage: &set_first(0, value),
                     // The part that is different each time.
                     diagnostics: format!("=={name}{value}==").as_bytes(),
+                    earlier: &[],
                 })
                 .unwrap();
         }
@@ -220,4 +223,62 @@ fn an_entry_of_the_queue_has_no_diagnostics() {
         .1;
     campaign.output().diagnostics(saved).unwrap();
     campaign.output().diagnostics(queue).unwrap_err();
+}
+
+#[test]
+fn a_finding_that_was_not_reproduced_has_the_earlier_inputs_next_to_it() {
+    let root = Temporary::new("findings-doubtful");
+    let out = root.path("out");
+    let mut campaign = campaign(&out);
+    let kind = FindingKind::NotReproduced {
+        signal: Signal::new(11).unwrap(),
+    };
+    let lineage = set_first(0, b'J');
+    let many: Vec<Vec<u8>> = (0..70).map(|number| vec![number; 3]).collect();
+    for (number, given, kept) in [
+        (0, vec![b"first".to_vec(), Vec::new()], 0),
+        (1, Vec::new(), 0),
+        // No more than 64, and the last ones.
+        (2, many, 6),
+    ] {
+        let saved = campaign
+            .save(&Finding {
+                kind,
+                input: b"Jello",
+                earlier: &given,
+                ..hang(&lineage)
+            })
+            .unwrap();
+        let path = format!("not-reproduced/id:{number:06},sig:11");
+        assert_eq!(saved.to_string(), path);
+        assert_eq!(fs::read(out.join(&path)).unwrap(), b"Jello");
+        let (output, found) =
+            OutputDirectory::resolve(&out.join(&path), StoreLimits::default()).unwrap();
+        assert_eq!(found, saved);
+        assert_eq!(output.earlier(saved).unwrap(), given[kept..]);
+        assert_eq!(output.rebuild(saved).unwrap().bytes, b"Jello");
+    }
+    let folder = out.join("not-reproduced");
+    let read = |name: &str| fs::read(folder.join(name)).unwrap();
+    assert_eq!(read("id:000000,sig:11,before:01"), b"");
+    assert_eq!(read("id:000000,sig:11,before:02"), b"first");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3 + 2 + 64);
+
+    // One that is too long is refused before anything is written.
+    let limits = StoreLimits {
+        max_input_len: 4,
+        ..StoreLimits::default()
+    };
+    let small = root.path("small");
+    let mut campaign = Campaign::create(&small, vec![seed(b"a", b"")], limits).unwrap();
+    let before = tree(&small);
+    let error = campaign
+        .save(&Finding {
+            kind,
+            earlier: &[b"12345".to_vec()],
+            ..hang(&unchanged(0))
+        })
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InputTooLong { .. }));
+    assert_eq!(tree(&small), before);
 }

@@ -202,7 +202,10 @@ fn diagnostics_that_are_kept_from_the_run_before() {
     });
     assert_eq!(
         names(&failures),
-        [(Point::Diagnostics, "keeps only the last ones")]
+        [
+            (Point::Independence, "answers for its own input"),
+            (Point::Diagnostics, "keeps only the last ones")
+        ]
     );
     assert!(matches!(failures[0].2, Breach::Diagnostics { .. }));
 }
@@ -213,10 +216,8 @@ fn a_verdict_for_a_target_that_did_not_start() {
     let verdict = Verdict::Completed { exit_code: 127 };
     let failures = failures(|_| {
         move |target: &mut SyntheticTarget, input: &[u8], diagnostics: &mut Vec<u8>| {
-            Ok(right(target, input, diagnostics).unwrap_or(Execution {
-                verdict,
-                elapsed: Duration::ZERO,
-            }))
+            Ok(right(target, input, diagnostics)
+                .unwrap_or(Execution::firm(verdict, Duration::ZERO)))
         }
     });
     let name = "runs a program that does not exist".to_owned();
@@ -240,7 +241,10 @@ fn a_crash_that_is_repeated_in_the_next_run() {
     });
     assert_eq!(
         names(&failures),
-        [(Point::Independence, "mixes the verdicts")]
+        [
+            (Point::Independence, "mixes the verdicts"),
+            (Point::Independence, "answers for its own input")
+        ]
     );
     assert!(matches!(
         failures[0].2,
@@ -441,7 +445,15 @@ fn counts_that_are_kept_from_the_run_before() {
         }
     });
     let points: Vec<_> = failures.iter().map(|(point, _)| *point).collect();
-    assert_eq!(points, [Point::TraceOwn, Point::TraceSame]);
+    assert_eq!(
+        points,
+        [
+            Point::Independence,
+            Point::TraceOwn,
+            Point::TraceOwn,
+            Point::TraceSame
+        ]
+    );
     let differs = |(_, breach): &_| matches!(breach, Breach::TraceDiffers { .. });
     assert!(failures.iter().all(differs), "{failures:?}");
 }
@@ -469,4 +481,107 @@ fn counts_that_change_between_two_runs_of_an_input() {
 fn coverage_that_is_promised_and_never_given() {
     let failures = trace_failures(|| |trace: &mut Trace<Raw>| trace.counts_mut().fill(0));
     assert_eq!(failures, [(Point::TraceOwn, Breach::NothingReached)]);
+}
+
+#[test]
+fn an_answer_that_is_lost_after_many_inputs() {
+    // As an executor that forgets, when it takes another process, that the verdict
+    // was of the last input of the old one.
+    let failures = failures(|_| {
+        let mut runs = 0;
+        move |target: &mut SyntheticTarget, input: &[u8], diagnostics: &mut Vec<u8>| {
+            let mut execution = right(target, input, diagnostics)?;
+            runs += 1;
+            if runs == 100 {
+                execution.verdict = Verdict::Completed { exit_code: 7 };
+            }
+            Ok(execution)
+        }
+    });
+    assert_eq!(
+        names(&failures),
+        [(Point::Independence, "answers for its own input")]
+    );
+}
+
+#[test]
+fn a_trace_that_is_not_whole_after_a_restart() {
+    // A new session with the memory of another size, or with the counts of the old
+    // one.
+    for (counts, breach) in [
+        (
+            None,
+            Breach::TraceLength {
+                expected: 4,
+                found: 5,
+            },
+        ),
+        (Some(3), Breach::TraceDiffers { position: 3 }),
+    ] {
+        let report = check(&Synthetic::new(|target, _: &_| AfterHang {
+            target,
+            hung: false,
+            counts,
+        }));
+        println!("{report}");
+        let mut expected = vec![(Point::TraceOwn, "starts again after a hang", &breach)];
+        if counts.is_none() {
+            // The case that measures them all has a hang too.
+            expected.insert(0, (Point::TraceLength, "measures every trace", &breach));
+        }
+        assert_eq!(report.broken(), expected);
+    }
+}
+
+/// @brief An executor whose first trace after a timeout is wrong.
+struct AfterHang {
+    /// @brief The right one.
+    target: SyntheticTarget,
+    /// @brief Whether the last execution timed out.
+    hung: bool,
+    /// @brief The position with a wrong count, or `None` if there is one position
+    /// too many.
+    counts: Option<usize>,
+}
+
+impl Executor for AfterHang {
+    type Error = Injected;
+
+    /// @brief Gives what the target says.
+    ///
+    /// @return The number of positions.
+    fn map_len(&self) -> usize {
+        self.target.map_len()
+    }
+
+    /// @brief Runs the target, and changes its trace if the last one hung.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace Receives the counts.
+    ///
+    /// @return What the target says.
+    ///
+    /// @retval `Err(_)` It could not be started.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
+        let execution = self.target.run(input, trace)?;
+        let hangs = execution.verdict == Verdict::TimedOut;
+        if self.hung && !hangs {
+            let mut counts = trace.counts().to_vec();
+            match self.counts {
+                Some(position) => counts[position] ^= 0x80,
+                None => counts.push(0),
+            }
+            replace(trace, &counts);
+        }
+        self.hung = hangs;
+        Ok(execution)
+    }
+
+    /// @brief Gives the diagnostics of the target.
+    ///
+    /// @return The bytes.
+    fn diagnostics(&self) -> &[u8] {
+        self.target.diagnostics()
+    }
 }

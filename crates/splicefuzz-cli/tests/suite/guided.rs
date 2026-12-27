@@ -56,7 +56,10 @@ fn an_input_that_reaches_a_new_edge_is_kept_and_can_be_rebuilt() {
     );
     assert_eq!(summary["warnings"], json!([]));
     assert_eq!(summary["coverage"]["stability_permille"], 1000);
-    let line = format!("1 seed in the queue, {} positions in the map\n", guards + 1);
+    let line = format!(
+        "1 seed in the queue, {} positions in the map, forkserver executor\n",
+        guards + 1
+    );
     assert!(errors.contains(&line), "{errors}");
     assert_eq!(all_rebuild(&place), entries);
 

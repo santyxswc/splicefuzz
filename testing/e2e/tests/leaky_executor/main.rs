@@ -80,7 +80,7 @@ impl Leaky {
         let diagnostics = fs::read(&stderr)?;
         fs::remove_file(stdin)?;
         fs::remove_file(stderr)?;
-        Ok((Execution { verdict, elapsed }, diagnostics))
+        Ok((Execution::firm(verdict, elapsed), diagnostics))
     }
 }
 
@@ -240,6 +240,6 @@ fn processes_that_are_left_behind() {
     for (_, _, breach) in broken {
         assert!(matches!(breach, Breach::Alive(pids) if pids.len() == 1));
     }
-    assert_eq!(report.ran(), 38);
+    assert_eq!(report.ran(), 39);
     assert_eq!(marked(&subject.mark), [0; 0]);
 }

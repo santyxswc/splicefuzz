@@ -10,7 +10,8 @@
 //! @brief The `fuzz` command.
 
 use splicefuzz::{
-    CoverageMode, Error, Event, EventSink, ExecError, FuzzOptions, GreetingError, StopOnSignal,
+    CoverageMode, Error, Event, EventSink, ExecError, ExecutorKind, FuzzOptions, GreetingError,
+    SessionError, StopOnSignal, Watcher,
 };
 
 use crate::args::{Format, FuzzArguments};
@@ -22,8 +23,20 @@ use crate::text;
 ///
 /// The engine decides how often: once per second, or every 1000 executions in
 /// a deterministic campaign.
-#[derive(Debug)]
-struct Progress;
+#[derive(Debug, Default)]
+struct Progress {
+    /// @brief How the inputs are run. `None` until it is known.
+    executor: Option<ExecutorKind>,
+}
+
+impl Watcher for Progress {
+    /// @brief Remembers the executor for the first line.
+    ///
+    /// @param executor The executor.
+    fn chosen(&mut self, executor: ExecutorKind) {
+        self.executor = Some(executor);
+    }
+}
 
 impl EventSink for Progress {
     /// @brief Writes a line for the start and for each report of progress.
@@ -35,12 +48,16 @@ impl EventSink for Progress {
                 config,
                 entries,
                 map_len,
-            } => output::print_error(&text::started(config.seed, *entries, *map_len)),
+            } => {
+                let text = text::started(config.seed, *entries, *map_len, self.executor);
+                output::print_error(&text);
+            }
             Event::Progress {
                 executions,
                 findings,
                 coverage,
                 elapsed,
+                ..
             } => {
                 let text = text::progress(*executions, findings, coverage.as_ref(), *elapsed);
                 output::print_error(&text);
@@ -57,8 +74,20 @@ impl EventSink for Progress {
 ///
 /// @return What follows the error, or nothing if it is about something else.
 fn hint(error: &Error) -> &'static str {
-    let Error::Execution(ExecError::Greeting { source, .. }) = error else {
-        return "";
+    let source = match error {
+        Error::Execution(ExecError::Greeting { source, .. }) => source,
+        Error::Forkserver {
+            source: SessionError::Start(_) | SessionError::System { .. },
+            ..
+        } => return "",
+        Error::Forkserver { .. } => {
+            return ". Build it again with the splicefuzz cc of this version, or start a process \
+                    for each input with --executor forkexec";
+        }
+        Error::NoDriver(_) => {
+            return ". Build a harness with splicefuzz cc --driver, or use --executor forkserver";
+        }
+        _ => return "",
     };
     match source {
         GreetingError::NotInstrumented { .. }
@@ -83,7 +112,10 @@ pub fn run(arguments: FuzzArguments) -> Exit {
     let options = FuzzOptions {
         args: words.collect(),
         env: arguments.env,
+        executor: arguments.executor.kind(),
+        iterations: arguments.iterations,
         timeout: arguments.timeout,
+        hang_timeout: arguments.hang_timeout,
         max_len: arguments.max_len,
         seed: arguments.seed,
         budget: arguments.budget,
@@ -105,7 +137,7 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         if arguments.quiet {
             splicefuzz::fuzz(options, stop, ())
         } else {
-            splicefuzz::fuzz(options, stop, Progress)
+            splicefuzz::fuzz(options, stop, Progress::default())
         }
     });
     let report = match result {

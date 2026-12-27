@@ -22,12 +22,14 @@ const TWO: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 
 /// @brief Lists every kind there is.
 ///
-/// @return A crash for each signal, and the timeout at the end.
+/// @return A crash for each signal, the timeout, and a crash that was not
+/// reproduced for each signal.
 fn kinds() -> Vec<FindingKind> {
-    (0..=u8::MAX)
-        .filter_map(Signal::new)
+    let signals = || (0..=u8::MAX).filter_map(Signal::new);
+    signals()
         .map(|signal| FindingKind::Crashed { signal })
         .chain([FindingKind::TimedOut])
+        .chain(signals().map(|signal| FindingKind::NotReproduced { signal }))
         .collect()
 }
 
@@ -78,7 +80,7 @@ fn the_memory_is_bounded() {
             policy.admit(kind, &input.to_le_bytes());
         }
     }
-    assert_eq!(policy.buckets.len(), 65);
+    assert_eq!(policy.buckets.len(), 129);
     for bucket in policy.buckets.values() {
         assert_eq!(bucket.inputs.len(), TWO.get());
         assert_eq!(bucket.counts.recorded, 2);

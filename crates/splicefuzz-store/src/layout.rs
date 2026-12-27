@@ -22,19 +22,25 @@ use splicefuzz_os::directory::FileName;
 pub(crate) const OWN: &str = "splicefuzz";
 
 /// @brief Every directory, each one after the one it is in.
-pub(crate) const FOLDERS: [&str; 11] = [
+pub(crate) const FOLDERS: [&str; 14] = [
     "queue",
     "crashes",
     "hangs",
+    "not-reproduced",
     OWN,
     "splicefuzz/lineage",
     "splicefuzz/lineage/queue",
     "splicefuzz/lineage/crashes",
     "splicefuzz/lineage/hangs",
+    "splicefuzz/lineage/not-reproduced",
     "splicefuzz/diagnostics",
     "splicefuzz/diagnostics/crashes",
     "splicefuzz/diagnostics/hangs",
+    "splicefuzz/diagnostics/not-reproduced",
 ];
+
+/// @brief Most earlier inputs that are stored with a finding.
+pub(crate) const MAX_EARLIER: u8 = 64;
 
 /// @brief The contents of the file with the version of the layout.
 pub(crate) const FORMAT: &str = "splicefuzz-output 1\n";
@@ -78,18 +84,27 @@ pub enum SavedInput {
     /// @brief An input that timed out, by its number among the hangs, counted
     /// from 0.
     Hang(u32),
+    /// @brief An input with which a process of the target died, and with which a
+    /// new process did not.
+    NotReproduced {
+        /// @brief Its number among these inputs, counted from 0.
+        number: u32,
+        /// @brief The signal that ended the process.
+        signal: Signal,
+    },
 }
 
 impl SavedInput {
     /// @brief Gives the number.
     ///
-    /// @return The number. The queue, the crashes and the hangs are counted
-    /// apart.
+    /// @return The number. The inputs of each directory are counted apart.
     #[must_use]
     pub const fn number(self) -> u32 {
         match self {
             Self::Queue(id) => id.number(),
-            Self::Crash { number, .. } | Self::Hang(number) => number,
+            Self::Crash { number, .. }
+            | Self::Hang(number)
+            | Self::NotReproduced { number, .. } => number,
         }
     }
 
@@ -104,11 +119,14 @@ impl SavedInput {
         let text = std::str::from_utf8(name).ok()?.strip_prefix("id:")?;
         let input = match folder {
             b"queue" => Self::Queue(EntryId::new(text.parse().ok()?)),
-            b"crashes" => {
+            b"crashes" | b"not-reproduced" => {
                 let (number, signal) = text.split_once(",sig:")?;
-                Self::Crash {
-                    number: number.parse().ok()?,
-                    signal: Signal::new(signal.parse().ok()?)?,
+                let number = number.parse().ok()?;
+                let signal = Signal::new(signal.parse().ok()?)?;
+                if folder == b"crashes" {
+                    Self::Crash { number, signal }
+                } else {
+                    Self::NotReproduced { number, signal }
                 }
             }
             b"hangs" => Self::Hang(text.parse().ok()?),
@@ -127,6 +145,7 @@ impl SavedInput {
             Self::Queue(_) => "queue",
             Self::Crash { .. } => "crashes",
             Self::Hang(_) => "hangs",
+            Self::NotReproduced { .. } => "not-reproduced",
         }
     }
 }
@@ -158,6 +177,9 @@ pub enum StoredFile {
     Events,
     /// @brief The bytes of an input.
     Input(SavedInput),
+    /// @brief An input that the same process had run before a finding. It says how
+    /// many inputs before: 1 is the last one.
+    Before(SavedInput, u8),
     /// @brief The record that says where an input comes from.
     Lineage(SavedInput),
     /// @brief What the target wrote on its standard error with an input. An
@@ -174,7 +196,7 @@ impl StoredFile {
         match self {
             Self::Events => String::new(),
             Self::Format | Self::Seeds | Self::Parameters => OWN.to_owned(),
-            Self::Input(input) => input.kind().to_owned(),
+            Self::Input(input) | Self::Before(input, _) => input.kind().to_owned(),
             Self::Lineage(input) => format!("{OWN}/lineage/{}", input.kind()),
             Self::Diagnostics(input) => format!("{OWN}/diagnostics/{}", input.kind()),
         }
@@ -189,8 +211,11 @@ impl StoredFile {
             Self::Seeds => "seeds".to_owned(),
             Self::Parameters => "parameters".to_owned(),
             Self::Events => "events.jsonl".to_owned(),
-            Self::Input(SavedInput::Crash { number, signal }) => {
-                format!("id:{number:06},sig:{:02}", signal.number())
+            Self::Input(
+                SavedInput::Crash { number, signal } | SavedInput::NotReproduced { number, signal },
+            ) => format!("id:{number:06},sig:{:02}", signal.number()),
+            Self::Before(input, distance) => {
+                format!("{},before:{distance:02}", Self::Input(input).name())
             }
             Self::Input(input) => format!("id:{:06}", input.number()),
             Self::Lineage(input) | Self::Diagnostics(input) => format!("{:06}", input.number()),
@@ -226,6 +251,7 @@ mod tests {
             ("crashes", "id:000012,sig:06"),
             ("crashes", "id:000000,sig:64"),
             ("hangs", "id:000001"),
+            ("not-reproduced", "id:000003,sig:11"),
         ] {
             let input = SavedInput::parse(folder.as_bytes(), name.as_bytes()).unwrap();
             assert_eq!(input.to_string(), format!("{folder}/{name}"));
@@ -252,6 +278,9 @@ mod tests {
             ("crashes", "id:x,sig:06"),
             ("crashes", "id:000000,sig:x"),
             ("crashes", "id:000000,sig:06,op:havoc"),
+            ("not-reproduced", "id:000000"),
+            ("not-reproduced", "id:000000,sig:6"),
+            ("not-reproduced", "id:000000,sig:06,before:01"),
             ("other", "id:000000"),
             ("Queue", "id:000000"),
         ] {
@@ -267,6 +296,10 @@ mod tests {
     #[test]
     fn every_file_is_in_a_folder_that_is_created() {
         let id = SavedInput::Queue(EntryId::new(0));
+        let doubtful = SavedInput::NotReproduced {
+            number: 0,
+            signal: Signal::new(6).unwrap(),
+        };
         for file in [
             StoredFile::Format,
             StoredFile::Seeds,
@@ -276,9 +309,15 @@ mod tests {
             StoredFile::Input(SavedInput::Hang(0)),
             StoredFile::Lineage(SavedInput::Hang(0)),
             StoredFile::Diagnostics(SavedInput::Hang(0)),
+            StoredFile::Input(doubtful),
+            StoredFile::Before(doubtful, 1),
+            StoredFile::Lineage(doubtful),
+            StoredFile::Diagnostics(doubtful),
         ] {
             assert!(FOLDERS.contains(&file.folder().as_str()), "{file}");
         }
+        let before = StoredFile::Before(doubtful, 8).to_string();
+        assert_eq!(before, "not-reproduced/id:000000,sig:06,before:08");
         // Except the log, which is next to the first of them.
         assert_eq!(StoredFile::Events.to_string(), "events.jsonl");
     }

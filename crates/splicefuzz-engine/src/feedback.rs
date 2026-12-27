@@ -27,16 +27,19 @@ pub enum Ending {
     TimedOut,
 }
 
-impl From<FindingKind> for Ending {
-    /// @brief Drops the signal.
+impl Ending {
+    /// @brief Tells how the trace of a finding ended.
     ///
-    /// @param kind How the execution of a finding ended.
+    /// @param kind The kind of the finding.
     ///
-    /// @return The ending.
-    fn from(kind: FindingKind) -> Self {
+    /// @return The ending. `None` for a crash that was not reproduced: the trace
+    /// is the one of another process, which did not crash.
+    #[must_use]
+    pub const fn of(kind: FindingKind) -> Option<Self> {
         match kind {
-            FindingKind::Crashed { .. } => Self::Crashed,
-            FindingKind::TimedOut => Self::TimedOut,
+            FindingKind::Crashed { .. } => Some(Self::Crashed),
+            FindingKind::TimedOut => Some(Self::TimedOut),
+            FindingKind::NotReproduced { .. } => None,
         }
     }
 }

@@ -27,6 +27,9 @@ const DEADLINE: Duration = Duration::from_secs(180);
 /// @brief Seeds that keep the planted programs from ending with a signal.
 pub const SEEDS: [(&str, &[u8]); 3] = [("a", b"name\n"), ("b", b"other\nline\n"), ("c", b"x")];
 
+/// @brief The directories with inputs.
+const FOLDERS: [&str; 4] = ["queue", "crashes", "hangs", "not-reproduced"];
+
 /// @brief The directories of a campaign.
 #[derive(Debug)]
 pub struct Place {
@@ -124,9 +127,10 @@ impl Place {
     ///
     /// @return Their paths, in order.
     pub fn saved(&self) -> Vec<PathBuf> {
-        ["queue", "crashes", "hangs"]
+        FOLDERS
             .iter()
             .flat_map(|folder| list(&self.out.join(folder)))
+            .filter(|path| !path.to_str().unwrap().contains(",before:"))
             .collect()
     }
 
@@ -136,7 +140,9 @@ impl Place {
     /// @return The bytes of each file, by its path in the directory.
     pub fn tree(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut files = self.saved();
-        for folder in ["queue", "crashes", "hangs"] {
+        // With them, the earlier inputs of what was not reproduced.
+        files.extend(list(&self.out.join("not-reproduced")));
+        for folder in FOLDERS {
             files.extend(list(&self.out.join("splicefuzz/lineage").join(folder)));
         }
         for name in ["format", "seeds", "parameters"] {

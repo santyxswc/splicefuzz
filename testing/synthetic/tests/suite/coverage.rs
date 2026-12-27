@@ -256,6 +256,7 @@ fn the_beginning_is_in_order() {
         })
     };
     let progress = |executions, positions| Event::Progress {
+        slow: 0,
         executions,
         findings: summary.findings.clone(),
         coverage: coverage(positions),
@@ -271,6 +272,7 @@ fn the_beginning_is_in_order() {
             },
             Event::SeedRun {
                 entry: entry(0),
+                slow: false,
                 verdict: Verdict::Crashed {
                     signal: Signal::new(11).unwrap(),
                 },
@@ -283,6 +285,7 @@ fn the_beginning_is_in_order() {
             Event::SeedRun {
                 entry: entry(1),
                 verdict: completed,
+                slow: false,
             },
             progress(2, 1),
             calibrated(1, 4, 1, 1),
@@ -290,6 +293,7 @@ fn the_beginning_is_in_order() {
             Event::SeedRun {
                 entry: entry(2),
                 verdict: completed,
+                slow: false,
             },
             progress(6, 2),
             calibrated(2, 7, 2, 2),

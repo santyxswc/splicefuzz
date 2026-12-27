@@ -150,6 +150,8 @@ pub struct SavedFinding {
     pub lineage: Lineage,
     /// @brief What the target wrote.
     pub diagnostics: Vec<u8>,
+    /// @brief What the process that crashed had run before.
+    pub earlier: Vec<Vec<u8>>,
 }
 
 /// @brief Keeps the findings in memory.
@@ -192,6 +194,7 @@ impl FindingSink for MemoryFindings {
             input: finding.input.to_vec(),
             lineage: finding.lineage.clone(),
             diagnostics: finding.diagnostics.to_vec(),
+            earlier: finding.earlier.to_vec(),
         });
         Ok(())
     }
@@ -200,22 +203,22 @@ impl FindingSink for MemoryFindings {
 impl Inspect for MemoryFindings {
     /// @brief Copies what was saved, without the numbers of the executions.
     ///
-    /// @return The crashes and then the timeouts.
+    /// @return The crashes, the timeouts, and the crashes that were not
+    /// reproduced.
     fn seen(&self) -> Vec<Seen> {
-        let of = |timeouts: bool| {
-            self.saved
-                .iter()
-                .filter(move |found| (found.kind == FindingKind::TimedOut) == timeouts)
-        };
-        of(false)
-            .chain(of(true))
+        let mut seen: Vec<Seen> = self
+            .saved
+            .iter()
             .map(|found| Seen {
                 kind: found.kind,
                 input: found.input.clone(),
                 lineage: found.lineage.clone(),
                 diagnostics: found.diagnostics.clone(),
+                earlier: found.earlier.clone(),
             })
-            .collect()
+            .collect();
+        seen.sort_by_key(Seen::group);
+        seen
     }
 
     /// @brief Makes the next call fail.
@@ -256,11 +259,13 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
             Event::Progress {
                 executions,
                 findings,
+                slow,
                 coverage,
                 elapsed: _,
             } => Event::Progress {
                 executions,
                 findings,
+                slow,
                 coverage,
                 elapsed: Duration::ZERO,
             },
@@ -268,6 +273,10 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
                 elapsed: Duration::ZERO,
                 ..summary
             }),
+            Event::DeadlineChosen { .. } => Event::DeadlineChosen {
+                slowest: Duration::ZERO,
+                timeout: Duration::ZERO,
+            },
             Event::Started { .. }
             | Event::SeedRun { .. }
             | Event::ReproducibilityLost { .. }

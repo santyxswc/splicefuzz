@@ -37,7 +37,8 @@ pub enum Point {
     /// @brief A target cannot change the bytes that the caller holds, nor what
     /// the next execution receives.
     Untouched,
-    /// @brief No process of the target is alive when the executor returns.
+    /// @brief No process of the target is alive when the executor returns, apart
+    /// from the ones that take the next input.
     ///
     /// @note A target that creates processes faster than they are killed is a
     /// known gap, and no case is about it.

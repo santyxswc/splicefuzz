@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{Execution, Executor};
+use splicefuzz_engine::{Evidence, Execution, Executor, Standing};
 
 use crate::{Calls, Injected, ManualClock};
 
@@ -25,7 +25,12 @@ struct Rule {
     condition: fn(&[u8]) -> bool,
     /// @brief How the execution ends if it is.
     verdict: Verdict,
+    /// @brief What the executor says about the verdict.
+    standing: Standing,
 }
+
+/// @brief Most inputs that a [`SyntheticTarget`] remembers for its evidence.
+const REMEMBERED: usize = 3;
 
 /// @brief Something in a [`SyntheticTarget`] that has positions of the map.
 #[derive(Debug, Clone)]
@@ -150,6 +155,15 @@ pub struct SyntheticTarget {
     capacity: Option<usize>,
     /// @brief What the last execution left.
     diagnostics: Vec<u8>,
+    /// @brief What the process that died had left, if the last execution did not
+    /// repeat it.
+    lost: Vec<u8>,
+    /// @brief The last inputs before the last execution.
+    earlier: Vec<Vec<u8>>,
+    /// @brief The input of the last execution.
+    current: Option<Vec<u8>>,
+    /// @brief The deadlines that it was given, in order.
+    timeouts: Vec<Duration>,
 }
 
 impl SyntheticTarget {
@@ -186,6 +200,67 @@ impl SyntheticTarget {
     #[must_use]
     pub fn times_out(self, condition: fn(&[u8]) -> bool) -> Self {
         self.rule(condition, Verdict::TimedOut)
+    }
+
+    /// @brief Adds a condition with which the executor sees a crash that a new
+    /// process does not repeat. The input completes.
+    ///
+    /// @param signal Number of the signal.
+    ///
+    /// @param condition Tells whether it happens with an input.
+    ///
+    /// @return The target with one more row.
+    ///
+    /// # Panics
+    ///
+    /// `signal` is not from 1 to 64.
+    #[must_use]
+    pub fn doubts(self, signal: u8, condition: fn(&[u8]) -> bool) -> Self {
+        let signal = Signal::new(signal).expect("a signal is a number from 1 to 64");
+        self.doubted(condition, Verdict::Completed { exit_code: 0 }, signal)
+    }
+
+    /// @brief Adds a condition with which the executor sees a crash, and a new
+    /// process does something else that is a finding.
+    ///
+    /// @param condition Tells whether it happens with an input.
+    ///
+    /// @param verdict What the new process does.
+    ///
+    /// @param signal The signal of the first one.
+    ///
+    /// @return The target with one more row.
+    #[must_use]
+    pub fn doubted(
+        mut self,
+        condition: fn(&[u8]) -> bool,
+        verdict: Verdict,
+        signal: Signal,
+    ) -> Self {
+        self.rules.push(Rule {
+            condition,
+            verdict,
+            standing: Standing::NotReproduced { signal },
+        });
+        self
+    }
+
+    /// @brief Adds a condition with which the target ends after its deadline and
+    /// before the longer one.
+    ///
+    /// @param condition Tells whether an input makes it slow.
+    ///
+    /// @param verdict How it ends.
+    ///
+    /// @return The target with one more row.
+    #[must_use]
+    pub fn delays(mut self, condition: fn(&[u8]) -> bool, verdict: Verdict) -> Self {
+        self.rules.push(Rule {
+            condition,
+            verdict,
+            standing: Standing::Slow,
+        });
+        self
     }
 
     /// @brief Adds a condition with which the target completes.
@@ -328,6 +403,14 @@ impl SyntheticTarget {
         self.calls.count
     }
 
+    /// @brief Gives the deadlines that it was told to have.
+    ///
+    /// @return Every one, in order.
+    #[must_use]
+    pub fn timeouts(&self) -> &[Duration] {
+        &self.timeouts
+    }
+
     /// @brief Finds the signal of the first word that an input starts with.
     ///
     /// @param input The input.
@@ -350,7 +433,11 @@ impl SyntheticTarget {
     ///
     /// @return The target with one more row.
     fn rule(mut self, condition: fn(&[u8]) -> bool, verdict: Verdict) -> Self {
-        self.rules.push(Rule { condition, verdict });
+        self.rules.push(Rule {
+            condition,
+            verdict,
+            standing: Standing::Firm,
+        });
         self
     }
 }
@@ -379,6 +466,12 @@ impl Executor for SyntheticTarget {
     fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
         self.diagnostics.clear();
         trace.reset(self.map_len());
+        self.lost.clear();
+        if let Some(last) = self.current.replace(input.to_vec()) {
+            self.earlier.push(last);
+            let old = self.earlier.len().saturating_sub(REMEMBERED);
+            self.earlier.drain(..old);
+        }
         self.calls.next()?;
         let mut rest = trace.counts_mut();
         for probe in &self.probes {
@@ -386,15 +479,22 @@ impl Executor for SyntheticTarget {
             probe.count(input, self.calls.count, counts);
             rest = others;
         }
+        let mut standing = Standing::Firm;
         let verdict = if let Some(answer) = self.answers.iter().find(|row| row.input == input) {
             self.diagnostics.extend_from_slice(&answer.diagnostics);
             answer.verdict
         } else {
             let rule = self.rules.iter().find(|rule| (rule.condition)(input));
-            let verdict = self
-                .solved(input)
-                .or(rule.map(|rule| rule.verdict))
-                .unwrap_or(Verdict::Completed { exit_code: 0 });
+            let verdict = self.solved(input).unwrap_or_else(|| {
+                let completed = (Verdict::Completed { exit_code: 0 }, Standing::Firm);
+                let (verdict, about) = rule.map_or(completed, |rule| (rule.verdict, rule.standing));
+                standing = about;
+                verdict
+            });
+            if let Standing::NotReproduced { signal } = standing {
+                let call = self.calls.count;
+                self.lost = format!("call {call}: died by {}", signal.number()).into_bytes();
+            }
             if verdict.is_finding() {
                 self.diagnostics = format!("call {}: {verdict:?}", self.calls.count).into_bytes();
             }
@@ -414,7 +514,11 @@ impl Executor for SyntheticTarget {
             clock.advance(*time);
             elapsed += *time;
         }
-        Ok(Execution { verdict, elapsed })
+        Ok(Execution {
+            verdict,
+            elapsed,
+            standing,
+        })
     }
 
     /// @brief Gives the text about the last execution.
@@ -422,5 +526,22 @@ impl Executor for SyntheticTarget {
     /// @return The text.
     fn diagnostics(&self) -> &[u8] {
         &self.diagnostics
+    }
+
+    /// @brief Gives a text about the process that died, and the last inputs.
+    ///
+    /// @return The evidence.
+    fn evidence(&self) -> Evidence<'_> {
+        Evidence {
+            diagnostics: &self.lost,
+            earlier: &self.earlier,
+        }
+    }
+
+    /// @brief Remembers the deadline.
+    ///
+    /// @param timeout The deadline.
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.timeouts.push(timeout);
     }
 }

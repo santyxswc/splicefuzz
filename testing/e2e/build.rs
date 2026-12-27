@@ -78,7 +78,7 @@ const LIBRARY: &str = "libcoverage-library.so";
 /// @brief Programs that `splicefuzz cc` builds: name, source without extension,
 /// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
 /// arguments. The library comes first, because another one is linked with it.
-const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 17] = [
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 24] = [
     (
         LIBRARY,
         "coverage-library",
@@ -99,6 +99,13 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 17] = [
     ),
     ("coverage-late", "coverage-late", false, false, &[]),
     ("contract-coverage", "contract", false, false, &[]),
+    (
+        "contract-harness",
+        "contract",
+        false,
+        false,
+        &["-DHARNESS", "-fsanitize=fuzzer"],
+    ),
     ("planted-coverage", "planted-signal", false, false, &[]),
     (
         "hostile-names",
@@ -117,6 +124,32 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 17] = [
         &["-static"],
     ),
     ("harness", "harness", false, false, &["-fsanitize=fuzzer"]),
+    (
+        "planted-harness",
+        "planted-harness",
+        false,
+        false,
+        &["-fsanitize=fuzzer"],
+    ),
+    // They do to the fuzzer what they do in other tests, as targets that stay
+    // alive.
+    (
+        "ignore-signals-coverage",
+        "ignore-signals",
+        false,
+        false,
+        &[],
+    ),
+    ("new-session-coverage", "new-session", false, false, &[]),
+    (
+        "hang-and-leave-coverage",
+        "hang-and-leave",
+        false,
+        false,
+        &[],
+    ),
+    ("hostile-crash-coverage", "hostile-crash", false, false, &[]),
+    ("flood-coverage", "flood", false, false, &[]),
     // The names in one list, as many projects write them.
     (
         "harness-asan",
