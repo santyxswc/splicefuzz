@@ -30,6 +30,10 @@ pub struct Turn {
     pub earlier: u64,
     /// @brief How many inputs a random stage makes.
     pub energy: NonZeroU32,
+    /// @brief Whether the scheduler went through the whole queue before this cycle
+    /// and no input became an entry. It is always `false` with a scheduler that has
+    /// no cycles.
+    pub stale: bool,
 }
 
 /// @brief What a stage can use to make an input.
@@ -222,6 +226,41 @@ impl<A: Stage, B: Stage> Stage for (A, B) {
         applied: &mut Vec<MutationOp>,
     ) -> Result<bool, Unreadable<C::Error>> {
         Ok(self.0.next(material, input, applied)? || self.1.next(material, input, applied)?)
+    }
+}
+
+/// @brief A stage that can be left out.
+impl<S: Stage> Stage for Option<S> {
+    /// @brief Tells the stage, if there is one.
+    ///
+    /// @param turn The turn.
+    ///
+    /// @param parent The bytes of the entry.
+    fn begin(&mut self, turn: &Turn, parent: &[u8]) {
+        if let Some(stage) = self {
+            stage.begin(turn, parent);
+        }
+    }
+
+    /// @brief Asks the stage, if there is one.
+    ///
+    /// @param material The other entries, and the generator.
+    ///
+    /// @param\[in,out\] input The parent, and then the new input.
+    ///
+    /// @param applied Receives the operations.
+    ///
+    /// @return Whether there was one and it had an input.
+    fn next<C: Corpus>(
+        &mut self,
+        material: &mut Material<'_, C>,
+        input: &mut Vec<u8>,
+        applied: &mut Vec<MutationOp>,
+    ) -> Result<bool, Unreadable<C::Error>> {
+        match self {
+            Some(stage) => stage.next(material, input, applied),
+            None => Ok(false),
+        }
     }
 }
 

@@ -27,7 +27,7 @@ use splicefuzz_core::mutation::{
     ApplyAllError, Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply, apply_all,
 };
 use splicefuzz_core::rng::Rng;
-use splicefuzz_engine::Mutator as _;
+use splicefuzz_engine::{BlockSizes, Mutator as _};
 use splicefuzz_mutators::walk::{Repeats, Stage, Walk, WalkConfig};
 use splicefuzz_mutators::{Havoc, HavocConfig, splice};
 
@@ -263,6 +263,7 @@ fn check(mut bytes: Unstructured) -> Result<()> {
         max_len,
         max_block: bytes.arbitrary()?,
         max_stack: NonZeroU32::MIN.saturating_add(bytes.int_in_range(0..=63)?),
+        blocks: *bytes.choose(&[BlockSizes::Small, BlockSizes::Even])?,
     };
     let stage = *bytes.choose(&Stage::ALL)?;
     let walk = WalkConfig {

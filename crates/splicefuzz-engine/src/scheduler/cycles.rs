@@ -65,6 +65,15 @@ struct Row {
 /// If there is no favored entry, or the set is turned off, every entry gets one
 /// turn in each cycle.
 ///
+/// **With [`Power::Fast`], an entry that is behind catches up.** The number of its
+/// earlier turns is in the exponent. So one that is found in a late cycle would
+/// get few inputs for many cycles, while the old ones get the maximum in each. An
+/// entry that has a turn in every cycle therefore gets several at once, until it
+/// had as many as there were cycles, or until one had [`Cycles::MAX_ENERGY`]. In
+/// the publication the entry with the fewest turns comes next, which does the
+/// same. Its second rule, that the rarest path comes first among those with as
+/// many turns, is not here.
+///
 /// **The energy** is how many inputs the random stages make in a turn. With
 /// [`Power::Explore`] it starts at 128, and is changed by four things:
 ///
@@ -100,6 +109,8 @@ pub struct Cycles {
     next_favored: usize,
     /// @brief The next one that is looked at when no favored one is left.
     next_other: usize,
+    /// @brief The entry that had the last turn, if it has to catch up.
+    behind: Option<usize>,
 }
 
 impl Cycles {
@@ -144,6 +155,7 @@ impl Cycles {
             cycle: 0,
             next_favored: 0,
             next_other: 0,
+            behind: None,
         }
     }
 
@@ -172,6 +184,11 @@ impl Cycles {
     ///
     /// @return Its position, or `None` at the end of the cycle.
     fn advance(&mut self, rng: &mut Rng) -> Option<usize> {
+        let equal = self.favored.as_ref().is_none_or(|set| set.count() == 0);
+        let behind = self.behind.take();
+        if let Some(entry) = behind.filter(|entry| equal || self.is_favored(*entry)) {
+            return Some(entry);
+        }
         while self.next_favored < self.rows.len() {
             let entry = self.next_favored;
             self.next_favored = entry.saturating_add(1);
@@ -182,7 +199,6 @@ impl Cycles {
         // Every favored entry had its turn. An entry that was there before never
         // starts to be favored, so the ones that this goes through next were not
         // missed above.
-        let equal = self.favored.as_ref().is_none_or(|set| set.count() == 0);
         while let Some(row) = self.rows.get_mut(self.next_other) {
             let entry = self.next_other;
             self.next_other = entry.saturating_add(1);
@@ -359,6 +375,8 @@ impl Scheduler for Cycles {
             row.chosen = row.chosen.saturating_add(1);
             row.last_cycle = self.cycle;
             row.skipped = 0;
+            let is_behind = u64::from(row.chosen) < self.cycle && energy.get() < Self::MAX_ENERGY;
+            self.behind = (self.power == Power::Fast && is_behind).then_some(position);
         }
         Choice { position, energy }
     }

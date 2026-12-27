@@ -1,0 +1,11 @@
+# The words of whole-word.c, as somebody would write them down who read its
+# documentation and not its code: one of them is the one that it compares, and
+# nothing says which.
+command_hello="HELLO"
+command_quit="QUIT"
+command_name="NAME "
+mark_joined="SPLICED!"
+mark_alone="ALONE..!"
+version="v1.0"
+separator=": "
+end_of_line="\x0d\x0a"

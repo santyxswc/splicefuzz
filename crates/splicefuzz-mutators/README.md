@@ -2,7 +2,7 @@
 
 The mutators of [splicefuzz](https://github.com/santyxswc/splicefuzz), a coverage-guided fuzzer for C and C++ programs: how a new input is made out of an existing one.
 
-`Havoc` is the one that campaigns use. It performs a random number of small random operations on an input (flip a bit, add to an integer, delete, copy or insert a block) and records each operation it performed. The record is data: applied to the original input, it gives the mutated bytes again. That is how splicefuzz rebuilds a saved input from the seed it descends from.
+`Havoc` performs a random number of small random operations on an input (flip a bit, add to an integer, delete, copy or insert a block) and records each operation it performed. The record is data: applied to the original input, it gives the mutated bytes again. That is how splicefuzz rebuilds a saved input from the seed it descends from.
 
 ```rust
 use splicefuzz_core::mutation::apply_all;
@@ -25,11 +25,12 @@ fn main() -> Result<(), splicefuzz_core::mutation::ApplyAllError> {
 }
 ```
 
-Three more pieces are ready, and **`splicefuzz fuzz` uses none of them yet**:
+There is more around it:
 
 * `Havoc::with_dictionary` also puts the words of a dictionary over the input or into it. Without a dictionary nothing changes.
 * `splice` joins the start of an input and the end of another, as two operations on the first one.
 * `walk` gives every small change of an input in order: flips, sums, boundary values and words. It is lazy, says beforehand how many there are, and leaves out those that an earlier stage made.
+* `stages` puts these together as the stages of a campaign, by its configuration: `Walking`, which walks a new entry once, the random stage with `Havoc`, and `Splicing`, which joins an entry with others when the queue gives nothing new. It is what `splicefuzz fuzz` uses.
 
 ```rust
 use splicefuzz_core::dictionary::{DictionaryError, DictionaryLimits, parse};

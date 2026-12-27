@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-There are also pieces that `fuzz` does not use yet: `load_dictionary`, `Havoc::with_dictionary`, `splice` and `walk`.
+`FuzzOptions` has the switches of a campaign: dictionaries, the schedule, trimming, splicing, walks. The pieces behind them are there too: `load_dictionary`, `Havoc::with_dictionary`, `splice` and `walk`.
 
 The results implement `serde::Serialize` and serialize to the objects that [the document of the command line](https://github.com/santyxswc/splicefuzz/blob/main/docs/cli.md) describes, where everything that the target chose is printable ASCII.
 

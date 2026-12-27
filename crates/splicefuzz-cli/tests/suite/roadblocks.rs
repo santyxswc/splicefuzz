@@ -1,19 +1,19 @@
 /*
  * @file roadblocks.rs
- * @brief What coverage buys: the same campaigns with it and without it.
+ * @brief What gets a campaign through each roadblock, and what does not.
  * @author Santiago Caicedo
  * @date 2026-12-26
  * @since 0.3.0
  * @copyright Apache-2.0
  */
 
-//! @brief What coverage buys: the same campaigns with it and without it.
+//! @brief What gets a campaign through each roadblock, and what does not.
 //!
-//! The two gates need minutes, so they are ignored unless somebody asks for
+//! The gates need minutes, so they are ignored unless somebody asks for
 //! them, and have a job of their own in CI:
 //! `cargo nextest run --package splicefuzz-cli --run-ignored only`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -27,8 +27,8 @@ const SEEDS: std::ops::RangeInclusive<u64> = 1..=10;
 /// than it needs.
 const DEADLINE: Duration = Duration::from_secs(3600);
 
-/// @brief The one of them that finds the bug first.
-const QUICKEST: u64 = 9;
+/// @brief The one of them that finds the bug of the magic bytes first.
+const QUICKEST: u64 = 7;
 
 /// @brief The first crash of 0.4.0 with some of the seeds: the seed and the
 /// execution.
@@ -36,24 +36,32 @@ const BEFORE_THE_SCHEDULER: [(u64, u64); 2] = [(5, 2682), (10, 6715)];
 
 /// @brief How a campaign looks for the bug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// @brief Without looking at the coverage.
     Blind,
-    /// @brief With coverage, and the default schedule.
-    Guided,
-    /// @brief With coverage, and what 0.4.0 did with its queue.
-    Uniform,
+    /// @brief With coverage, and these options besides.
+    Guided(&'static str),
+    /// @brief With coverage and the dictionary of the roadblock.
+    Dictionary,
 }
+
+/// @brief With coverage, and the default of everything else.
+pub const GUIDED: Kind = Kind::Guided("");
+
+/// @brief With coverage, and nothing that 0.4.0 did not have.
+const LIKE_0_4_0: Kind = Kind::Guided("--schedule uniform --no-trim --block-sizes even");
 
 /// @brief A roadblock of `targets/manifest.toml`.
 #[derive(Debug)]
-struct Roadblock {
+pub struct Roadblock {
     /// @brief Its name, which is the one of its program too.
-    name: String,
+    pub name: String,
     /// @brief The signal of its bug.
     signal: u64,
-    /// @brief The only seed.
-    seed: String,
+    /// @brief The seeds.
+    seeds: Vec<String>,
+    /// @brief The file with its words, if it has one.
+    dictionary: Option<PathBuf>,
     /// @brief The longest input.
     max_len: u32,
     /// @brief Executions of a campaign with coverage.
@@ -68,22 +76,28 @@ impl Roadblock {
     /// @param name Its name.
     ///
     /// @return The roadblock.
-    fn read(name: &str) -> Self {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/manifest.toml");
-        let text = std::fs::read_to_string(path).unwrap();
+    pub fn read(name: &str) -> Self {
+        let targets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets");
+        let text = std::fs::read_to_string(targets.join("manifest.toml")).unwrap();
         let entry = text
             .split("[[roadblock]]")
             .find(|entry| entry.contains(&format!("\nname = \"{name}\"\n")))
             .unwrap();
         // The manifest promises one line for each value.
-        let value = |key: &str| {
-            let line = entry.lines().find_map(|line| line.strip_prefix(key));
-            line.unwrap().strip_prefix(" = ").unwrap().trim_matches('"')
+        let given = |key: &str| {
+            let mut lines = entry.lines().filter_map(|line| line.split_once(" = "));
+            let line = lines.find(|(name, _)| *name == key);
+            line.map(|(_, value)| value.trim_matches('"'))
         };
+        let value = |key: &str| given(key).unwrap();
         Self {
             name: value("name").to_owned(),
             signal: value("signal").parse().unwrap(),
-            seed: value("seed").to_owned(),
+            seeds: ["seed", "second-seed"]
+                .into_iter()
+                .filter_map(|key| given(key).map(str::to_owned))
+                .collect(),
+            dictionary: given("dictionary").map(|path| targets.join(path)),
             max_len: value("max-len").parse().unwrap(),
             budget: value("budget").parse().unwrap(),
             blind_budget: value("blind-budget").parse().unwrap(),
@@ -97,12 +111,16 @@ impl Roadblock {
     /// @param kind How it looks for it.
     ///
     /// @return The execution that found the bug.
-    fn solve(&self, seed: u64, kind: Kind) -> Option<u64> {
+    pub fn solve(&self, seed: u64, kind: Kind) -> Option<u64> {
         let name = format!("roadblock-{}-{kind:?}-{seed}", self.name);
-        let place = Place::new(&name, &[("seed", self.seed.as_bytes())]);
+        let numbers = ["1", "2"].into_iter();
+        let seeds: Vec<_> = numbers
+            .zip(self.seeds.iter().map(String::as_bytes))
+            .collect();
+        let place = Place::new(&name.replace(['"', '(', ')', ' '], ""), &seeds);
         let budget = match kind {
             Kind::Blind => self.blind_budget,
-            Kind::Guided | Kind::Uniform => self.budget,
+            Kind::Guided(_) | Kind::Dictionary => self.budget,
         };
         let options = format!(
             "--deterministic --quiet --seed {seed} --budget {budget}x --max-len {}",
@@ -110,9 +128,12 @@ impl Roadblock {
         );
         let mut command = match kind {
             Kind::Blind => place.fuzz(&options),
-            Kind::Guided => place.guided(&options),
-            Kind::Uniform => place.guided(&format!("{options} --schedule uniform --no-trim")),
+            Kind::Guided(more) => place.guided(&format!("{options} {more}")),
+            Kind::Dictionary => place.guided(&options),
         };
+        if kind == Kind::Dictionary {
+            command.arg("-x").arg(self.dictionary.as_ref().unwrap());
+        }
         command.arg("--").arg(splicefuzz_e2e::program(&self.name));
         let mut child = start(&mut command);
         let start = Instant::now();
@@ -169,11 +190,15 @@ impl Roadblock {
     }
 }
 
-#[test]
-#[ignore = "a gate that needs minutes, with a job of its own in CI"]
-fn with_coverage_ten_campaigns_of_ten_get_through_the_magic_bytes() {
-    let roadblock = Roadblock::read("magic-bytes");
-    let solved = roadblock.solve_all(Kind::Guided);
+/// @brief Checks that the ten campaigns find the bug, and how much of their budget is
+/// left.
+///
+/// @param name The roadblock.
+///
+/// @param kind How they look for it.
+fn all_get_through(name: &str, kind: Kind) {
+    let roadblock = Roadblock::read(name);
+    let solved = roadblock.solve_all(kind);
     assert!(solved.iter().all(Option::is_some), "{solved:?}");
     // The margin of the budget. If a change of the engine takes it away, the
     // manifest needs another measurement.
@@ -183,24 +208,59 @@ fn with_coverage_ten_campaigns_of_ten_get_through_the_magic_bytes() {
     assert!(*slowest <= roadblock.blind_budget, "{solved:?}");
 }
 
-#[test]
-#[ignore = "a gate that needs minutes, with a job of its own in CI"]
-fn without_coverage_none_of_the_same_campaigns_does() {
-    let solved = Roadblock::read("magic-bytes").solve_all(Kind::Blind);
-    assert_eq!(solved, [None; 10]);
+/// @brief Checks that none of the ten campaigns finds the bug.
+///
+/// @param name The roadblock.
+///
+/// @param kind How they look for it.
+fn none_gets_through(name: &str, kind: Kind) {
+    assert_eq!(Roadblock::read(name).solve_all(kind), [None; 10]);
 }
 
 #[test]
-fn a_campaign_with_coverage_gets_through_the_magic_bytes() {
-    // One of the ten, and the quickest, for whoever does not run the gates.
-    let solved = Roadblock::read("magic-bytes").solve(QUICKEST, Kind::Guided);
-    assert!(solved.is_some());
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn with_coverage_ten_campaigns_of_ten_get_through_the_magic_bytes() {
+    all_get_through("magic-bytes", GUIDED);
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn without_coverage_none_of_the_same_campaigns_does() {
+    none_gets_through("magic-bytes", Kind::Blind);
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn a_dictionary_gets_all_of_them_through_a_whole_word_and_nothing_else_does() {
+    all_get_through("whole-word", Kind::Dictionary);
+    none_gets_through("whole-word", GUIDED);
+    none_gets_through("whole-word", Kind::Blind);
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn splicing_gets_all_of_them_through_two_halves_and_nothing_else_does() {
+    all_get_through("two-halves", GUIDED);
+    none_gets_through("two-halves", Kind::Guided("--no-splice"));
+    none_gets_through("two-halves", Kind::Blind);
+}
+
+#[test]
+fn a_campaign_gets_through_each_roadblock() {
+    // One of the ten, for whoever does not run the gates.
+    for (name, seed, kind) in [
+        ("magic-bytes", QUICKEST, GUIDED),
+        ("whole-word", 1, Kind::Dictionary),
+        ("two-halves", 1, GUIDED),
+    ] {
+        assert!(Roadblock::read(name).solve(seed, kind).is_some(), "{name}");
+    }
 }
 
 #[test]
 fn a_uniform_schedule_without_trimming_is_the_campaign_of_0_4_0() {
     let roadblock = Roadblock::read("magic-bytes");
     for (seed, execution) in BEFORE_THE_SCHEDULER {
-        assert_eq!(roadblock.solve(seed, Kind::Uniform), Some(execution));
+        assert_eq!(roadblock.solve(seed, LIKE_0_4_0), Some(execution));
     }
 }

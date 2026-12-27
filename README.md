@@ -21,7 +21,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
 
-What it does not do yet: `fuzz` does not join two inputs or use a dictionary, although the library has both, does not minimize a crash, does not group crashes by cause, and does not look at comparisons, so a word that is compared all at once stops it. All of that is [planned](#versions).
+What it does not do yet: `fuzz` does not minimize a crash, does not group crashes by cause, and does not look at comparisons, so a word that is compared all at once stops it unless a dictionary has the word (`-x`). All of that is [planned](#versions).
 
 **The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
 
@@ -143,7 +143,7 @@ target     /work/target/magic-bytes
 output     target/blind
 ```
 
-[`docs/roadblocks.md`](docs/roadblocks.md) has ten campaigns of each kind, with a larger budget: all of those with coverage find the bug, and none of the blind ones does.
+[`docs/roadblocks.md`](docs/roadblocks.md) has fifty campaigns of each kind on this target, with a larger budget: all of those with coverage find the bug, and none of the blind ones does.
 
 A campaign that is run again in another directory leaves the same files. Only the log, which has times, and what the target wrote, which can have addresses, are left out of the comparison. The summary comes first, and then `diff` finds no difference:
 

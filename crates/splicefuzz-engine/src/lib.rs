@@ -69,9 +69,9 @@ mod showmap;
 mod stage;
 
 pub use campaign::{
-    Budget, CampaignConfig, CampaignError, Cost, Coverage, Deadline, DeadlineRule, Ports,
-    PortsError, ProgressInterval, QueueWork, Reproducibility, Schedule, StopReason, Summary,
-    Trimmed, campaign,
+    BlockSizes, Budget, CampaignConfig, CampaignError, Cost, Coverage, Deadline, DeadlineRule,
+    Mutations, Ports, PortsError, ProgressInterval, QueueWork, Reproducibility, Schedule,
+    StopReason, Summary, Trimmed, campaign,
 };
 pub use cmin::{CminConfig, Fate, Reduced, cmin};
 pub use control::{Clock, StopSignal};

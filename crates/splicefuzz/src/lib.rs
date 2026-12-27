@@ -99,9 +99,9 @@ pub use splicefuzz_core::dictionary::{
 };
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{
-    Budget, CampaignConfig, Cost, Coverage, Event, EventSink, FindingCounts, FindingKind,
-    QueueWork, ReportOutcome, Reproducibility, Reproduction, Schedule, StopReason, StopSignal,
-    Summary, Trimmed,
+    BlockSizes, Budget, CampaignConfig, Cost, Coverage, Event, EventSink, FindingCounts,
+    FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction, Schedule,
+    StopReason, StopSignal, Summary, Trimmed,
 };
 pub use splicefuzz_exec::{
     CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,

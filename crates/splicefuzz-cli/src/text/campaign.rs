@@ -10,11 +10,12 @@
 //! @brief Lays out a campaign, and the history of an input, as text for people.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use splicefuzz::{
-    Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport, LineageReport, QueueWork,
-    Reproducibility, Schedule, Signal, StopReason, signal_name,
+    BlockSizes, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport,
+    LineageReport, QueueWork, Reproducibility, Schedule, Signal, StopReason, signal_name,
 };
 
 use super::{bytes, path, tenths};
@@ -148,6 +149,10 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         lines.push(format!("coverage   {}", reached(coverage)));
         lines.extend(queue(report));
     }
+    if !report.dictionaries.is_empty() {
+        let words = u64::try_from(report.config.mutations.tokens).unwrap_or(u64::MAX);
+        lines.push(format!("dictionary {}", plural(words, "word")));
+    }
     if summary.slow > 0 {
         lines.push(format!(
             "slow       {} needed more than the deadline and ended, and {} not saved",
@@ -182,7 +187,7 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         Reproducibility::Kept if summary.executions == 0 => "repeat     nothing was run".to_owned(),
         _ if report.config.schedule_has_clock() => format!(
             "repeat     {}: how long an entry takes decided how often it was changed. A campaign \
-             with --deterministic can be repeated",
+             with --deterministic or --cost work can be repeated",
             style.paint(Tone::Attention, "not exactly")
         ),
         Reproducibility::Kept => format!("repeat     {again}"),
@@ -239,8 +244,8 @@ fn queue(report: &FuzzReport) -> Vec<String> {
 ///
 /// @param report The campaign.
 ///
-/// @return The options, each one after a space. Nothing in a blind campaign, which
-/// has no choice.
+/// @return The options, each one after a space. The ones that have their default are
+/// left out, except for the schedule. A blind campaign has none about its queue.
 fn choices(report: &FuzzReport) -> String {
     let mut text = String::new();
     if report.deterministic {
@@ -249,12 +254,29 @@ fn choices(report: &FuzzReport) -> String {
     if report.summary.coverage.is_some() {
         text.push_str(" --schedule ");
         text.push_str(report.config.schedule.name());
-        if !report.config.favored && report.config.schedule != Schedule::Uniform {
+        let cycles = report.config.schedule != Schedule::Uniform;
+        if cycles && !report.config.favored {
             text.push_str(" --no-favored");
         }
         if report.config.trim.is_none() {
             text.push_str(" --no-trim");
         }
+        if cycles && report.config.cost == Cost::Work && !report.deterministic {
+            text.push_str(" --cost work");
+        }
+        if cycles && !report.config.mutations.splice {
+            text.push_str(" --no-splice");
+        }
+    }
+    if report.config.mutations.walk.is_some() {
+        text.push_str(" --walk");
+    }
+    if report.config.mutations.blocks == BlockSizes::Even {
+        text.push_str(" --block-sizes even");
+    }
+    for dictionary in &report.dictionaries {
+        // Writing to a string does not fail.
+        let _ = write!(text, " -x {}", path(dictionary));
     }
     text
 }

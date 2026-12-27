@@ -8,7 +8,7 @@ What it has:
 * `Escaped` displays bytes that the target controls without their effects. No control character and no escape sequence reaches the terminal, and the original bytes can be read back from what is displayed.
 * `coverage` says whether an execution reached something new. A `Trace` has one count for each edge of the target. `classify` puts the counts in `Buckets`, and `Seen` compares the result with everything before it and gives a `Novelty`. A trace also has a name, `PathId`, to count how often it was seen. Counts that were not put in buckets cannot be compared: it does not compile.
 * `rng` is the random generator of a campaign, with an independent stream for each consumer. The same seed gives the same values in every release.
-* `dictionary` reads the words of a dictionary in the format of AFL, as hostile input. A campaign does not use one yet.
+* `dictionary` reads the words of a dictionary in the format of AFL, as hostile input.
 * `mutation` describes the changes to an input as data, and performs them with one strict function. A change can carry bytes of its own, such as a word. `lineage` writes where an input comes from, a seed or a parent and its operations, as a canonical text record, and reads it back as hostile input.
 
 ```rust

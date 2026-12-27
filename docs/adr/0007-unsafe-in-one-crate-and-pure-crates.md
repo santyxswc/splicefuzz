@@ -44,6 +44,8 @@ Chosen option: "One crate with `unsafe`, pure crates that are `no_std`, and a de
 | `splicefuzz` | Facade: one function per use case | Yes | Forbidden |
 | `splicefuzz-cli` | Arguments, exit codes, escaped output | Yes | Forbidden |
 
+**Note of 0.5.0 (2026-12-27).** The parser of dictionaries is in `splicefuzz-core` and not in `splicefuzz-mutators`: `splicefuzz-store` reads the file, and an adapter does not depend on the mutators. What a mutator does with the words is in `splicefuzz-mutators`, as the table says. Both crates are pure, so the rule is the same.
+
 "Forbidden" is `unsafe_code = "forbid"`, which the compiler enforces. The first five crates are the pure ones: `no_std` with `alloc`. They have no function that opens a file, starts a process or reads the clock.
 
 **The dependency rule.** Dependencies point towards `splicefuzz-core` and never back. The engine defines the traits it needs, the outer crates implement them, and only the facade puts them together. `splicefuzz-core` and `splicefuzz-proto` have no third-party dependency.

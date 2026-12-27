@@ -264,6 +264,36 @@ impl From<&CampaignConfig> for Scheduling {
     }
 }
 
+/// @brief What is done to an entry in its turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Mutating {
+    /// @brief `small` or `even`: how long the blocks of the random changes are.
+    pub block_sizes: &'static str,
+    /// @brief Whether entries are joined with others. Always `false` with the
+    /// schedule `uniform`.
+    pub splice: bool,
+    /// @brief Most inputs of the walks of an entry. `null` without walks.
+    pub walk_inputs: Option<u32>,
+    /// @brief Words of the dictionaries. 0 without one.
+    pub dictionary_tokens: usize,
+}
+
+impl From<&CampaignConfig> for Mutating {
+    /// @brief Takes what decides it.
+    ///
+    /// @param config The configuration.
+    ///
+    /// @return Its serialized form.
+    fn from(config: &CampaignConfig) -> Self {
+        Self {
+            block_sizes: config.mutations.blocks.name(),
+            splice: config.splices(),
+            walk_inputs: config.mutations.walk.map(Into::into),
+            dictionary_tokens: config.mutations.tokens,
+        }
+    }
+}
+
 /// @brief Names a table of buckets.
 ///
 /// @param buckets The table.

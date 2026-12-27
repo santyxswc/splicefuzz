@@ -11,7 +11,9 @@
 
 use std::num::NonZeroU32;
 
-use splicefuzz::{Budget, CampaignConfig, Cost, Signal, Summary, TargetGuards, Trimmed};
+use splicefuzz::{
+    BlockSizes, Budget, CampaignConfig, Cost, Mutations, Signal, Summary, TargetGuards, Trimmed,
+};
 
 use super::*;
 
@@ -58,6 +60,8 @@ fn report() -> FuzzReport {
         guards: None,
         target: "/t\x1b".into(),
         output: "out\r".into(),
+        dictionaries: Vec::new(),
+        words_above_level: 0,
         seeds_used: 3,
         skipped: Vec::new(),
         incomplete_sweeps: 0,
@@ -276,10 +280,29 @@ fn the_repeat_line_has_what_decides_the_inputs() {
     );
 
     report.config.schedule = Schedule::Explore;
+    report.config.mutations = Mutations {
+        blocks: BlockSizes::Even,
+        splice: false,
+        walk: Some(Mutations::WALK_INPUTS),
+        tokens: 1,
+    };
+    report.dictionaries = vec!["a.dict".into(), "b\x1b".into()];
+    let text = fuzz(&report, Style::PLAIN);
+    assert!(text.contains("\ndictionary 1 word\n"), "{text}");
+    let options = "--schedule explore --no-favored --no-trim --cost work --no-splice --walk \
+                   --block-sizes even -x a.dict -x b\\x1b --executor ";
+    assert!(text.contains(options), "{text}");
     report.config.cost = Cost::Time;
     let text = fuzz(&report, Style::PLAIN);
     assert!(
         text.contains("\nrepeat     not exactly: how long an entry takes"),
         "{text}"
     );
+
+    // A blind campaign has the ones that are not about its queue.
+    report.summary.coverage = None;
+    report.config.schedule = Schedule::Uniform;
+    let text = fuzz(&report, Style::PLAIN);
+    let options = "2000x --walk --block-sizes even -x a.dict -x b\\x1b --executor ";
+    assert!(text.contains(options), "{text}");
 }

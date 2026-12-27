@@ -15,9 +15,9 @@ use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_core::mutation::{MutationOp, apply, apply_all};
 use splicefuzz_engine::{
-    CampaignError, Corpus, Material, Ports, Random, Schedule, Stage, Turn, Unreadable, campaign,
+    CampaignError, Corpus, Material, Random, Schedule, Stage, Turn, Unreadable, campaign,
 };
-use splicefuzz_synthetic::{MemoryCorpus, MemoryPorts, SyntheticTarget, ports, scheduled};
+use splicefuzz_synthetic::{MemoryCorpus, SyntheticTarget, ports, scheduled, with_stages};
 
 use crate::support::{MAX_LEN, executions, havoc};
 
@@ -126,40 +126,6 @@ impl Stage for Join {
             }
         }
         Ok(true)
-    }
-}
-
-/// @brief Puts other stages in the ports.
-///
-/// @param usual The ports.
-///
-/// @param stages The stages.
-///
-/// @return The ports with them.
-fn with_stages<G>(
-    usual: MemoryPorts<SyntheticTarget, splicefuzz_mutators::Havoc>,
-    stages: G,
-) -> Ports<
-    SyntheticTarget,
-    MemoryCorpus,
-    splicefuzz_synthetic::MemoryFindings,
-    splicefuzz_engine::CoverageFeedback,
-    splicefuzz_engine::Configured,
-    G,
-    splicefuzz_synthetic::Recorder,
-    splicefuzz_synthetic::ManualClock,
-    splicefuzz_synthetic::StopFlag,
-> {
-    Ports {
-        executor: usual.executor,
-        corpus: usual.corpus,
-        findings: usual.findings,
-        feedback: usual.feedback,
-        scheduler: usual.scheduler,
-        stages,
-        events: usual.events,
-        clock: usual.clock,
-        stop: usual.stop,
     }
 }
 

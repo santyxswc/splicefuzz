@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use serde_json::json;
+use splicefuzz_contract::marked;
 
 use crate::campaign::{finish, start};
 use crate::support::{complaint, parse, splicefuzz, stdout, vacant};
@@ -301,6 +302,50 @@ fn what_cannot_be_used_is_refused_and_nothing_is_written() {
     fs::remove_dir(&empty.all).unwrap();
     let line = complaint(&empty.run("", "coverage"), 2);
     assert!(line.contains("/cmin-empty/all"), "{line}");
+}
+
+#[test]
+fn a_file_is_whole_or_has_no_name_if_the_program_is_killed_while_it_writes() {
+    // One file for each path, and large, so that writing them takes a while.
+    let large = |first: u8| vec![first; 24 << 20];
+    let files = [large(b'a'), large(b'b'), large(b'x')];
+    let named: [(&[u8], &[u8]); 3] = [(b"1", &files[0]), (b"2", &files[1]), (b"3", &files[2])];
+    let corpus = Corpus::new("cmin-killed", &named);
+    let mut command = corpus.cmin("--max-len 24MiB --no-check");
+    command.arg("--").arg(splicefuzz_e2e::program("coverage"));
+    let mut child = start(&mut command);
+    let entries = || fs::read_dir(&corpus.few).map_or(0, Iterator::count);
+    while entries() == 0 && child.try_wait().unwrap().is_none() {
+        std::thread::yield_now();
+    }
+    // Where it is by now depends on the machine. What is checked does not.
+    child.kill().unwrap();
+    finish(child);
+    for (name, bytes) in corpus.kept() {
+        if let Ok(number) = name.parse::<usize>() {
+            assert!(bytes == files[number - 1], "{name} was cut");
+        } else {
+            // What was cut has a name that no corpus uses.
+            assert!(name.starts_with('.'), "{name}");
+        }
+    }
+    // It is not taken for a reduced corpus, nor written over.
+    let line = complaint(&corpus.run("--max-len 24MiB", "coverage"), 2);
+    assert!(line.contains("not empty"), "{line}");
+    fs::remove_dir_all(corpus.all.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn no_process_that_a_target_leaves_survives() {
+    let corpus = Corpus::new("cmin-leaves", &[(b"1", b"a"), (b"2", b"b")]);
+    let mark = "-mark-cmin-leaves";
+    let mut command = corpus.cmin("--format json");
+    command.arg("--");
+    command.arg(splicefuzz_e2e::program("new-session-coverage"));
+    command.args(["exit", mark]);
+    let report = parse(&stdout(&finish(start(&mut command)), 0));
+    assert_eq!(report["cleanup_complete"], true);
+    assert_eq!(marked(mark), [0; 0]);
 }
 
 #[test]

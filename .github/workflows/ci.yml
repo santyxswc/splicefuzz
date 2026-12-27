@@ -141,8 +141,9 @@ jobs:
           path: ${{ runner.temp }}/doctor/
           if-no-files-found: error
 
-  # What coverage buys, on a compiled target (docs/roadblocks.md): ten campaigns
-  # with it and the same ten without it. They need minutes, and nothing of what
+  # What coverage, a dictionary and splicing buy, on compiled targets
+  # (docs/roadblocks.md): ten campaigns with each, which all find the bug, and the
+  # same ten without it, of which none does. They need minutes, and nothing of what
   # they run is measured, so they are not in the job of the tests.
   roadblocks:
     name: Roadblocks
@@ -230,13 +231,13 @@ jobs:
       # Half of the word is in the seed, so that this takes a minute and not
       # several. The whole word is what the job of the roadblocks is for. The
       # edges can have other numbers than with another clang, and then a seed
-      # gives another campaign, so there are three.
+      # gives another campaign, so there are five. One in five finds nothing.
       - name: Fuzz it until the crash
         run: |
           cd "$RUNNER_TEMP/oldest"
           mkdir seeds
           printf BOAAAAAA > seeds/a
-          for seed in 1 2 3; do
+          for seed in 1 2 3 4 5; do
             code=0
             "$GITHUB_WORKSPACE/target/release/splicefuzz" fuzz -i seeds -o "out-$seed" --seed "$seed" \
               --max-len 48 --budget 30000x --deterministic --quiet -- ./magic-bytes > summary || code=$?

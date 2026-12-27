@@ -21,7 +21,7 @@ use splicefuzz_core::mutation::{
     Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply,
 };
 use splicefuzz_core::rng::Rng;
-use splicefuzz_engine::Mutator;
+use splicefuzz_engine::{BlockSizes, Mutator};
 
 use crate::{boundary, number};
 
@@ -48,6 +48,9 @@ pub struct HavocConfig {
     /// @brief Most operations of one call. 64 by default. One that is not a
     /// power of two counts as the power below it.
     pub max_stack: NonZeroU32,
+    /// @brief How long the blocks are, up to `max_block`. [`BlockSizes::Small`] by
+    /// default.
+    pub blocks: BlockSizes,
 }
 
 impl Default for HavocConfig {
@@ -59,6 +62,7 @@ impl Default for HavocConfig {
             max_len: 1 << 20,
             max_block: number(4096),
             max_stack: number(64),
+            blocks: BlockSizes::default(),
         }
     }
 }
@@ -145,6 +149,18 @@ const WEIGHTS: [(Kind, u32); 12] = [
     (Kind::OverwriteToken, 2),
     (Kind::InsertToken, 2),
 ];
+
+/// @brief The longest block of each tier of [`BlockSizes::Small`], and how often the
+/// tier is chosen. The last tier goes up to [`HavocConfig::max_block`].
+///
+/// The idea of tiers with ends near 32 and 128 bytes, and that small blocks come
+/// first, is of `afl-fuzz` (M. Zalewski, the limits that its `config.h` documents).
+/// The weights are of this project. One block of 16 can have any length, so that
+/// a target that needs a long input still gets one.
+///
+/// With the default largest block, the mean of a block is 61 bytes. It is 787 with
+/// [`BlockSizes::Even`].
+const TIERS: [(u32, u32); 3] = [(31, 12), (127, 3), (u32::MAX, 1)];
 
 /// @brief Largest number that is added to an integer or subtracted from it.
 ///
@@ -367,13 +383,20 @@ impl Havoc {
     /// is. Drawn uniformly, almost every block would be long, and it would
     /// replace most of a small input.
     ///
+    /// With [`BlockSizes::Small`] a tier is drawn before, which lowers the limit. If
+    /// the limit is in the first tier already, nothing more is drawn, and both
+    /// sizes are the same.
+    ///
     /// @param rng The generator.
     ///
     /// @param limit Longest block that is possible here.
     ///
     /// @return The length, or `None` if the limit is 0.
     fn block(&self, rng: &mut Rng, limit: u32) -> Option<NonZeroU32> {
-        let limit = NonZeroU32::new(limit)?.min(self.config.max_block);
+        let mut limit = NonZeroU32::new(limit)?.min(self.config.max_block);
+        if self.config.blocks == BlockSizes::Small && limit.get() > TIERS[0].0 {
+            limit = limit.min(tier(rng));
+        }
         let shortest = power_of_two(rng, limit);
         let above = limit.get().checked_sub(shortest.get())?;
         let choices = NonZeroU32::MIN.saturating_add(above).min(shortest);
@@ -409,6 +432,24 @@ impl Mutator for Havoc {
             applied.extend(accepted);
         }
     }
+}
+
+/// @brief Draws a tier of the lengths of blocks, by its weight.
+///
+/// @param rng The generator.
+///
+/// @return The longest block of the tier.
+fn tier(rng: &mut Rng) -> NonZeroU32 {
+    let total = TIERS.into_iter().map(|(_, weight)| weight).sum();
+    let mut left = rng.below_u32(number(total));
+    for (longest, weight) in TIERS {
+        match left.checked_sub(weight) {
+            Some(rest) => left = rest,
+            None => return number(longest),
+        }
+    }
+    // The number was below the sum of the weights.
+    NonZeroU32::MAX
 }
 
 /// @brief Draws a power of two, each with the same probability.

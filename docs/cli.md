@@ -11,6 +11,8 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
                 [--schedule explore|fast|uniform] [--no-favored] [--no-trim]
+                [--cost time|work] [-x <DICTIONARY>]... [--no-splice] [--walk]
+                [--block-sizes small|even]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
@@ -187,6 +189,11 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--schedule SCHEDULE` | `explore` | [Which entry is changed next](#which-entry-is-changed-next), and how often: `explore`, `fast` or `uniform`. With `--blind` it is always `uniform` |
 | `--no-favored` | off | Gives every entry one turn in each cycle, and not first the cheapest one for each edge. It changes nothing with `uniform` |
 | `--no-trim` | off | Keeps a new entry as it is, and does not look for a shorter one that reaches the same |
+| `--cost COST` | `time`, or `work` with `--deterministic` | What makes an entry cheap, besides being short: how long the target takes with it, or how many edges it passes. With `time` the campaign cannot be repeated, so `--deterministic` refuses it. It changes nothing with `uniform` |
+| `-x FILE`, `--dictionary FILE` | none | [A dictionary](#dictionaries): words that the target may compare its input with. Can be repeated |
+| `--no-splice` | off | Does not [join an entry with others](#how-an-entry-is-changed). It changes nothing with `uniform`, which never does |
+| `--walk` | off | Makes every small change of a new entry once, in order. It is [not `--deterministic`](#how-an-entry-is-changed) |
+| `--block-sizes SIZES` | `small` | How long the blocks are that a random change inserts, removes or overwrites. `small`: up to 31 bytes in most of them. `even`: every power of two up to 4096 as often, as in 0.4.0 |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
 | `--timeout TIME` | from the seeds | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds. [Below](#deadlines) is what happens without it |
 | `--hang-timeout TIME` | 3 times the deadline, at least `1s` | How long an input that was running at its deadline may take in a new process. If it does not end either, it is a hang. It cannot be shorter than the deadline |
@@ -194,7 +201,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
-**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input, no execution reaches its deadline, and the campaign has `--deterministic`, `--schedule uniform` or `--blind`. Without any of them, how long an entry takes decides how often it is changed. The line `repeat` of the summary has the options for it, with the executor that ran, or says why the campaign does not repeat. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
+**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input, no execution reaches its deadline, and the campaign has `--deterministic`, `--cost work`, `--schedule uniform` or `--blind`. Without any of them, how long an entry takes decides how often it is changed. The line `repeat` of the summary has the options for it, with the executor that ran, or says why the campaign does not repeat. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
 
 **Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs, and then up to 512 times more to make it shorter. The [protocol](protocol.md) says what the target and the fuzzer share.
 
@@ -217,10 +224,41 @@ There is one warning if the target loaded an instrumented library after its star
 | Schedule | What it does |
 | --- | --- |
 | `explore` | Goes through the queue in cycles. The cheapest entry for each edge has a turn in every cycle, and the others in some. A turn is from 16 to 4096 inputs: more for an entry that is quick, reaches much, is new or is far from a seed |
-| `fast` | The same, with more inputs for the entries whose path few inputs take, and more each time |
-| `uniform` | Takes any entry with the same probability, and makes one input from it. With `--no-trim`, this is what 0.4.0 did |
+| `fast` | The same, with more inputs for the entries whose path few inputs take, and more each time. A new entry gets its first turns one after another |
+| `uniform` | Takes any entry with the same probability, and makes one input from it. With `--no-trim --block-sizes even`, this is what 0.4.0 did |
 
 A new entry is **trimmed**: blocks are removed from it as long as the target reaches exactly the same edges, with the same ranges of counts. A shorter form of a seed is a new entry, and the seed is not changed any more. How both work, and where the ideas come from, is in [`architecture.md`](architecture.md#which-entry-has-a-turn). [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has a measurement of the three on one small target. It does not say which one is the best for yours.
+
+### How an entry is changed
+
+In a turn, an entry goes through up to three stages, in this order:
+
+1. **The walk**, only with `--walk` and only in the first turn of the entry. It makes every small change once: each bit flipped, small numbers added, boundary values written, and each word of the dictionaries at each place. It makes at most 65536 inputs for an entry. A kind of change that does not fit in what is left of them is left out whole. An entry of more than 1024 bytes is not walked.
+2. **The random changes**, always. Each input has a random number of them, up to 64.
+3. **Splicing**, unless there is `--no-splice`. The start of the entry is joined with the end of another one, and the result is changed at random. It only happens after a whole cycle that added nothing to the queue.
+
+**`--walk` and `--deterministic` are two things.** AFL calls its walks "the deterministic stages", because they draw no random numbers, and its option `-D` is about them. Here `--deterministic` says that the campaign can be repeated, whatever its stages are. A campaign can have any of the two, both or none.
+
+With `--blind`, or `--schedule uniform`, there are no cycles, so nothing is joined.
+
+### Dictionaries
+
+The file is a dictionary in the form of AFL and libFuzzer: a word in quotes on each line, with a name before it or not.
+
+```text
+# a comment
+magic="SPLICED!"
+end_of_line="\x0d\x0a"
+"a quote \" and a backslash \\"
+```
+
+The words are put over the input or into it, among the other random changes, and by the walk if there is one. They are what gets a campaign through a word that the target compares all at once ([`roadblocks.md`](roadblocks.md)).
+
+- A file that is not a dictionary is refused with the number of its line, the code 2, and nothing is created. So is a link, a FIFO, and a file of more than 1 MiB.
+- All the files together can have 16384 words, each one of up to 128 bytes.
+- AFL gives a level to a word with `name@2="word"`, and uses it with `-x file@2`. splicefuzz uses the words of level 0, which is that of a word without one. A warning says how many were left out. No option changes the level.
+- **A directory with one file for each word, which AFL also takes, is refused.**
+- The words are written in `splicefuzz/parameters`, so the campaign [can be repeated](reproducibility.md#what-it-depends-on) without the file.
 
 ### How an input is run
 
@@ -263,8 +301,8 @@ The standard error:
 
 ```text
 started    --seed 7, 1 seed in the queue, forkexec executor
-progress   1000 executions in 4.2 s (234 per second), 4 findings saved, 311 more not saved
-progress   2000 executions in 8.4 s (236 per second), 4 findings saved, 626 more not saved
+progress   1000 executions in 4.5 s (219 per second), 4 findings saved, 176 more not saved
+progress   2000 executions in 9.2 s (216 per second), 4 findings saved, 364 more not saved
 splicefuzz: warning: the seed old is not used: it is not a regular file
 ```
 
@@ -273,9 +311,9 @@ The standard output, from a build without optimizations. The exit code is 1.
 ```text
 seed       7
 ended      the budget is spent
-ran        2000 executions in 8.4 s (236 per second)
-findings   4 findings saved, 626 more not saved
-  SIGABRT (signal 6): 4 saved, 0 repeated, 626 over the limit
+ran        2000 executions in 9.2 s (216 per second)
+findings   4 findings saved, 364 more not saved
+  SIGABRT (signal 6): 4 saved, 0 repeated, 364 over the limit
 executor   forkexec, with a deadline of 1000 ms
 repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
@@ -288,14 +326,14 @@ output     target/campaign
 **With coverage** there are four lines more, and each way of ending also says how many findings had nothing new:
 
 ```text
-  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
+  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 11 with nothing new
 guards     8 in the target
 coverage   5 entries, 5 of 9 positions seen, 100.0% stable
-queue      explore, in cycle 217, 4 favored
-trimming   4 bytes removed from 1 entry, in 1 execution
+queue      explore, in cycle 142, 4 favored
+trimming   16 bytes removed from 2 entries, in 7 executions
 ```
 
-This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and trimming says what it removed. The lines of progress have the same, without the trimming.
+This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and trimming says what it removed. The lines of progress have the same, without the trimming. With a dictionary there is a line `dictionary` with the number of its words, also in a blind campaign.
 
 ### Summary as JSON
 
@@ -309,11 +347,17 @@ The same campaign with `--format json`, in another output directory:
   "schedule": "uniform",
   "favored": false,
   "trim_executions": null,
+  "mutations": {
+    "block_sizes": "small",
+    "splice": false,
+    "walk_inputs": null,
+    "dictionary_tokens": 0
+  },
   "executor": "forkexec",
   "iterations": null,
   "timeout_us": 1000000,
   "executions": 2000,
-  "elapsed_us": 8570600,
+  "elapsed_us": 12239567,
   "stop": "budget_spent",
   "first_timeout": null,
   "findings": [
@@ -323,7 +367,7 @@ The same campaign with `--format json`, in another output directory:
       "signal_name": "SIGABRT",
       "saved": 4,
       "duplicates": 0,
-      "over_limit": 626
+      "over_limit": 364
     }
   ],
   "slow": 0,
@@ -349,6 +393,7 @@ The same campaign with `--format json`, in another output directory:
 
 - `seed` is a string, because many readers of JSON round a number of 64 bits.
 - `schedule` is the one of `--schedule`, and `uniform` in a blind campaign. `favored` says whether the cheapest entries came first. `cost` is `time` or `work`, which is what an entry costs, and is not there with `uniform`. With `time` the campaign cannot be repeated. `trim_executions` is the most executions to trim an entry, or `null` without trimming.
+- `mutations` is [how an entry was changed](#how-an-entry-is-changed). `splice` is `false` in a blind campaign and with `uniform`. `walk_inputs` is the most inputs of a walk, or `null` without `--walk`. `dictionary_tokens` is how many different words the dictionaries have together.
 - `executor` is `forkexec`, `forkserver` or `persistent`. `iterations` is the most inputs of one process, or `null` if each input had its own. `timeout_us` is the deadline at the end of the campaign.
 - `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
 - `stop` is `budget_spent` or `stop_requested`.
@@ -391,7 +436,7 @@ Each operation has the text that it has in the record, whose grammar is in the m
   overwrite-bytes 0 (8 bytes) \x89PNG\x0d\x0a\x1a\x0a
 ```
 
-**No campaign writes these two yet.** They are for dictionaries and splicing, which `fuzz` does not use in this version. `lineage` already reads them. With `--format json` the strings are the same:
+They come from the words of a dictionary and from joining two entries. With `--format json` the strings are the same:
 
 ```json
 {
