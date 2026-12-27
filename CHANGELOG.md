@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+**`splicefuzz fuzz` does not use the forkserver or the persistent mode yet.** It starts a new process for each input, as before. What is new for a user is that a harness of libFuzzer can be compiled. Targets have to be compiled again with `splicefuzz cc`: the version of the protocol is 2.
+
+### Added
+
+- `splicefuzz cc` links a `main` into a harness of libFuzzer, if it is asked with `-fsanitize=fuzzer`, `--driver` or `SPLICEFUZZ_DRIVER=1`. The program runs the files of its arguments or its standard input, and can be a target of every command.
+- The runtime can be a forkserver, which creates a child for each input, and has a persistent loop, in which one child runs many inputs of a harness.
+- `Session` in `splicefuzz-exec`, for programs in Rust: it talks to such a target. Every way in which the target can break the protocol is an error with a name, and every wait has a deadline. The example `session` measures it.
+- The messages of the protocol and the rules of their order, in `splicefuzz-proto`, and a fuzz target for both.
+
+### Changed
+
+- `splicefuzz cc` links the runtime after everything else, and not before. Its forkserver has to start after the constructors of the program.
+- `fuzzer` and `fuzzer-no-link` are taken out of `-fsanitize=`. Before, `-fsanitize=fuzzer` linked libFuzzer.
+- `--env` refuses `SPLICEFUZZ_CONTROL_FD`, `SPLICEFUZZ_STATUS_FD` and `SPLICEFUZZ_INPUT_FD`.
+- In `splicefuzz-proto`, `runtime` has the files of the runtime in `HEADERS`, `SOURCES` and `DRIVER`, in place of one constant for each. In `splicefuzz`, `CcOptions` has the field `driver`.
+
 ## [0.3.0] - 2026-12-26
 
 splicefuzz is guided by coverage now. `splicefuzz cc` compiles a target that reports which of its edges an input reaches, and `splicefuzz fuzz` keeps the inputs that reach new ones. So it finds bugs that a blind campaign does not.

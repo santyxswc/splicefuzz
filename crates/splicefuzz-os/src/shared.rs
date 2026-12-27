@@ -14,9 +14,12 @@
 //! that changes underneath is undefined behavior, so none is ever made: the
 //! bytes are copied to a buffer of the caller with volatile accesses, and the
 //! copy is what gets judged (ADR 0009).
+//!
+//! An [`InputRegion`] goes the other way. The fuzzer writes it and never reads
+//! it, and a target can only read it.
 
 use std::error::Error;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::marker::PhantomData;
 use std::os::fd::OwnedFd;
 use std::ptr::{self, NonNull};
@@ -391,6 +394,168 @@ impl SharedRegion {
 }
 
 impl Drop for SharedRegion {
+    /// @brief Takes the mapping away. The file lives while a target has it.
+    fn drop(&mut self) {
+        // SAFETY: The range is exactly the one that `new` mapped, and this value
+        // was the only way to reach it.
+        let result = unsafe { rustix::mm::munmap(self.base.as_ptr().cast(), self.len) };
+        // It can only fail for a range that was never mapped.
+        debug_assert!(result.is_ok());
+    }
+}
+
+/// @brief Memory that this process only writes.
+///
+/// It is apart from the mapping so that Miri can check it on ordinary memory.
+///
+/// @invariant For the lifetime `'a`, the `len` bytes at `base` can be written,
+/// and nobody in this process has a reference to any of them.
+#[derive(Debug)]
+struct WriteOnly<'a> {
+    /// @brief The first byte.
+    base: NonNull<u8>,
+    /// @brief How many there are.
+    len: usize,
+    /// @brief Ties the pointer to its memory.
+    memory: PhantomData<&'a ()>,
+}
+
+impl WriteOnly<'_> {
+    /// @brief Copies some bytes to the start of the memory.
+    ///
+    /// @param bytes The bytes.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(OutOfRange)` They do not fit. Nothing was written.
+    fn fill(&self, bytes: &[u8]) -> Result<(), OutOfRange> {
+        if bytes.len() > self.len {
+            return Err(OutOfRange {
+                offset: 0,
+                len: bytes.len(),
+                region: self.len,
+            });
+        }
+        // SAFETY: `bytes` can be read, and as many bytes at `base` can be
+        // written, by the check above and the invariant of the type. They do not
+        // overlap, because no reference to that memory exists.
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), self.base.as_ptr(), bytes.len()) };
+        Ok(())
+    }
+}
+
+/// @brief A memory file of fixed size that only this process can write.
+///
+/// The seal against future writes keeps the one mapping that can write, which is
+/// the one of this value, and refuses every other: a target that opens the file
+/// again cannot write to it, map it for writing or make a hole in it.
+///
+/// @invariant The file has the seals against shrinking, growing, future writes
+/// and more seals, and all of it is mapped at `base`, only for writing, for as
+/// long as this value lives.
+///
+/// @example
+///
+/// ```
+/// use std::io::Read as _;
+///
+/// use splicefuzz_os::shared::InputRegion;
+///
+/// let mut region = InputRegion::new(4)?;
+/// region.fill(b"abc")?;
+/// // A target maps it. Reading the file gives the same.
+/// let mut seen = Vec::new();
+/// std::fs::File::from(region.descriptor()?).read_to_end(&mut seen)?;
+/// assert_eq!(seen, b"abc\0");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug)]
+pub struct InputRegion {
+    /// @brief The file, open only for reading.
+    file: File,
+    /// @brief Where it is mapped.
+    base: NonNull<u8>,
+    /// @brief Its size.
+    len: usize,
+}
+
+// SAFETY: The mapping belongs to the process and not to a thread, and this
+// value is the only one in it that has its address.
+unsafe impl Send for InputRegion {}
+
+impl InputRegion {
+    /// @brief Creates a region full of zeros.
+    ///
+    /// @param len Its size in bytes. Memory is only used for what is written.
+    ///
+    /// @return The region.
+    ///
+    /// @retval `Err(_)` The size is zero or more than the system can give, there
+    /// are no descriptors left, or the kernel is older than Linux 5.1 and does
+    /// not know the seal.
+    pub fn new(len: usize) -> io::Result<Self> {
+        let size = u64::try_from(len).map_err(io::Error::other)?;
+        let file = memfd::create("splicefuzz-input")?;
+        file.set_len(size)?;
+        let reader = memfd::reopen(&file, OpenOptions::new().read(true))?;
+        // SAFETY: The kernel chooses an address that nothing uses, so no memory
+        // of this process changes. The file has `len` bytes, nobody else has it
+        // yet, and it is sealed before anybody does, so every page of the
+        // mapping stays backed by it.
+        let base = unsafe {
+            rustix::mm::mmap(
+                ptr::null_mut(),
+                len,
+                ProtFlags::WRITE,
+                MapFlags::SHARED,
+                &file,
+                0,
+            )
+        }?;
+        let base = NonNull::new(base.cast())
+            .ok_or_else(|| io::Error::other("the kernel mapped a file at address zero"))?;
+        // From here on the value takes the mapping away, also after an error.
+        let region = Self {
+            file: reader,
+            base,
+            len,
+        };
+        rustix::fs::fcntl_add_seals(
+            &file,
+            SealFlags::SHRINK | SealFlags::GROW | SealFlags::FUTURE_WRITE | SealFlags::SEAL,
+        )?;
+        Ok(region)
+    }
+
+    /// @brief Gives a descriptor of the region for a target.
+    ///
+    /// @return A read-only duplicate, which is closed when a program is executed
+    /// unless it is in [`Launch::inherit`](crate::spawn::Launch::inherit).
+    ///
+    /// @retval `Err(_)` There are no descriptors left.
+    pub fn descriptor(&self) -> io::Result<OwnedFd> {
+        self.file.try_clone().map(OwnedFd::from)
+    }
+
+    /// @brief Copies an input to the start of the region.
+    ///
+    /// @param bytes The input. What was after it stays there: a target is told
+    /// how long its input is.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(OutOfRange)` It does not fit. Nothing was written.
+    pub fn fill(&mut self, bytes: &[u8]) -> Result<(), OutOfRange> {
+        WriteOnly {
+            base: self.base,
+            len: self.len,
+            memory: PhantomData,
+        }
+        .fill(bytes)
+    }
+}
+
+impl Drop for InputRegion {
     /// @brief Takes the mapping away. The file lives while a target has it.
     fn drop(&mut self) {
         // SAFETY: The range is exactly the one that `new` mapped, and this value

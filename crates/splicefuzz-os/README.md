@@ -2,9 +2,10 @@
 
 What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any other operating system the crate is empty.
 
-* `memfd`: an input that the target can read and not change, and a file of limited size that receives its standard error.
+* `memfd`: an input that the target can read and not change, one that is written again for each execution, and a file of limited size that receives its standard error.
 * `spawn`: starting a target, waiting for it with a deadline, and ending what it left behind.
-* `shared`: memory that the target writes. It is copied out, and never seen as a slice.
+* `shared`: memory that the target writes, which is copied out and never seen as a slice, and memory for its input, which only this process can write.
+* `channel`: messages of a fixed size to a target and back. Reading has a deadline, and writing does not wait.
 * `tool`: running a program that the user trusts, such as a compiler, until it ends or the user stops it.
 * `probe`: what the kernel and the host offer.
 * `file`: reading a file that can be a trap, and finding a program.

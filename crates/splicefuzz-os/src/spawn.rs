@@ -353,6 +353,13 @@ impl Running {
         self.pid.as_raw_nonzero().get().unsigned_abs()
     }
 
+    /// @brief Gives the descriptor that is readable when the target has ended.
+    ///
+    /// @return The descriptor.
+    pub(crate) fn pidfd(&self) -> &OwnedFd {
+        &self.pidfd
+    }
+
     /// @brief Waits for the target to end, and ends its process group.
     ///
     /// @param timeout How long it may run, counted from this call.
@@ -431,15 +438,30 @@ impl Drop for Running {
 ///
 /// @retval `Err(_)` The descriptor cannot be polled.
 fn await_end(pidfd: &OwnedFd, timeout: Duration) -> io::Result<bool> {
+    let mut descriptors = [PollFd::new(pidfd, PollFlags::IN)];
     // Without a deadline if it is beyond what the clock can count.
-    let deadline = Instant::now().checked_add(timeout);
+    poll_until(&mut descriptors, Instant::now().checked_add(timeout))
+}
+
+/// @brief Waits until something happens to one of some descriptors.
+///
+/// @param\[in,out\] descriptors What to wait for, and what happened.
+///
+/// @param deadline When to give up. `None` is never.
+///
+/// @return Whether something happened in time.
+///
+/// @retval `Err(_)` The descriptors cannot be polled.
+pub(crate) fn poll_until(
+    descriptors: &mut [PollFd<'_>],
+    deadline: Option<Instant>,
+) -> io::Result<bool> {
     loop {
         let left = deadline.map_or(LONGEST_POLL, |deadline| {
             deadline.saturating_duration_since(Instant::now())
         });
         let wait = Timespec::try_from(left.min(LONGEST_POLL)).map_err(io::Error::other)?;
-        let mut descriptors = [PollFd::new(pidfd, PollFlags::IN)];
-        match rustix::event::poll(&mut descriptors, Some(&wait)) {
+        match rustix::event::poll(descriptors, Some(&wait)) {
             Ok(0) if left.is_zero() => return Ok(false),
             Ok(0) | Err(Errno::INTR) => {}
             Ok(_) => return Ok(true),

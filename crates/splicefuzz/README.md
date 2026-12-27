@@ -6,7 +6,7 @@ The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled.
 
 | Function | What it does |
 | --- | --- |
-| `cc` | Compiles a target with clang and the instrumentation that reports its coverage, and links the runtime |
+| `cc` | Compiles a target with clang and the instrumentation that reports its coverage, and links the runtime. For a harness of libFuzzer it also links a `main` |
 | `fuzz` | Runs a target on random changes of the seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang |
 | `showmap` | Runs a target once on an input, and lists the edges that it reached, with function, file and line |
 | `lineage` | Rebuilds a saved input from its seed, and compares it with the stored file |

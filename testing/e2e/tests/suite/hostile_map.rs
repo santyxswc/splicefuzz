@@ -17,6 +17,7 @@ use std::fs;
 
 use splicefuzz_exec::{ExecError, ForkExec, GreetingError, Settings};
 use splicefuzz_proto::ProtoError;
+use splicefuzz_proto::layout::VERSION;
 
 use crate::support::{MAXIMUM, command, completed, observe, patient, text, with_coverage};
 
@@ -170,7 +171,7 @@ fn a_greeting_of_another_version_or_of_garbage_is_refused() {
     let version = refusal(&["version"]);
     assert_eq!(
         version,
-        GreetingError::Answer(ProtoError::Version { found: 2 })
+        GreetingError::Answer(ProtoError::Version { found: VERSION + 1 })
     );
     assert!(version.to_string().contains("build it again"), "{version}");
     for attack in [&["silent"][..], &["hole"], &["garbage", "1"]] {

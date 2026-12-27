@@ -88,8 +88,9 @@ jobs:
       # here: libFuzzer is C++, and nothing of this workspace is shipped.
       - name: Check the dependencies of the fuzz targets
         run: ./dev.sh cargo deny --frozen --manifest-path fuzz/Cargo.toml check advisories licenses sources
-      # The accesses to memory that a target changes (docs/adr/0009), on
-      # memory of the test: Miri has no memfd and no mmap of a file.
+      # The accesses to memory that a target changes (docs/adr/0009), and to the
+      # memory for its input, on memory of the test: Miri has no memfd and no
+      # mmap of a file.
       - name: Run the tests of the shared memory in Miri
         run: |
           ./dev.sh fetch
@@ -99,7 +100,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REQUESTED_SECONDS: ${{ inputs.seconds }}
         run: |
-          # For each target. Six of them and the build have to take minutes, not
+          # For each target. Seven of them and the build have to take minutes, not
           # tens of them, when somebody waits for a pull request.
           case $EVENT in
             schedule) seconds=600 ;;

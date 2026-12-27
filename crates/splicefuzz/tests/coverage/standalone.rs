@@ -89,3 +89,45 @@ fn a_program_that_the_target_executes_finds_no_region() {
     let seen = target("coverage").observe(b"v");
     assert_eq!(seen.ended.stdout, "main\n[] [] 3\n");
 }
+
+#[test]
+fn a_pipe_that_cannot_be_used_is_ignored_with_a_reason() {
+    // The standard input is a memory file, and the numbers are of no pipe.
+    for (variable, value, reason) in [
+        (
+            "SPLICEFUZZ_CONTROL_FD",
+            "x",
+            "it is not the number of a descriptor",
+        ),
+        (
+            "SPLICEFUZZ_CONTROL_FD",
+            "0",
+            "it does not name that end of a pipe",
+        ),
+        (
+            "SPLICEFUZZ_STATUS_FD",
+            "1",
+            "it does not name that end of a pipe",
+        ),
+        (
+            "SPLICEFUZZ_STATUS_FD",
+            "1000",
+            "it does not name that end of a pipe",
+        ),
+        (
+            "SPLICEFUZZ_INPUT_FD",
+            "1000",
+            "it does not name a sealed memory file",
+        ),
+    ] {
+        let ended = target("coverage").env(variable, value).alone(b"a");
+        assert_eq!(
+            (ended.exit, ended.stdout.as_str()),
+            (Exit::Code(1), "main\na\n")
+        );
+        assert_eq!(
+            ended.stderr,
+            format!("splicefuzz: ignoring {variable}: {reason}\n")
+        );
+    }
+}

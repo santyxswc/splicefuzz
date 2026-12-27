@@ -5,8 +5,8 @@ There are seven commands. `splicefuzz cc` and `splicefuzz c++` compile a target.
 **A target has to be compiled with `splicefuzz cc`** for `fuzz` and `showmap`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
 
 ```text
-splicefuzz cc [--asan] [--ubsan] -- <ARGUMENTS OF clang...>
-splicefuzz c++ [--asan] [--ubsan] -- <ARGUMENTS OF clang++...>
+splicefuzz cc [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang...>
+splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
@@ -48,7 +48,7 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 
 ## `splicefuzz cc`
 
-It needs clang 14 or newer in `PATH`, and does not come with one. It runs clang with what the coverage of a target needs. `splicefuzz c++` is the same with `clang++`. Everything after `--` goes to the compiler as it is and in its order.
+It needs clang 14 or newer in `PATH`, and does not come with one. It runs clang with what the coverage of a target needs. `splicefuzz c++` is the same with `clang++`. Everything after `--` goes to the compiler as it is and in its order, except for [libFuzzer](#a-harness-for-libfuzzer).
 
 ```sh
 splicefuzz cc --asan -- -O1 -o parser parser.c
@@ -60,6 +60,30 @@ The program that comes out has the [runtime of splicefuzz](protocol.md) in it. W
 | --- | --- |
 | `--asan` | Adds AddressSanitizer |
 | `--ubsan` | Adds UndefinedBehaviorSanitizer, and ends the program at the first error |
+| `--driver` | Links a `main` that calls `LLVMFuzzerTestOneInput` |
+
+### A harness for libFuzzer
+
+A program that has `LLVMFuzzerTestOneInput` and no `main` gets one, the *driver*, if the command that links it has `--driver` or `-fsanitize=fuzzer`:
+
+```sh
+splicefuzz cc -- -fsanitize=fuzzer,address -O1 -o harness harness.c
+splicefuzz fuzz -i seeds -o out -- ./harness
+```
+
+libFuzzer itself is not linked. `fuzzer` and `fuzzer-no-link` are taken out of every `-fsanitize=`, and the other names stay. As with clang, `-fno-sanitize=fuzzer` or `-fno-sanitize=all` after it takes the request back. `fuzzer-no-link` asks for nothing more than the coverage that is always added.
+
+The driver calls `LLVMFuzzerInitialize`, if the program has it, and then the harness. It runs each file of its arguments once, or the standard input if there is none:
+
+```sh
+./harness out/crashes/*
+```
+
+It ignores arguments that start with `-`, which are options for libFuzzer, with a line for each one. It gives the harness a private copy of the input with exactly its length. What the harness returns has no effect. The details are in [the protocol](protocol.md#the-driver).
+
+A program that has a `main` and asks for the driver does not link, because it has two.
+
+The same runtime can keep the target alive and give it one input after the other. **`splicefuzz fuzz` does not do that yet:** it starts a new process for each input, also for a harness.
 
 ### In a build system
 
@@ -83,14 +107,14 @@ Any other link with one of the two names works too.
 
 | Variable | Meaning |
 | --- | --- |
-| `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN` | `1` is the same as `--asan` and `--ubsan`. `0`, empty or absent is off, and any other value is refused. They are only looked at under these two names |
+| `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN`, `SPLICEFUZZ_DRIVER` | `1` is the same as `--asan`, `--ubsan` and `--driver`. `0`, empty or absent is off, and any other value is refused. They are only looked at under these two names |
 | `SPLICEFUZZ_CLANG`, `SPLICEFUZZ_CLANGXX` | The compiler for C and for C++: a path, or a name that is looked up in `PATH`. Without them, `clang` and `clang++`. They also apply to `splicefuzz cc` and `splicefuzz c++` |
 
 The compiler is a program that you trust. It gets your environment, your terminal and no deadline.
 
 ### What it adds
 
-It goes before your arguments, so where two options contradict each other, yours wins.
+It goes before your arguments, so where two options contradict each other, yours wins. Only the runtime goes after them, each file with `-Xlinker`: [its forkserver](protocol.md#where-the-forkserver-starts) has to start after the constructors of the program. If you have a `--`, the runtime goes before it.
 
 | When | What |
 | --- | --- |
@@ -120,7 +144,7 @@ The edges of a shared library are counted by the runtime of the program that loa
 
 | Code | Meaning |
 | --- | --- |
-| 2 | The arguments of `splicefuzz`, or `SPLICEFUZZ_ASAN` or `SPLICEFUZZ_UBSAN`, were refused |
+| 2 | The arguments of `splicefuzz`, or `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN` or `SPLICEFUZZ_DRIVER`, were refused |
 | 3 | There is no compiler, it cannot be executed, or it does not compile the runtime |
 | 4 | The private directory cannot be written |
 

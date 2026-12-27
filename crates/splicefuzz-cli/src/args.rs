@@ -100,6 +100,12 @@ pub struct CcArguments {
         help = "Add UndefinedBehaviorSanitizer, and end the program at the first error"
     )]
     pub ubsan: bool,
+    /// @brief Whether the program gets the `main` of a harness.
+    #[arg(
+        long,
+        help = "Link a main that calls LLVMFuzzerTestOneInput, as -fsanitize=fuzzer does"
+    )]
+    pub driver: bool,
     /// @brief The arguments of the compiler.
     #[arg(
         last = true,

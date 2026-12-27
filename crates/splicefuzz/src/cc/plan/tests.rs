@@ -140,15 +140,24 @@ fn the_runtime_is_for_the_same_machine() {
 }
 
 #[test]
-fn what_is_added_comes_first_and_the_rest_is_untouched() {
+fn options_come_first_the_runtime_last_and_the_rest_is_untouched() {
     let plain = options("-x c a.c -o a");
     assert_eq!(
-        joined(&Plan::new(&plain).arguments(Some(Path::new("/t/runtime.o")))),
+        joined(&Plan::new(&plain).arguments(&["/t/a.o".into(), "/t/b.o".into()])),
         "--start-no-unused-arguments -fsanitize-coverage=trace-pc-guard,pc-table \
          -fno-omit-frame-pointer -gline-tables-only \
          -Wl,--export-dynamic-symbol=__sanitizer_cov_* -fno-sanitize-link-runtime \
-         /t/runtime.o \
-         --end-no-unused-arguments -x c a.c -o a"
+         --end-no-unused-arguments -x c a.c -o a \
+         --start-no-unused-arguments -Xlinker /t/a.o -Xlinker /t/b.o \
+         --end-no-unused-arguments"
+    );
+    // After a `--` there can be no option.
+    let inputs = joined(&Plan::new(&options("-O1 -- a.c")).arguments(&["/t/a.o".into()]));
+    assert!(
+        inputs.ends_with(
+            "-O1 --start-no-unused-arguments -Xlinker /t/a.o --end-no-unused-arguments -- a.c"
+        ),
+        "{inputs}"
     );
     let both = CcOptions {
         asan: true,
@@ -156,14 +165,14 @@ fn what_is_added_comes_first_and_the_rest_is_untouched() {
         ..options("-g -c a.c")
     };
     assert_eq!(
-        joined(&Plan::new(&both).arguments(None)),
+        joined(&Plan::new(&both).arguments(&[])),
         "--start-no-unused-arguments -fsanitize-coverage=trace-pc-guard,pc-table \
          -fno-omit-frame-pointer -fsanitize=address -fsanitize=undefined \
          -fno-sanitize-recover=all --end-no-unused-arguments -g -c a.c"
     );
     let internal = options("-cc1 -emit-obj a.c");
     assert_eq!(
-        joined(&Plan::new(&internal).arguments(None)),
+        joined(&Plan::new(&internal).arguments(&[])),
         "-cc1 -emit-obj a.c"
     );
 }
@@ -172,7 +181,7 @@ fn what_is_added_comes_first_and_the_rest_is_untouched() {
 fn a_debug_level_of_the_user_is_the_only_one() {
     let adds = |line: &str| {
         let options = options(line);
-        joined(&Plan::new(&options).arguments(None)).contains("-gline-tables-only")
+        joined(&Plan::new(&options).arguments(&[])).contains("-gline-tables-only")
     };
     for line in [
         "-g a.c",
@@ -199,7 +208,7 @@ fn a_debug_level_of_the_user_is_the_only_one() {
 #[test]
 fn the_runtime_of_a_sanitizer_is_linked_only_with_one() {
     let leaves_out = |options: &CcOptions| {
-        joined(&Plan::new(options).arguments(None)).contains("-fno-sanitize-link-runtime")
+        joined(&Plan::new(options).arguments(&[])).contains("-fno-sanitize-link-runtime")
     };
     assert!(leaves_out(&options("a.c")));
     assert!(leaves_out(&options("-fno-sanitize=all a.o")));
@@ -215,4 +224,93 @@ fn the_runtime_of_a_sanitizer_is_linked_only_with_one() {
         ..options("a.c")
     };
     assert!(!leaves_out(&asan) && !leaves_out(&ubsan));
+}
+
+#[test]
+fn libfuzzer_is_replaced_and_the_other_sanitizers_stay() {
+    for (line, driver, passed) in [
+        ("-fsanitize=fuzzer a.c", true, "a.c"),
+        (
+            "-fsanitize=fuzzer,address a.c",
+            true,
+            "-fsanitize=address a.c",
+        ),
+        (
+            "-fsanitize=address,fuzzer,undefined a.c -o a",
+            true,
+            "-fsanitize=address,undefined a.c -o a",
+        ),
+        ("-fsanitize=fuzzer-no-link a.c", false, "a.c"),
+        (
+            "-fsanitize=fuzzer-no-link,memory a.c",
+            false,
+            "-fsanitize=memory a.c",
+        ),
+        // The last word counts, as for clang.
+        (
+            "-fsanitize=fuzzer -fno-sanitize=fuzzer a.c",
+            false,
+            "-fno-sanitize=fuzzer a.c",
+        ),
+        (
+            "-fsanitize=fuzzer -fno-sanitize=all a.c",
+            false,
+            "-fno-sanitize=all a.c",
+        ),
+        (
+            "-fno-sanitize=all -fsanitize=fuzzer a.c",
+            true,
+            "-fno-sanitize=all a.c",
+        ),
+        (
+            "-fsanitize=fuzzer -fno-sanitize=address a.c",
+            true,
+            "-fno-sanitize=address a.c",
+        ),
+        // It is only an option where an option can be.
+        (
+            "-o -fsanitize=fuzzer a.c",
+            false,
+            "-o -fsanitize=fuzzer a.c",
+        ),
+        (
+            "-Xclang -fsanitize=fuzzer a.c",
+            false,
+            "-Xclang -fsanitize=fuzzer a.c",
+        ),
+        ("-- -fsanitize=fuzzer", false, "-- -fsanitize=fuzzer"),
+        // Nothing is linked, or no program is.
+        ("-fsanitize=fuzzer -c a.c", false, "-c a.c"),
+        ("-fsanitize=fuzzer -shared a.c", false, "-shared a.c"),
+        // An error of the user stays one.
+        ("-fsanitize= a.c", false, "-fsanitize= a.c"),
+        ("a.c", false, "a.c"),
+    ] {
+        let options = options(line);
+        let plan = Plan::new(&options);
+        assert_eq!(plan.driver(), driver, "{line}");
+        let arguments = joined(&plan.arguments(&[]));
+        let (_, rest) = arguments.split_once("--end-no-unused-arguments ").unwrap();
+        assert_eq!(rest, passed, "{line}");
+    }
+    // Alone it needs no runtime of a sanitizer.
+    let alone = options("-fsanitize=fuzzer a.o");
+    let arguments = joined(&Plan::new(&alone).arguments(&[]));
+    assert!(arguments.contains("-fno-sanitize-link-runtime"));
+}
+
+#[test]
+fn the_driver_can_be_asked_for_with_an_option() {
+    let asks = |line: &str| {
+        let options = CcOptions {
+            driver: true,
+            ..options(line)
+        };
+        Plan::new(&options).driver()
+    };
+    assert!(asks("a.o -o a"));
+    assert!(asks("-fno-sanitize=fuzzer a.o"));
+    for line in ["-c a.c", "-shared a.o", "--version", "-cc1 a.c"] {
+        assert!(!asks(line), "{line}");
+    }
 }

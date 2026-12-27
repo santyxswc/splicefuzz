@@ -21,7 +21,7 @@ use std::process::Command;
 use std::{env, fs};
 
 use splicefuzz::{CcOptions, Language, StopSignal};
-use splicefuzz_proto::runtime::OPTIONS;
+use splicefuzz_proto::runtime::{DRIVER, OPTIONS, SOURCES};
 
 /// @brief Flags of every program. The code runs as it is written, with symbols.
 const COMMON: [&str; 6] = ["-std=gnu17", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
@@ -36,7 +36,7 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 31] = [
+const PROGRAMS: [(&str, &str, &[&str]); 32] = [
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -66,6 +66,7 @@ const PROGRAMS: [(&str, &str, &[&str]); 31] = [
     ("hang-and-leave", "hang-and-leave", &[]),
     ("hostile-crash", "hostile-crash", &[]),
     ("hostile-map", "hostile-map", &[]),
+    ("hostile-channel", "hostile-channel", &[]),
     ("protocol-bytes", "protocol-bytes", &[]),
     // The same code as the instrumented one, to compare with it.
     ("coverage-plain", "coverage", &[]),
@@ -77,7 +78,7 @@ const LIBRARY: &str = "libcoverage-library.so";
 /// @brief Programs that `splicefuzz cc` builds: name, source without extension,
 /// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
 /// arguments. The library comes first, because another one is linked with it.
-const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 10] = [
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 17] = [
     (
         LIBRARY,
         "coverage-library",
@@ -105,6 +106,38 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 10] = [
         false,
         false,
         &["-fdebug-compilation-dir=/src/\x1b[31m\r\u{202e}"],
+    ),
+    ("session-main", "session-main", false, false, &[]),
+    ("session-main-asan", "session-main", true, false, &[]),
+    (
+        "session-main-static",
+        "session-main",
+        false,
+        false,
+        &["-static"],
+    ),
+    ("harness", "harness", false, false, &["-fsanitize=fuzzer"]),
+    // The names in one list, as many projects write them.
+    (
+        "harness-asan",
+        "harness",
+        false,
+        false,
+        &["-fsanitize=fuzzer,address"],
+    ),
+    (
+        "harness-ubsan",
+        "harness",
+        false,
+        true,
+        &["-fsanitize=fuzzer"],
+    ),
+    (
+        "harness-nothing",
+        "harness-nothing",
+        false,
+        false,
+        &["-O2", "-fsanitize=fuzzer"],
     ),
 ];
 
@@ -188,6 +221,8 @@ fn main() {
         // Without `-g`, so that the line tables are those of the wrapper.
         let common = COMMON.into_iter().filter(|flag| *flag != "-g");
         let mut args: Vec<OsString> = common.map(OsString::from).collect();
+        args.push("-I".into());
+        args.push(runtime.clone().into());
         args.push(sources.join(source).with_extension("c").into());
         args.extend(flags.iter().map(|flag| match *flag {
             "-L." => {
@@ -207,6 +242,17 @@ fn main() {
             ..CcOptions::new(Language::C, args)
         });
     }
+    // The same source as C++, which has constructors of another kind.
+    let mut args: Vec<OsString> = ["-x", "c++", "-Wall", "-Wextra", "-Werror"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(sources.join("session-main.c").into());
+    args.extend(["-o".into(), output.join("session-main-cxx").into()]);
+    instrumented(&CcOptions {
+        compiler: clang.clone(),
+        ..CcOptions::new(Language::Cxx, args)
+    });
+
     let roadblocks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/roadblocks");
     println!("cargo::rerun-if-changed={}", roadblocks.display());
     for name in ROADBLOCKS {
@@ -279,42 +325,51 @@ fn instrumented(options: &CcOptions) {
 ///
 /// @param output Where the programs go.
 fn checked_runtime(clang: &OsStr, runtime: &Path, sources: &Path, output: &Path) {
-    let object = output.join("checked-runtime.o");
     let run = |command: &mut Command| {
         let status = command.status().expect("the compiler ran a moment ago");
         assert!(status.success(), "{command:?} failed");
     };
-    run(Command::new(clang)
-        .args(CHECKED_RUNTIME)
-        .arg("-c")
-        .arg(runtime.join("splicefuzz-runtime.c"))
-        .arg("-o")
-        .arg(&object));
-    run(Command::new(clang)
-        .args(OPTIONS)
-        .args(["-Wall", "-Wextra", "-Wconversion", "-Werror", "-c"])
-        .arg(runtime.join("splicefuzz-runtime.c"))
-        .arg("-o")
-        .arg(output.join("runtime.o")));
-    for (name, source, coverage) in [
+    let mut objects = Vec::new();
+    for file in SOURCES.into_iter().chain([DRIVER]) {
+        let object = Path::new(file.name).with_extension("o");
+        let checked = output.join(format!("checked-{}", object.display()));
+        run(Command::new(clang)
+            .args(CHECKED_RUNTIME)
+            .arg("-c")
+            .arg(runtime.join(file.name))
+            .arg("-o")
+            .arg(&checked));
+        run(Command::new(clang)
+            .args(OPTIONS)
+            .args(["-Wall", "-Wextra", "-Wconversion", "-Werror", "-c"])
+            .arg(runtime.join(file.name))
+            .arg("-o")
+            .arg(output.join(object)));
+        objects.push(checked);
+    }
+    let coverage = &["-fsanitize-coverage=trace-pc-guard,pc-table"][..];
+    for (name, source, flags, objects) in [
+        ("coverage-checked", "coverage", coverage, &objects[..2]),
+        ("runtime-callbacks", "runtime-callbacks", &[], &objects[..2]),
         (
-            "coverage-checked",
-            "coverage",
-            &["-fsanitize-coverage=trace-pc-guard,pc-table"][..],
+            "session-main-checked",
+            "session-main",
+            coverage,
+            &objects[..2],
         ),
-        ("runtime-callbacks", "runtime-callbacks", &[]),
+        ("harness-checked", "harness", coverage, &objects[..]),
     ] {
         // The program is linked before the runtime: `runtime-callbacks` needs
         // its constructor to be the first.
         run(Command::new(clang)
             .args(COMMON)
-            .args(coverage)
+            .args(flags)
             .args(ASAN)
             .args(UBSAN)
             .arg("-I")
             .arg(runtime)
             .arg(sources.join(source).with_extension("c"))
-            .arg(&object)
+            .args(objects)
             .arg("-o")
             .arg(output.join(name)));
     }

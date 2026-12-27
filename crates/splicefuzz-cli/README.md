@@ -3,8 +3,8 @@
 The `splicefuzz` command, a coverage-guided fuzzer for C and C++ programs on Linux. It keeps the inputs that reach new edges of the target, and starts a new process for each one. A campaign can be repeated from its seed, with [some limits](https://github.com/santyxswc/splicefuzz/blob/main/docs/reproducibility.md), and each input that it saves can be rebuilt.
 
 ```text
-splicefuzz cc [--asan] [--ubsan] -- <ARGUMENTS OF clang...>
-splicefuzz c++ [--asan] [--ubsan] -- <ARGUMENTS OF clang++...>
+splicefuzz cc [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang...>
+splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]

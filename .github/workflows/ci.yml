@@ -179,10 +179,11 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      - name: Install clang 14 and its symbolizer
+      # The runtimes of the sanitizers are a package of their own.
+      - name: Install clang 14, its sanitizers and its symbolizer
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang-14 llvm-14
+          sudo apt-get install --yes --no-install-recommends clang-14 libclang-rt-14-dev llvm-14
           clang-14 --version
       - name: Build splicefuzz
         run: cargo build --release --locked --package splicefuzz-cli
@@ -195,6 +196,22 @@ jobs:
           mkdir "$RUNNER_TEMP/oldest"
           target/release/splicefuzz cc -- -std=c11 -O2 -Wall -Wextra -Werror \
             targets/roadblocks/magic-bytes.c -o "$RUNNER_TEMP/oldest/magic-bytes"
+      # The other form of the runtime, with its main. The sanitizer is there to
+      # see that only libFuzzer is taken out of the list.
+      - name: Compile a harness and run it alone
+        env:
+          SPLICEFUZZ_CLANG: clang-14
+        run: |
+          target/release/splicefuzz cc -- -std=gnu17 -O2 -Wall -Wextra -Werror \
+            -fsanitize=fuzzer,address -I crates/splicefuzz-proto/runtime \
+            testing/programs/harness.c -o "$RUNNER_TEMP/oldest/harness"
+          cd "$RUNNER_TEMP/oldest"
+          printf 'pone' > one
+          printf 'ptwo' > two
+          ./harness one two 2> said
+          ./harness < one 2>> said
+          cat said
+          printf 'run 1: one\nrun 2: two\nrun 1: one\n' | cmp - said
       # The word of the target: the crash has to be there, and so do the lines.
       - name: List the edges of an input
         env:

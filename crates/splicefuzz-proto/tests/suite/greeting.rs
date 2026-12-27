@@ -77,7 +77,8 @@ fn a_greeting_that_is_not_one_is_refused() {
             with(greeting(), MAP_MAGIC_AT, &TABLE_MAGIC.to_ne_bytes()),
             ProtoError::NoMagic,
         ),
-        (number(MAP_VERSION_AT, 2), ProtoError::Version { found: 2 }),
+        (number(MAP_VERSION_AT, 1), ProtoError::Version { found: 1 }),
+        (number(MAP_VERSION_AT, 3), ProtoError::Version { found: 3 }),
         (number(MAP_VERSION_AT, 0), ProtoError::Version { found: 0 }),
         (number(MAP_FLAGS_AT, 0), ProtoError::NotFixed),
         (number(MAP_GUARDS_AT, 0), ProtoError::NoGuards),
@@ -114,7 +115,7 @@ fn every_error_says_what_to_do_or_which_number_is_wrong() {
         ),
         (
             ProtoError::Version { found: 7 },
-            "version 7 of the protocol, and this is version 1: build it again",
+            "version 7 of the protocol, and this is version 2: build it again",
         ),
         (
             ProtoError::UnknownFlags { flags: 0x30 },

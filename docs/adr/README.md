@@ -15,6 +15,7 @@ Decisions that shape splicefuzz, written in the [MADR](https://adr.github.io/mad
 | [0009](0009-target-is-hostile.md) | Treat the target as hostile: separate privileges and judge a copy of the map |
 | [0010](0010-one-platform-now-seams-for-the-others.md) | Support Linux only in 1.0 and keep the seams open for other platforms |
 | [0011](0011-development-tools-in-containers-without-network.md) | Run every development tool in a container without network access |
+| [0012](0012-two-pipes-to-a-forkserver.md) | Talk to a forkserver, and to its persistent child, through two pipes |
 
 A record is not edited once accepted, except to fix errors. A dated note at its end can say how a version built what the record left open, or what it does not have yet. A decision that changes gets a new record that supersedes the old one.
 

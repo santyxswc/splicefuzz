@@ -107,3 +107,5 @@ The runtime will use only the documented callbacks of SanitizerCoverage, and CI 
 * **The oldest supported clang is 14.** The wrapper puts what it adds between `--start-no-unused-arguments` and `--end-no-unused-arguments`, so that `-Werror` does not fail because a command has no use for an option. Clang 14 is the first one that has them. CI runs all the tests with clang 23, and with clang 14 it compiles one target, lists its edges and fuzzes it.
 
 The cost of each variant has not been measured again, and `docs/performance.md` does not exist yet.
+
+**Note of 0.4.0 (2026-12-27).** `splicefuzz cc` takes `fuzzer` and `fuzzer-no-link` out of `-fsanitize=`. With them, clang would link libFuzzer and count in its own way, which is not this instrumentation. On a link, `fuzzer` asks for the `main` of the runtime instead.

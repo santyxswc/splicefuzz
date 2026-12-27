@@ -24,7 +24,9 @@ use splicefuzz_engine::{Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::shared::SharedRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
-use splicefuzz_proto::layout::{MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, table_len};
+use splicefuzz_proto::layout::{
+    MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, VARIABLES, table_len,
+};
 use splicefuzz_proto::{AddressTable, ProtoError};
 use thiserror::Error;
 
@@ -49,6 +51,31 @@ pub struct TargetCommand {
     /// @brief Its arguments. Without an [`Arg::InputPath`], the input is the
     /// standard input.
     pub args: Vec<Arg>,
+}
+
+impl TargetCommand {
+    /// @brief Decides how the input reaches the target.
+    ///
+    /// @param reader The file with the input.
+    ///
+    /// @return The arguments, the standard input, and the descriptors that the
+    /// target has to inherit.
+    pub(crate) fn connect(
+        &self,
+        reader: OwnedFd,
+    ) -> (Vec<OsString>, Option<OwnedFd>, Vec<OwnedFd>) {
+        let path = OsString::from(format!("/proc/self/fd/{}", reader.as_raw_fd()));
+        let args = self.args.iter().map(|arg| match arg {
+            Arg::Literal(text) => text.clone(),
+            Arg::InputPath => path.clone(),
+        });
+        let args = args.collect();
+        if self.args.contains(&Arg::InputPath) {
+            (args, None, vec![reader])
+        } else {
+            (args, Some(reader), Vec::new())
+        }
+    }
 }
 
 /// @brief What to do about the options of the sanitizers.
@@ -124,6 +151,8 @@ pub enum Step {
     Wait,
     /// @brief Ending what the target left behind.
     Sweep,
+    /// @brief Creating or using the pipes to a forkserver.
+    Talk,
 }
 
 impl fmt::Display for Step {
@@ -140,6 +169,7 @@ impl fmt::Display for Step {
             Self::Share => "share memory with the target",
             Self::Wait => "wait for the target",
             Self::Sweep => "end the processes that the target left",
+            Self::Talk => "talk to the target",
         })
     }
 }
@@ -207,7 +237,7 @@ pub enum ExecError {
 /// @param step The step.
 ///
 /// @return A function that wraps the error.
-fn during(step: Step) -> impl FnOnce(io::Error) -> ExecError {
+pub(crate) fn during(step: Step) -> impl FnOnce(io::Error) -> ExecError {
     move |source| ExecError::System { step, source }
 }
 
@@ -429,16 +459,7 @@ impl ForkExec {
         shared: Vec<(&'static str, OwnedFd)>,
     ) -> Result<Launch, ExecError> {
         let reader = input.reader().map_err(during(Step::Input))?;
-        let path = OsString::from(format!("/proc/self/fd/{}", reader.as_raw_fd()));
-        let args = self.command.args.iter().map(|arg| match arg {
-            Arg::Literal(text) => text.clone(),
-            Arg::InputPath => path.clone(),
-        });
-        let (stdin, mut inherit) = if self.command.args.contains(&Arg::InputPath) {
-            (None, vec![reader])
-        } else {
-            (Some(reader), Vec::new())
-        };
+        let (args, stdin, mut inherit) = self.command.connect(reader);
         let mut env = self.env.clone();
         for (variable, region) in shared {
             env.push((variable.into(), region.as_raw_fd().to_string().into()));
@@ -446,7 +467,7 @@ impl ForkExec {
         }
         Ok(Launch {
             program: self.command.program.clone(),
-            args: args.collect(),
+            args,
             env,
             stdin,
             stdout: None,
@@ -565,7 +586,7 @@ impl Executor for ForkExec {
 /// @return The descriptor.
 ///
 /// @retval `Err(_)` There are none left.
-fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
+pub(crate) fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
     region.descriptor().map_err(during(Step::Share))
 }
 
@@ -582,7 +603,7 @@ fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
 /// @retval `Err(ExecError::ReservedVariable(_))` A name is one of the protocol.
 ///
 /// @retval `Err(ExecError::Options(_))` The options cannot be joined.
-fn environment(
+pub(crate) fn environment(
     given: Vec<(OsString, OsString)>,
     policy: &SanitizerPolicy,
 ) -> Result<Vec<(OsString, OsString)>, ExecError> {
@@ -591,7 +612,7 @@ fn environment(
         if name.is_empty() || name.as_bytes().contains(&b'=') {
             return Err(ExecError::VariableName(name));
         }
-        for reserved in [MAP_VARIABLE, TABLE_VARIABLE] {
+        for reserved in VARIABLES {
             if name == reserved {
                 return Err(ExecError::ReservedVariable(reserved));
             }
@@ -670,7 +691,13 @@ mod tests {
 
     #[test]
     fn a_variable_of_the_protocol_is_refused() {
-        for name in ["SPLICEFUZZ_MAP_FD", "SPLICEFUZZ_TABLE_FD"] {
+        for name in [
+            "SPLICEFUZZ_MAP_FD",
+            "SPLICEFUZZ_TABLE_FD",
+            "SPLICEFUZZ_CONTROL_FD",
+            "SPLICEFUZZ_STATUS_FD",
+            "SPLICEFUZZ_INPUT_FD",
+        ] {
             let error = build(&[(name, "3")], &SanitizerPolicy::Untouched).unwrap_err();
             assert_eq!(
                 error.to_string(),
@@ -688,6 +715,7 @@ mod tests {
             Step::Share,
             Step::Wait,
             Step::Sweep,
+            Step::Talk,
         ] {
             let error = during(step)(io::ErrorKind::Other.into());
             assert_eq!(error.to_string(), format!("cannot {step}"));

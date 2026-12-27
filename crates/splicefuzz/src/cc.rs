@@ -67,12 +67,17 @@ pub struct CcOptions {
     pub asan: bool,
     /// @brief Whether UndefinedBehaviorSanitizer is added.
     pub ubsan: bool,
+    /// @brief Whether a program that is linked gets the `main` that calls
+    /// `LLVMFuzzerTestOneInput`. `-fsanitize=fuzzer` in the arguments asks for
+    /// it too.
+    pub driver: bool,
     /// @brief The arguments for the compiler.
     pub args: Vec<OsString>,
 }
 
 impl CcOptions {
-    /// @brief The compiler of a language, without sanitizers.
+    /// @brief The compiler of a language, without sanitizers and without the
+    /// driver.
     ///
     /// @param language The language.
     ///
@@ -85,6 +90,7 @@ impl CcOptions {
             compiler: language.compiler().into(),
             asan: false,
             ubsan: false,
+            driver: false,
             args,
         }
     }
@@ -119,23 +125,30 @@ pub fn cc(options: &CcOptions, stop: &dyn StopSignal) -> Result<u8, Error> {
     let compiler = find(&options.compiler)?;
     let plan = Plan::new(options);
     let Some(machine) = plan.runtime() else {
-        return run(&compiler, plan.arguments(None), stop);
+        return run(&compiler, plan.arguments(&[]), stop);
     };
     let scratch = Scratch::new()?;
-    scratch.write(runtime::HEADER_NAME, runtime::HEADER)?;
-    let source = scratch.write(runtime::SOURCE_NAME, runtime::SOURCE)?;
-    let object = scratch.path("splicefuzz-runtime.o");
-    let arguments = plan::runtime_arguments(machine, &source, &object);
-    let code = run(&compiler, arguments, stop)?;
-    if code != 0 {
-        // A stop is not a defect of the runtime.
-        return if stop.is_requested() {
-            Ok(code)
-        } else {
-            Err(Error::Runtime { compiler, code })
-        };
+    for header in runtime::HEADERS {
+        scratch.write(header.name, header.text)?;
     }
-    run(&compiler, plan.arguments(Some(&object)), stop)
+    let driver = plan.driver().then_some(runtime::DRIVER);
+    let mut objects = Vec::new();
+    for file in runtime::SOURCES.into_iter().chain(driver) {
+        let source = scratch.write(file.name, file.text)?;
+        let object = source.with_extension("o");
+        let arguments = plan::runtime_arguments(machine, &source, &object);
+        let code = run(&compiler, arguments, stop)?;
+        if code != 0 {
+            // A stop is not a defect of the runtime.
+            return if stop.is_requested() {
+                Ok(code)
+            } else {
+                Err(Error::Runtime { compiler, code })
+            };
+        }
+        objects.push(object);
+    }
+    run(&compiler, plan.arguments(&objects), stop)
 }
 
 /// @brief Finds the compiler.

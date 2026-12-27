@@ -16,10 +16,12 @@
 use std::path::Path;
 use std::process::Command;
 
+use splicefuzz_proto::runtime::{DRIVER, SOURCES};
+
 use crate::workspace;
 
-/// @brief The code, from the root of the repository.
-const SOURCE: &str = "crates/splicefuzz-proto/runtime/splicefuzz-runtime.c";
+/// @brief Where the code is, from the root of the repository.
+const DIRECTORY: &str = "crates/splicefuzz-proto/runtime";
 
 /// @brief The rules of clang-tidy, from the root of the repository.
 const RULES: &str = ".clang-tidy";
@@ -39,25 +41,40 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("runtime takes no arguments".to_owned());
     }
     let root = workspace::root()?;
+    for file in SOURCES.iter().chain([&DRIVER]) {
+        check(&root, &format!("{DIRECTORY}/{}", file.name))?;
+    }
+    println!("runtime: compiled with strict warnings, analyzed, and checked by clang-tidy");
+    Ok(())
+}
+
+/// @brief Checks one file.
+///
+/// @param root Root of the repository.
+///
+/// @param source The file, from the root.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` A tool is missing or found something.
+fn check(root: &Path, source: &str) -> Result<(), String> {
     // Both with and without optimizations: some warnings need the analysis
     // that only an optimized build does.
     for level in ["-O0", "-O2"] {
-        let arguments = [&STRICT[..], &[level, "-c", "-o", "/dev/null", SOURCE]].concat();
-        tool(&root, "clang", &arguments)?;
+        let arguments = [&STRICT[..], &[level, "-c", "-o", "/dev/null", source]].concat();
+        tool(root, "clang", &arguments)?;
     }
     let analyzer = [
         &STRICT[..],
-        &["--analyze", "--analyzer-output", "text", SOURCE],
+        &["--analyze", "--analyzer-output", "text", source],
         // Without this it only prints what it finds, and ends with 0.
         &["-Xclang", "-analyzer-werror"],
     ]
     .concat();
-    tool(&root, "clang", &analyzer)?;
+    tool(root, "clang", &analyzer)?;
     let rules = format!("--config-file={RULES}");
-    let tidy = [&["--quiet", &rules, SOURCE, "--"], &STRICT[..]].concat();
-    tool(&root, "clang-tidy", &tidy)?;
-    println!("runtime: compiled with strict warnings, analyzed, and checked by clang-tidy");
-    Ok(())
+    let tidy = [&["--quiet", &rules, source, "--"], &STRICT[..]].concat();
+    tool(root, "clang-tidy", &tidy)
 }
 
 /// @brief Runs a tool, whose output goes where the one of this program goes.

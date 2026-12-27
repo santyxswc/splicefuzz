@@ -20,9 +20,29 @@ pub const MAP_VARIABLE: &str = "SPLICEFUZZ_MAP_FD";
 /// It is only looked at if the other one is there.
 pub const TABLE_VARIABLE: &str = "SPLICEFUZZ_TABLE_FD";
 
-/// @brief Version of both layouts. It changes when a reader of the old one
-/// would misunderstand the new one.
-pub const VERSION: u32 = 1;
+/// @brief Variable with the number of the descriptor from which the target reads
+/// commands.
+pub const CONTROL_VARIABLE: &str = "SPLICEFUZZ_CONTROL_FD";
+
+/// @brief Variable with the number of the descriptor to which the target writes
+/// reports.
+pub const STATUS_VARIABLE: &str = "SPLICEFUZZ_STATUS_FD";
+
+/// @brief Variable with the number of the descriptor of the input region.
+pub const INPUT_VARIABLE: &str = "SPLICEFUZZ_INPUT_FD";
+
+/// @brief Every variable of the protocol. Nobody else may set them.
+pub const VARIABLES: [&str; 5] = [
+    MAP_VARIABLE,
+    TABLE_VARIABLE,
+    CONTROL_VARIABLE,
+    STATUS_VARIABLE,
+    INPUT_VARIABLE,
+];
+
+/// @brief Version of the protocol: of the two layouts and of the messages. It
+/// changes when a reader of the old one would misunderstand the new one.
+pub const VERSION: u32 = 2;
 
 /// @brief First field of the coverage region, once the runtime uses it.
 pub const MAP_MAGIC: u64 = u64::from_le_bytes(*b"splcfmap");
@@ -122,6 +142,74 @@ pub const MODULE_PATH_AT: usize = 32;
 pub const MODULE_PATH_LEN: usize = 992;
 /// @brief Flag of a module: its path was longer, and the end is missing.
 pub const MODULE_FLAG_PATH_CUT: u32 = 1;
+
+/// @brief Bytes of a message, in both directions. It is far below `PIPE_BUF`,
+/// so the bytes of two writers never mix inside one.
+pub const MESSAGE_LEN: usize = 40;
+/// @brief First field of every message.
+pub const MESSAGE_MAGIC: u32 = u32::from_le_bytes(*b"splm");
+/// @brief Position of the magic number of a message, 4 bytes.
+pub const MESSAGE_MAGIC_AT: usize = 0;
+/// @brief Position of the kind, 4 bytes.
+pub const MESSAGE_KIND_AT: usize = 4;
+/// @brief Position of the generation of the child, 8 bytes.
+pub const MESSAGE_GENERATION_AT: usize = 8;
+/// @brief Position of the number of the iteration, 8 bytes.
+pub const MESSAGE_ITERATION_AT: usize = 16;
+/// @brief Position of the number whose meaning depends on the kind, 4 bytes.
+pub const MESSAGE_VALUE_AT: usize = 24;
+/// @brief Position of the number of guards, 4 bytes.
+pub const MESSAGE_GUARDS_AT: usize = 28;
+/// @brief Position of the capabilities, 4 bytes.
+pub const MESSAGE_CAPABILITIES_AT: usize = 32;
+
+/// @brief Command: how the children are going to be used. Answers the hello.
+pub const COMMAND_MODE: u32 = 1;
+/// @brief Command: create a child.
+pub const COMMAND_SPAWN: u32 = 2;
+/// @brief Command, for a persistent child: run one input.
+pub const COMMAND_RUN: u32 = 3;
+/// @brief Command, for a persistent child: end.
+pub const COMMAND_RETIRE: u32 = 4;
+/// @brief Command: the forkserver ends.
+pub const COMMAND_EXIT: u32 = 5;
+
+/// @brief Report: the forkserver is there.
+pub const REPORT_HELLO: u32 = 16;
+/// @brief Report: the runtime cannot go on, and ends.
+pub const REPORT_REFUSED: u32 = 17;
+/// @brief Report: the child was created.
+pub const REPORT_STARTED: u32 = 18;
+/// @brief Report of a persistent child: the input was run.
+pub const REPORT_DONE: u32 = 19;
+/// @brief Report: the child has ended.
+pub const REPORT_ENDED: u32 = 20;
+
+/// @brief Mode: each child runs one input and ends by itself.
+pub const MODE_SINGLE: u32 = 1;
+/// @brief Mode: a child runs inputs until it is told to end.
+pub const MODE_PERSISTENT: u32 = 2;
+
+/// @brief Capability: the program has the driver for `LLVMFuzzerTestOneInput`,
+/// and takes its input from the input region.
+pub const CAPABILITY_DRIVER: u32 = 1;
+/// @brief Every capability that this version defines.
+pub const CAPABILITIES: u32 = CAPABILITY_DRIVER;
+
+/// @brief Refusal: the program cannot do the mode.
+pub const REFUSAL_MODE: u32 = 1;
+/// @brief Refusal: there is no usable input region.
+pub const REFUSAL_INPUT: u32 = 2;
+/// @brief Refusal: the input is longer than its region.
+pub const REFUSAL_LENGTH: u32 = 3;
+/// @brief Refusal: a command is not one, or came when it could not.
+pub const REFUSAL_COMMAND: u32 = 4;
+/// @brief Refusal: the system creates no process.
+pub const REFUSAL_FORK: u32 = 5;
+/// @brief Refusal: the system gives no memory.
+pub const REFUSAL_MEMORY: u32 = 6;
+/// @brief Refusal: the end of the child cannot be seen.
+pub const REFUSAL_WAIT: u32 = 7;
 
 /// @brief Bytes of a coverage region with a position for every guard.
 ///

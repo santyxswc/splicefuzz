@@ -11,6 +11,7 @@
 
 use splicefuzz_e2e::program;
 use splicefuzz_os::spawn::Exit;
+use splicefuzz_proto::channel::{Refusal, Report};
 use splicefuzz_proto::layout::*;
 use splicefuzz_proto::{AddressTable, MapHeader};
 
@@ -123,22 +124,77 @@ fn both_languages_agree_about_every_byte() {
 }
 
 #[test]
+fn both_languages_agree_about_every_byte_of_a_message() {
+    let message = target("protocol-bytes").arg("message").output(MESSAGE_LEN);
+    let expected = layout(
+        MESSAGE_LEN,
+        &[
+            (MESSAGE_MAGIC_AT, &MESSAGE_MAGIC.to_ne_bytes()),
+            (MESSAGE_KIND_AT, &0x0102_0304_u32.to_ne_bytes()),
+            (
+                MESSAGE_GENERATION_AT,
+                &0x0506_0708_090a_0b0c_u64.to_ne_bytes(),
+            ),
+            (
+                MESSAGE_ITERATION_AT,
+                &0x0d0e_0f10_1112_1314_u64.to_ne_bytes(),
+            ),
+            (MESSAGE_VALUE_AT, &0x1516_1718_u32.to_ne_bytes()),
+            (MESSAGE_GUARDS_AT, &0x191a_1b1c_u32.to_ne_bytes()),
+            (MESSAGE_CAPABILITIES_AT, &0x1d1e_1f20_u32.to_ne_bytes()),
+            (36, &0x2122_2324_u32.to_ne_bytes()),
+        ],
+    );
+    assert_eq!(message, expected);
+
+    let reports = [
+        Report::Hello {
+            guards: 29,
+            driver: true,
+        },
+        Report::Refused(Refusal::Fork),
+        Report::Started {
+            generation: 3,
+            pid: 77,
+        },
+        Report::Done {
+            generation: 3,
+            iteration: 1 << 40,
+        },
+        Report::Ended {
+            generation: 1 << 50,
+            status: 0x8b,
+        },
+    ];
+    let bytes = target("protocol-bytes")
+        .arg("reports")
+        .output(reports.len() * MESSAGE_LEN);
+    for (bytes, report) in bytes.chunks(MESSAGE_LEN).zip(reports) {
+        assert_eq!(Report::decode(bytes), Ok(report));
+        assert_eq!(bytes, report.encode());
+    }
+}
+
+#[test]
 fn the_runtime_defines_only_its_own_names() {
-    let symbols = tool("llvm-nm", &[program("runtime.o").into()]);
     let mut visible = Vec::new();
-    for line in symbols.lines() {
-        let mut fields = line.split_whitespace().rev();
-        let (name, kind) = (fields.next().unwrap(), fields.next().unwrap());
-        if kind == "U" {
+    let objects = ["runtime", "server", "driver"].map(|name| {
+        let object = program(&format!("splicefuzz-{name}.o"));
+        tool("llvm-readelf", &["--symbols".into(), object.into()])
+    });
+    for line in objects.iter().flat_map(|text| text.lines()) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [_, _, _, _, bind, visibility, section, name] = fields[..] else {
+            continue;
+        };
+        if section == "UND" || !["GLOBAL", "WEAK"].contains(&bind) {
             continue;
         }
-        if kind.chars().all(char::is_uppercase) {
-            visible.push(name);
+        if visibility == "DEFAULT" {
+            visible.push(name.to_owned());
         } else {
-            assert!(
-                name.starts_with("splicefuzz_") || name.starts_with(".L"),
-                "{line}"
-            );
+            assert_eq!(visibility, "HIDDEN", "{line}");
+            assert!(name.starts_with("splicefuzz_"), "{line}");
         }
     }
     visible.sort_unstable();
@@ -147,7 +203,8 @@ fn the_runtime_defines_only_its_own_names() {
         [
             "__sanitizer_cov_pcs_init",
             "__sanitizer_cov_trace_pc_guard",
-            "__sanitizer_cov_trace_pc_guard_init"
+            "__sanitizer_cov_trace_pc_guard_init",
+            "main"
         ]
     );
 }

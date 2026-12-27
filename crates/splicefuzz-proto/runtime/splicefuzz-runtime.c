@@ -7,6 +7,8 @@
  *          heap and no stdio, has no lock that anybody waits for, and without a
  *          fuzzer it changes nothing. docs/protocol.md describes what it
  *          writes, and docs/adr/0006 why it is C. It is never instrumented.
+ *          The forkserver is in splicefuzz-server.c, and the main of a harness
+ *          in splicefuzz-driver.c.
  * @author Santiago Caicedo
  * @date 2026-12-26
  * @since 0.3.0
@@ -32,6 +34,7 @@
 #include <unistd.h>
 
 #include "splicefuzz-protocol.h"
+#include "splicefuzz-runtime.h"
 
 /* What clang calls. The names and the types are those of its documentation of
  * SanitizerCoverage. They are visible outside the program because the guards of
@@ -109,13 +112,8 @@ void __sanitizer_cov_trace_pc_guard(uint32_t *guard) {
     __atomic_store_n(count, (uint8_t)(hits + (hits != UINT8_MAX)), __ATOMIC_RELAXED);
 }
 
-/**
- * @brief Says on the standard error that a region is not used.
- * @param[in] variable The variable that names it.
- * @param[in] reason   What is wrong with it.
- */
-static void splicefuzz_complain(const char *variable, const char *reason) {
-    const char *words[] = {"splicefuzz: ignoring ", variable, ": ", reason, "\n"};
+void splicefuzz_say(const char *first, const char *second, const char *third) {
+    const char *words[] = {"splicefuzz: ", first, second, third, "\n"};
     struct iovec parts[sizeof words / sizeof *words];
     for (size_t i = 0; i < sizeof words / sizeof *words; i++) {
         size_t length = 0;
@@ -129,6 +127,15 @@ static void splicefuzz_complain(const char *variable, const char *reason) {
     /* If it cannot be said, there is nobody left to tell. */
     ssize_t written = writev(STDERR_FILENO, parts, (int)(sizeof words / sizeof *words));
     (void)written;
+}
+
+/**
+ * @brief Says on the standard error that a variable is not used.
+ * @param[in] variable The variable.
+ * @param[in] reason   What is wrong with it, after a colon and a space.
+ */
+static void splicefuzz_complain(const char *variable, const char *reason) {
+    splicefuzz_say("ignoring ", variable, reason);
 }
 
 /**
@@ -152,45 +159,41 @@ static int splicefuzz_number(const char *text) {
     return number;
 }
 
-/**
- * @brief Maps the region that a variable names, and takes both away.
- * @details The descriptor is closed and the variable is left empty. The program
- *          gets the numbers of descriptors that it would get without a fuzzer.
- *          A program that it executes finds nothing: its guards would have the
- *          same numbers as other edges.
- * @param[in]  variable Name of the variable.
- * @param[in]  minimum  Smallest size that is accepted.
- * @param[out] size     Size of the region. Only written if there is one.
- * @return The region, or NULL if there is none or it cannot be used.
- */
-static void *splicefuzz_map_region(const char *variable, size_t minimum, size_t *size) {
+int splicefuzz_take_descriptor(const char *variable) {
     /* Before main, and before anything of the program that could change it. */
     /* NOLINTNEXTLINE(concurrency-mt-unsafe) */
     char *value = getenv(variable);
     if (value == NULL || *value == '\0') {
-        return NULL;
+        return -1;
     }
     int descriptor = splicefuzz_number(value);
     *value = '\0';
     if (descriptor < 0) {
-        splicefuzz_complain(variable, "it is not the number of a descriptor");
+        splicefuzz_complain(variable, ": it is not the number of a descriptor");
+    }
+    return descriptor;
+}
+
+void *splicefuzz_map_region(const char *variable, size_t minimum, size_t *size, int access) {
+    int descriptor = splicefuzz_take_descriptor(variable);
+    if (descriptor < 0) {
         return NULL;
     }
     int seals = fcntl(descriptor, F_GET_SEALS);
     if (seals < 0 || ((unsigned)seals & SPLICEFUZZ_SEALS) != SPLICEFUZZ_SEALS) {
-        splicefuzz_complain(variable, "it does not name a sealed memory file");
+        splicefuzz_complain(variable, ": it does not name a sealed memory file");
         return NULL;
     }
     struct stat status;
     if (fstat(descriptor, &status) != 0 || status.st_size < 0 ||
         (uintmax_t)status.st_size > PTRDIFF_MAX || (size_t)status.st_size < minimum) {
-        splicefuzz_complain(variable, "the memory file has a wrong size");
+        splicefuzz_complain(variable, ": the memory file has a wrong size");
         return NULL;
     }
     size_t length = (size_t)status.st_size;
-    void *region = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
+    void *region = mmap(NULL, length, access, MAP_SHARED, descriptor, 0);
     if (region == MAP_FAILED) {
-        splicefuzz_complain(variable, "the memory file cannot be mapped");
+        splicefuzz_complain(variable, ": the memory file cannot be mapped");
         return NULL;
     }
     close(descriptor);
@@ -212,7 +215,8 @@ static void splicefuzz_attach(void) {
     state->started = true;
     size_t size = 0;
     struct splicefuzz_map_header *map =
-        splicefuzz_map_region(SPLICEFUZZ_MAP_VARIABLE, SPLICEFUZZ_MAP_HEADER_LEN, &size);
+        splicefuzz_map_region(SPLICEFUZZ_MAP_VARIABLE, SPLICEFUZZ_MAP_HEADER_LEN, &size,
+                              PROT_READ | PROT_WRITE);
     if (map == NULL) {
         return;
     }
@@ -223,7 +227,7 @@ static void splicefuzz_attach(void) {
     }
     size_t least = sizeof(struct splicefuzz_table_header) +
                    (SPLICEFUZZ_MAX_MODULES * sizeof(struct splicefuzz_module));
-    state->table = splicefuzz_map_region(SPLICEFUZZ_TABLE_VARIABLE, least, &size);
+    state->table = splicefuzz_map_region(SPLICEFUZZ_TABLE_VARIABLE, least, &size, PROT_READ | PROT_WRITE);
     if (state->table != NULL) {
         state->entries = (size - least) / sizeof(struct splicefuzz_entry);
     }
@@ -460,6 +464,16 @@ static void splicefuzz_complete_table(void) {
     *(volatile uint64_t *)&table->magic = SPLICEFUZZ_TABLE_MAGIC;
 }
 
+uint32_t splicefuzz_guards(void) {
+    return splicefuzz_state.guards;
+}
+
+uint8_t *splicefuzz_map_counts(size_t *positions) {
+    const struct splicefuzz_state *state = &splicefuzz_state;
+    *positions = state->map != NULL ? state->positions : 0;
+    return splicefuzz_counts;
+}
+
 /**
  * @brief Fixes the map, and ends the process if the fuzzer only asked for a
  *        greeting.
@@ -490,5 +504,8 @@ __attribute__((constructor(101))) static void splicefuzz_start(void) {
     if (mine) {
         splicefuzz_leave();
     }
+    /* Here and not where the forkserver starts, so that no constructor of the
+     * program finds the variables or gives the pipes to another program. */
+    splicefuzz_open_channel();
     errno = saved;
 }

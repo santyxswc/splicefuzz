@@ -10,13 +10,16 @@
 //! @brief What the fuzzer and the runtime inside the target share.
 //!
 //! The runtime is C code that is linked into the target. It and the fuzzer talk
-//! through shared memory only, and this crate has the one definition of what is
-//! in it. `docs/protocol.md` in the repository describes it for people.
+//! through shared memory and through two pipes, and this crate has the one
+//! definition of what goes through both. `docs/protocol.md` in the repository
+//! describes it for people.
 //!
 //! * [`layout`]: names of the variables, sizes and positions of the fields.
 //! * [`MapHeader`] and [`decode_greeting`]: what the runtime says about the
 //!   program at the start of the coverage region.
 //! * [`AddressTable`]: which module and which offset a guard belongs to.
+//! * [`channel`]: the messages of the two pipes, and the order in which they may
+//!   come.
 //! * [`c_header()`]: the same definitions as a C header.
 //! * [`runtime`]: the source of the runtime.
 //!
@@ -40,6 +43,7 @@
 extern crate alloc;
 
 mod c_header;
+pub mod channel;
 mod error;
 mod header;
 pub mod layout;

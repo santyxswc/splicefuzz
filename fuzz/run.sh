@@ -39,7 +39,8 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay protocol symbols
+[ $# -gt 0 ] ||
+    set -- asan_report channel coverage_map lineage_record mutation_replay protocol symbols
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -53,6 +54,18 @@ for target in "$@"; do
             dictionary=$fuzz/dictionaries/asan.dict
             # The longest fixture has 30 KiB.
             max_len=40000
+            ;;
+        channel)
+            # A conversation in which everything is right, so that the fuzzer
+            # starts in the middle of one: hello, mode, child, two inputs, end.
+            seeds=
+            dictionary=
+            mkdir -p "$fuzz/corpus/$target"
+            printf '\213\377\0\1\2\10\377\0\3\11\377\0\3\11\377\0\4\12\377\0\2' \
+                >"$fuzz/corpus/$target/persistent"
+            printf '\7\377\0\0\2\10\377\0\12\377\0\2\10\377\0\13\377\0\5' \
+                >"$fuzz/corpus/$target/single"
+            max_len=1000
             ;;
         coverage_map)
             # Binary too. The longest map has 255 positions, so there is room for

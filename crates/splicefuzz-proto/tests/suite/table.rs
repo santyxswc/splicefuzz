@@ -104,8 +104,8 @@ fn a_header_that_is_wrong_is_refused() {
     );
     assert_eq!(decode(&[0; 5000]), Err(ProtoError::NoMagic));
     assert_eq!(
-        changed(TABLE_VERSION_AT, 2),
-        Err(ProtoError::Version { found: 2 })
+        changed(TABLE_VERSION_AT, 1),
+        Err(ProtoError::Version { found: 1 })
     );
     assert_eq!(
         changed(TABLE_FLAGS_AT, 4),
