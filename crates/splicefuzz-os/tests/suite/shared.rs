@@ -54,6 +54,26 @@ fn what_the_other_side_writes_is_taken_once() {
 }
 
 #[test]
+fn a_word_for_the_other_side_goes_to_its_place_and_nowhere_else() {
+    let mut region = SharedRegion::new(4096).unwrap();
+    let other = File::from(region.descriptor().unwrap());
+    region.write(12, &7_u32.to_ne_bytes()).unwrap();
+    region.write(4096, b"").unwrap();
+    let mut expected = vec![0; 4096];
+    expected[12..16].copy_from_slice(&7_u32.to_ne_bytes());
+    assert_eq!(contents(&region), expected);
+    let mut seen = vec![0; 4096];
+    other.read_exact_at(&mut seen, 0).unwrap();
+    assert_eq!(seen, expected);
+    for (offset, bytes) in [(4093, &[1; 4][..]), (4096, &[1]), (usize::MAX, &[1; 2])] {
+        let refused = region.write(offset, bytes).unwrap_err();
+        let inner = refused.get_ref().unwrap().downcast_ref::<OutOfRange>();
+        assert_eq!(inner.unwrap().offset, offset);
+    }
+    assert_eq!(contents(&region), expected);
+}
+
+#[test]
 fn the_other_side_cannot_change_the_size_or_the_seals() {
     let region = SharedRegion::new(8192).unwrap();
     let other = File::from(region.descriptor().unwrap());

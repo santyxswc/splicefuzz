@@ -197,6 +197,7 @@ fn a_campaign_with_coverage_says_what_it_reached() {
         late_guards: 0,
         late_module: false,
         unplaced: false,
+        has_log: false,
     });
     let timeouts = report.summary.findings.get_mut(&FindingKind::TimedOut);
     timeouts.unwrap().known_trace = 6;

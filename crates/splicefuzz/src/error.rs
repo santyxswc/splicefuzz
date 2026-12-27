@@ -94,6 +94,12 @@ pub enum Error {
         Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
     )]
     NoDriver(PathBuf),
+    /// @brief The options ask for the comparisons, and the target cannot tell them.
+    #[error(
+        "{} was not built with `splicefuzz cc --cmp`, so it does not tell what it compares",
+        Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
+    )]
+    NoComparisonLog(PathBuf),
     /// @brief The options ask for a blind campaign with an executor that needs an
     /// instrumented target.
     #[error("a blind campaign starts a process for each input: it cannot use {}", .0.name())]
@@ -300,6 +306,7 @@ impl Error {
             },
             Self::TargetNotFound(_)
             | Self::NoDriver(_)
+            | Self::NoComparisonLog(_)
             | Self::CompilerNotFound(_)
             | Self::Compiler { .. }
             | Self::Runtime { .. } => ErrorClass::Environment,

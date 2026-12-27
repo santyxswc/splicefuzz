@@ -292,6 +292,8 @@ static void splicefuzz_watch(pid_t child, uint64_t generation) {
 enum splicefuzz_role splicefuzz_serve(struct splicefuzz_input *input) {
     struct splicefuzz_server *server = &splicefuzz_server;
     if (server->control < 0) {
+        /* A process for one input takes it now, as a child does. */
+        splicefuzz_arm_log();
         return SPLICEFUZZ_STANDALONE;
     }
     splicefuzz_remember_start();
@@ -328,6 +330,7 @@ enum splicefuzz_role splicefuzz_serve(struct splicefuzz_input *input) {
                 return SPLICEFUZZ_PERSISTENT;
             }
             splicefuzz_replay_start();
+            splicefuzz_arm_log();
             return SPLICEFUZZ_SINGLE;
         }
         splicefuzz_watch(child, command.generation);
@@ -356,6 +359,7 @@ void splicefuzz_next(struct splicefuzz_input *input) {
     server->iteration = command.iteration;
     *input = splicefuzz_input_of(command.value);
     splicefuzz_replay_start();
+    splicefuzz_arm_log();
 }
 
 void splicefuzz_done(void) {
@@ -363,6 +367,8 @@ void splicefuzz_done(void) {
     if (getpid() != server->self) {
         _exit(0);
     }
+    /* Before the report: the fuzzer reads the log when it has it. */
+    splicefuzz_disarm_log();
     splicefuzz_report((struct splicefuzz_message){
         .kind = SPLICEFUZZ_REPORT_DONE,
         .generation = server->generation,

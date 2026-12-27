@@ -2,7 +2,7 @@
 
 A target that is built with [`splicefuzz cc`](cli.md#splicefuzz-cc) has a small runtime in it. The runtime counts which edges of the program an input reaches, in memory that the fuzzer owns. It can also be a *forkserver*: the target is started once and creates a child for each input, or one child for many. This document says what is in the shared memory, which messages go through the channel, in which order things happen, and what each side may believe. It is meant to be enough to write another runtime.
 
-This is version 2 of the protocol. Version 1, of splicefuzz 0.3.0, had only the shared memory. The layouts of the two regions have not changed apart from the number of the version.
+This is version 2 of the protocol. Version 1, of splicefuzz 0.3.0, had only the shared memory. The layouts of the two regions have not changed apart from the number of the version. Since splicefuzz 0.6.0 there is also [the comparison log](#the-comparison-log), which a target can have or not. It has a flag and not another version, so a target of 0.5.0 still works.
 
 On the side of the fuzzer, there are two users:
 
@@ -23,13 +23,14 @@ Position 0 is for guards without a position of their own.
 | --- | --- |
 | `SPLICEFUZZ_MAP_FD` | Number of the descriptor of the coverage region, in decimal |
 | `SPLICEFUZZ_TABLE_FD` | Number of the descriptor of the table of addresses, in decimal. It is optional, and is only looked at if there is a coverage region |
+| `SPLICEFUZZ_LOG_FD` | Number of the descriptor of [the comparison log](#the-comparison-log), in decimal. It is optional, and only a runtime that announced the log looks at it |
 | `SPLICEFUZZ_CONTROL_FD` | Number of the descriptor from which the target reads commands, in decimal: the reading end of a pipe |
 | `SPLICEFUZZ_STATUS_FD` | Number of the descriptor to which the target writes reports, in decimal: the writing end of another pipe |
 | `SPLICEFUZZ_INPUT_FD` | Number of the descriptor of the [input region](#the-input-region), in decimal |
 
-The last three are for [the channel](#the-channel). The fuzzer refuses all five names in the environment that a user gives to a target.
+The last three are for [the channel](#the-channel). The fuzzer refuses all six names in the environment that a user gives to a target.
 
-The descriptor of a region is a memory file (`memfd_create`) that the fuzzer made. The coverage region and the table must be open for reading and writing. All of them must have the seals `F_SEAL_SHRINK`, `F_SEAL_GROW` and `F_SEAL_SEAL`. With the first two, neither side can get a SIGBUS from the other. The third one keeps a target from adding a seal against writing, which would leave the next target without a map.
+The descriptor of a region is a memory file (`memfd_create`) that the fuzzer made. The coverage region, the table and the comparison log must be open for reading and writing. All of them must have the seals `F_SEAL_SHRINK`, `F_SEAL_GROW` and `F_SEAL_SEAL`. With the first two, neither side can get a SIGBUS from the other. The third one keeps a target from adding a seal against writing, which would leave the next target without a map.
 
 The runtime maps each file, closes the descriptor and leaves the variable empty. The program then gets the same numbers of descriptors as without a fuzzer. A program that the target executes finds no region: its guards would have the numbers of other edges. A child made with `fork` keeps the map and counts in it.
 
@@ -56,6 +57,7 @@ Numbers have the byte order of the machine. Both sides always run on the same on
 | 2 | An instrumented module was loaded after that, with `dlopen` |
 | 4 | The region has no position for some guards |
 | 8 | There are more than 256 instrumented modules. The guards of the rest have no position |
+| 16 | The program has [the comparison log](#the-comparison-log) |
 
 A region for *n* guards has 4096 + *n* + 1 bytes. A region of exactly 4096 bytes asks for a greeting.
 
@@ -117,6 +119,96 @@ Inside the target:
 5. The other constructors of the program and `main` run. [The forkserver](#where-the-forkserver-starts) starts among them, if there is a channel. A module that registers from now on is late: its guards stay at 0.
 
 Whatever ends the process, the counts are already in the memory of the fuzzer. A crash, `_exit` and SIGKILL lose nothing.
+
+## The comparison log
+
+A target that is built with [`splicefuzz cc --cmp`](cli.md#splicefuzz-cc) can say what it compares: the operands of its comparisons of integers, the cases of its `switch` statements, and what it gives to `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. The reasons for all of this are in [ADR 0013](adr/0013-comparison-log.md). **No campaign asks for it yet.** `splicefuzz showmap --cmp` does.
+
+The target says that it has the log with a flag in [the header of the coverage region](#the-coverage-region), and the fuzzer gives a log only to a target that said so in the greeting. If the flag is a lie, the fuzzer has made a region that nobody uses.
+
+### The region of the log
+
+It is a region like the others, with the same seals, and always has 393 312 bytes: a header of 96 bytes and 4096 records of 96 bytes.
+
+| Position | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | Magic number: the bytes `splcflog` on a little-endian machine |
+| 8 | 4 | Version of the protocol: 2 |
+| 12 | 4 | **Written by the fuzzer.** 1: record the comparisons of the next input. 0: do not |
+| 16 | 4 | Number of records |
+| 20 | 4 | Not used |
+| 24 | 8 | Comparisons that were equal to a record of the same place |
+| 32 | 8 | Comparisons that are missing because their place had as many records as it may |
+| 40 | 8 | The same, because there were as many places as there may be |
+| 48 | 8 | The same, because there were 4096 records |
+| 56 | 8 | The same, because their code was loaded after the start |
+| 64 | 8 | The same, because another comparison was being recorded |
+| 72 | 24 | Not used |
+
+A record:
+
+| Position | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | Offset of the place in its module |
+| 8 | 8 | Length. For memory, how many bytes the program compared, which is not 0. For strings, the limit of the call, or 2^64 - 1 if it has none. For numbers, 0 |
+| 16 | 4 | Module: its index among the records of [the table of addresses](#the-table-of-addresses) |
+| 20 | 1 | Kind. 1: two integers. 2: a case of a `switch`. 3: memory. 4: strings |
+| 21 | 1 | Bytes of each number: 1, 2, 4 or 8. For memory and strings, 0 |
+| 22 | 1 | Flags. 1: the first operand is a constant. 2: upper and lower case are the same. 4: the first operand goes on after what is here. 8: the second one does |
+| 23 | 1 | Bytes of the first operand, at most 32 |
+| 24 | 1 | Bytes of the second one |
+| 25 | 7 | Zero |
+| 32 | 32 | First operand, and zeros |
+| 64 | 32 | Second operand, and zeros |
+
+A number has the byte order of the machine. A string has no zero in it: it ends before its zero, or at the limit of the call. For a case, the first operand is the constant and the second one is the value of the `switch`.
+
+**The place** is the address of the call into the runtime, minus one, minus the bias of its module, so that it is inside the instruction that called. It is the same in every run, wherever the program and its libraries are loaded, and `llvm-symbolizer` gives its line. A library that is loaded at the start has a module of its own. Code that comes later, with `dlopen`, has none, because the fuzzer could not name it: its comparisons are only counted.
+
+### When the target records
+
+1. The fuzzer clears the region, writes 1 in the field that it owns, and only then starts the process, sends spawn or sends run. At that moment nobody runs an input.
+2. The target looks at the field once for each input, at the same point of the program in every mode: where [the forkserver would start](#where-the-forkserver-starts) in a process for one input, in the child of one input after `fork`, and in a persistent child after it reads run. If it is 1, the target writes the magic number and the version, and records from there on.
+3. A persistent child stops recording before it writes done.
+4. The fuzzer reads the region when the process has ended, or when the child has said done. It makes one copy and reads only that.
+
+So **what the program compares before it takes an input is not in the log**, in none of the modes: the constructors that come before that point and `LLVMFuzzerInitialize`.
+
+If nobody wants the comparisons, a process for one input gets no log. A target that stays alive gets one at its start, if the fuzzer may want it later, and the field is 0 then.
+
+### What is not recorded
+
+The checks are in this order, and a comparison counts for the first one that it does not pass:
+
+1. **Another one is being recorded** by a thread, or by the code that a signal handler interrupted. Nobody waits.
+2. **The code was loaded after the start.**
+3. **There are 2048 places already**, and this is another one.
+4. **The place has 8 records already**, or 64 if it is a `switch`. A `switch` makes a record for each of its first 64 cases, and the cases after them count here.
+5. **An equal record** of the same place is there. It is not lost, and is counted apart.
+6. **There are 4096 records.**
+
+The first ones stay. With one thread, which ones they are depends only on the program and the input, and not on the time or on the addresses. With several threads it depends on who comes first.
+
+A comparison with `size` or limit 0 compares nothing and is not counted. A record of bytes is made after the function of the C library came back, so a bad pointer ends the program where it would without the log. After the first difference, the function may not have read the next page. The runtime asks the kernel for what is there (`process_vm_readv`), and if there is nothing the operand is cut.
+
+A process that the target creates with `fork` records in the same log. It has its own memory of what is there, so a record can be there twice.
+
+### Who can write in it, and when
+
+A persistent child whose threads go on after done breaks the rule of this document, as [with the counts](#the-counts-of-a-child). A record of one of them can be half written when the fuzzer copies the region, or be in the log of the next input. A process that is killed in the middle of a record leaves one without a kind.
+
+### What the fuzzer makes of it
+
+`decode_log`, in `splicefuzz-proto`, reads the copy. If the header is wrong, nothing is used:
+
+| What it finds | What it is |
+| --- | --- |
+| Zeros in the place of the magic number, after an execution that was asked | The program ended before the point where it records, or it lies about having the log |
+| Another magic number, another version, or more than 4096 records | Something wrote over the header |
+
+If a record is wrong, that one is left out and counted, and the others are used, because a target that was killed in the middle of one is no reason to lose the rest. Each record has one valid form: a kind, a flag or a number of bytes that is not in the tables above, a module above 255, a length that contradicts the operand, or anything but zero in what is not used makes it wrong.
+
+None of these is an error of the execution, which keeps its verdict and its counts. **What the log says can be false**, as with everything that a target writes.
 
 ## The channel
 
@@ -319,7 +411,7 @@ What the fuzzer finds in the shared memory:
 | --- | --- |
 | No magic number | The target was not linked with `splicefuzz cc`, or ended before the runtime started, or something wrote over the header |
 | Another version | The target was built with another version of `splicefuzz cc`. It has to be built again |
-| A flag that is not defined | Something wrote over the header |
+| A flag that is not defined | Something wrote over the header, or the target was built with a later version of `splicefuzz cc`. 0.5.0 says this about a target with the comparison log |
 | A greeting that is not fixed | The program ended in a constructor of a library, before the runtime had seen all the modules |
 | No guards | Only the link used `splicefuzz cc`, and no code was compiled with it |
 | More guards than the maximum | The program is too large for the limit of the fuzzer, or it lies |
@@ -328,4 +420,4 @@ What the fuzzer finds in the shared memory:
 
 ## Changes of the protocol
 
-There is one version for the layouts and the messages. A reader refuses every version that is not its own. The version changes when a reader of the old protocol would misunderstand the new one. In the regions, the fields that are not used are written as zeros or not at all, and a reader ignores them, so they can get a meaning together with a new flag and a new version. In a message, the fuzzer refuses them if they are not zero. The version is read before the rest of a hello, because the rest can mean something else in another version.
+There is one version for the layouts and the messages. A reader refuses every version that is not its own. The version changes when a reader of the old protocol would misunderstand the new one. In the regions, the fields that are not used are written as zeros or not at all, and a reader ignores them, so they can get a meaning together with a new flag. A flag that a reader does not know is an error, so a new one needs no new version if the target can do without it: the comparison log is one. In a message, the fuzzer refuses them if they are not zero. The version is read before the rest of a hello, because the rest can mean something else in another version.

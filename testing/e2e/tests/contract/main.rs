@@ -16,12 +16,13 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use splicefuzz_contract::{Limits, Processes, Program, Subject, check};
+use splicefuzz_contract::{Limits, Processes, Program, Subject, check, comparisons};
+use splicefuzz_core::comparison::Dropped;
 use splicefuzz_e2e::program;
-use splicefuzz_engine::Executor;
+use splicefuzz_engine::{ComparisonLog, Executor};
 use splicefuzz_exec::{
     Arg, Confirming, CoverageMode, ExecError, ForkExec, Forkserver, Mortal, Persistent, Retrying,
-    SessionError, SessionSettings, Settings, TargetCommand,
+    SessionError, SessionSettings, Settings, TargetCommand, TargetGuards,
 };
 
 /// @brief How many subjects there were in this process.
@@ -192,27 +193,31 @@ fn fork_exec(
 /// @brief The target says what an input reaches.
 const COVERAGE: CoverageMode = CoverageMode::Guards { maximum: 1000 };
 
-/// @brief Asks a target how many guards it has.
+/// @brief Asks a target how many guards it has, and whether it has the comparison
+/// log.
 ///
 /// @param command The target.
 ///
-/// @return The number.
+/// @return What it says.
 ///
 /// @retval `Err(_)` There is no answer.
-fn guards(command: &TargetCommand) -> Result<u32, SessionError> {
+fn guards(command: &TargetCommand) -> Result<TargetGuards, SessionError> {
     // A driver would take the mark for a file, but it answers before its main.
     let asked = fork_exec(command.clone(), Duration::from_secs(120), COVERAGE)?;
-    Ok(asked.guards().unwrap().guards)
+    Ok(asked.guards().unwrap())
 }
 
 /// @brief The settings of a target that stays alive.
 ///
+/// @param known What it said about itself.
+///
 /// @return The settings.
-fn settings() -> SessionSettings {
+fn settings(known: TargetGuards) -> SessionSettings {
     SessionSettings {
         startup: Duration::from_secs(120),
         input_capacity: u32::try_from(LIMITS.input).unwrap(),
         capture_capacity: LIMITS.diagnostics as u64,
+        has_log: known.has_log,
         ..SessionSettings::default()
     }
 }
@@ -227,8 +232,13 @@ fn settings() -> SessionSettings {
 ///
 /// @retval `Err(_)` There is no target to greet.
 fn forkserver(command: TargetCommand, timeout: Duration) -> Result<Forkserver, SessionError> {
-    let guards = guards(&command)?;
-    Ok(Forkserver::new(command, guards, timeout, settings()))
+    let known = guards(&command)?;
+    Ok(Forkserver::new(
+        command,
+        known.guards,
+        timeout,
+        settings(known),
+    ))
 }
 
 /// @brief Creates an executor with a child for many inputs.
@@ -241,10 +251,14 @@ fn forkserver(command: TargetCommand, timeout: Duration) -> Result<Forkserver, S
 ///
 /// @retval `Err(_)` There is no target to greet.
 fn persistent(command: TargetCommand, timeout: Duration) -> Result<Persistent, SessionError> {
-    let guards = guards(&command)?;
-    let settings = settings();
+    let known = guards(&command)?;
+    let settings = settings(known);
     Ok(Persistent::new(
-        command, guards, timeout, ITERATIONS, settings,
+        command,
+        known.guards,
+        timeout,
+        ITERATIONS,
+        settings,
     ))
 }
 
@@ -263,7 +277,10 @@ fn keeps_the_contract(args: Vec<Arg>) {
         [
             "forgets the counts",
             "starts again after a hang",
-            "repeats an input"
+            "repeats an input",
+            "tells comparisons only if it is asked",
+            "forgets the comparisons",
+            "repeats the comparisons"
         ]
     );
 }
@@ -278,7 +295,8 @@ fn a_process_for_each_input_keeps_the_contract_with_a_path() {
     keeps_the_contract(vec![Arg::InputPath]);
 }
 
-/// @brief Runs the battery on an instrumented target. It has to run every case.
+/// @brief Runs the battery on an instrumented target. It has to run every case
+/// that is not about the comparisons.
 ///
 /// @param subject The subject.
 fn keeps_the_contract_with_coverage(subject: &impl Subject) {
@@ -286,6 +304,25 @@ fn keeps_the_contract_with_coverage(subject: &impl Subject) {
     println!("{report}");
     report.assert_kept();
     assert_eq!(report.ran(), 42);
+    assert_eq!(
+        report.skipped(),
+        [
+            "tells comparisons only if it is asked",
+            "forgets the comparisons",
+            "repeats the comparisons"
+        ]
+    );
+}
+
+/// @brief Runs the battery on a target with the comparison log. It has to run every
+/// case.
+///
+/// @param subject The subject.
+fn keeps_the_contract_with_comparisons(subject: &impl Subject) {
+    let report = check(subject);
+    println!("{report}");
+    report.assert_kept();
+    assert_eq!(report.ran(), 45);
     assert_eq!(report.skipped(), [""; 0]);
 }
 
@@ -362,4 +399,84 @@ fn a_new_process_that_confirms_a_harness_changes_no_answer() {
         confirming(persistent(command, timeout)?, clean, timeout)
     };
     keeps_the_contract_with_coverage(&Real::new("contract-harness", Vec::new(), build));
+}
+
+/// @brief Creates an executor with a process for each input and with coverage.
+///
+/// @param command The target.
+///
+/// @param timeout The deadline.
+///
+/// @return The executor.
+///
+/// @retval `Err(_)` There is no target to greet.
+fn covered(command: TargetCommand, timeout: Duration) -> Result<ForkExec, ExecError> {
+    fork_exec(command, timeout, COVERAGE)
+}
+
+/// @brief The same, for a harness: without the mark, which the driver would take
+/// for a file.
+///
+/// @param command The target.
+///
+/// @param timeout The deadline.
+///
+/// @return The executor.
+///
+/// @retval `Err(_)` There is no target to greet.
+fn covered_harness(command: TargetCommand, timeout: Duration) -> Result<ForkExec, ExecError> {
+    let args = Vec::new();
+    covered(TargetCommand { args, ..command }, timeout)
+}
+
+#[test]
+fn a_process_for_each_input_keeps_the_contract_with_comparisons() {
+    keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), covered));
+}
+
+#[test]
+fn a_child_for_each_input_keeps_the_contract_with_comparisons() {
+    keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), forkserver));
+}
+
+#[test]
+fn a_child_for_many_inputs_keeps_the_contract_with_comparisons() {
+    keeps_the_contract_with_comparisons(&Real::new("contract-harness-cmp", Vec::new(), persistent));
+}
+
+#[test]
+fn a_new_process_that_confirms_keeps_the_contract_with_comparisons() {
+    let build = |command: TargetCommand, timeout| {
+        let clean = TargetCommand {
+            args: Vec::new(),
+            ..command.clone()
+        };
+        confirming(persistent(command, timeout)?, clean, timeout)
+    };
+    keeps_the_contract_with_comparisons(&Real::new("contract-harness-cmp", Vec::new(), build));
+}
+
+#[test]
+fn every_executor_tells_the_same_comparisons() {
+    let program = comparisons(&Real::new("contract-cmp", Vec::new(), covered));
+    let served = comparisons(&Real::new("contract-cmp", Vec::new(), forkserver));
+    assert_eq!(program, served);
+    let name = "contract-harness-cmp";
+    let started = comparisons(&Real::new(name, Vec::new(), covered_harness));
+    let forked = comparisons(&Real::new(name, Vec::new(), forkserver));
+    let kept = comparisons(&Real::new(name, Vec::new(), persistent));
+    assert_eq!(started, forked);
+    assert_eq!(started, kept);
+    for (input, log) in started {
+        let ComparisonLog::Read(found) = log else {
+            panic!("{input}: {log:?}");
+        };
+        assert!(!found.list.is_empty(), "{input}");
+        // A loop over the input compares more often than a place keeps.
+        let only = Dropped {
+            full_site: found.dropped.full_site,
+            ..Dropped::default()
+        };
+        assert_eq!(found.dropped, only, "{input}");
+    }
 }

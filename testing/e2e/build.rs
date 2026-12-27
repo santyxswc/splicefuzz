@@ -21,7 +21,7 @@ use std::process::Command;
 use std::{env, fs};
 
 use splicefuzz::{CcOptions, Language, StopSignal};
-use splicefuzz_proto::runtime::{DRIVER, OPTIONS, SOURCES};
+use splicefuzz_proto::runtime::{DRIVER, LOG, LOG_OPTION, OPTIONS, SOURCES, WRAPPED};
 
 /// @brief Flags of every program. The code runs as it is written, with symbols.
 const COMMON: [&str; 6] = ["-std=gnu17", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
@@ -175,6 +175,81 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
     ),
 ];
 
+/// @brief Programs with the comparison log: name, source, whether they have both
+/// sanitizers, and more arguments. The library comes first.
+const COMPARED: [(&str, &str, bool, &[&str]); 14] = [
+    (
+        "libcompare-library.so",
+        "compare-library",
+        false,
+        &["-shared", "-fPIC", "-O2"],
+    ),
+    (
+        "compare",
+        "compare",
+        false,
+        &["-O2", "-L.", "-lcompare-library", "-pthread"],
+    ),
+    (
+        "compare-static",
+        "compare",
+        false,
+        &["-O2", "-static", "-DALONE", "-DSTATIC", "-pthread"],
+    ),
+    (
+        "compare-sanitized",
+        "compare",
+        true,
+        &["-O2", "-DALONE", "-pthread"],
+    ),
+    (
+        "compare-harness",
+        "compare",
+        false,
+        &[
+            "-O2",
+            "-DALONE",
+            "-DHARNESS",
+            "-fsanitize=fuzzer",
+            "-pthread",
+        ],
+    ),
+    (
+        "compare-late",
+        "compare",
+        false,
+        &["-O2", "-DALONE", "-pthread"],
+    ),
+    ("compare-many", "compare-many", false, &[]),
+    ("contract-cmp", "contract", false, &[]),
+    (
+        "contract-harness-cmp",
+        "contract",
+        false,
+        &["-DHARNESS", "-fsanitize=fuzzer"],
+    ),
+    (
+        "hostile-log",
+        "hostile-log",
+        false,
+        &["-O2", "-fsanitize=fuzzer", "-pthread"],
+    ),
+    ("alternates-cmp", "alternates", false, &[]),
+    ("planted-cmp", "planted-signal", false, &[]),
+    (
+        "planted-harness-cmp",
+        "planted-harness",
+        false,
+        &["-fsanitize=fuzzer"],
+    ),
+    (
+        "hostile-names-cmp",
+        "hostile-names",
+        false,
+        &["-fdebug-compilation-dir=/src/\x1b[31m\r\u{202e}"],
+    ),
+];
+
 /// @brief The roadblocks of `targets/`. They are built with the optimizer, as a
 /// program that somebody fuzzes is, and without a sanitizer. A static program
 /// starts sooner, and a gate starts them more than a million times.
@@ -230,6 +305,52 @@ const COMPILERS: [(&str, &str); 2] = [
     ),
     ("clang-broken", "echo not this line; exit 7"),
 ];
+
+/// @brief Compiles the programs with the comparison log.
+///
+/// @param clang The compiler.
+///
+/// @param runtime The directory of the runtime.
+///
+/// @param sources The directory of the programs.
+///
+/// @param output Where the programs go.
+fn compared(clang: &OsString, runtime: &Path, sources: &Path, output: &Path) {
+    let joined = |start: &str| {
+        let mut word = OsString::from(start);
+        word.push(output);
+        word
+    };
+    for (name, source, sanitized, flags) in COMPARED {
+        let common = ["-std=gnu17", "-Wall", "-Wextra", "-Werror", "-I"];
+        let mut args: Vec<OsString> = common.map(OsString::from).to_vec();
+        args.push(runtime.into());
+        args.push(sources.join(source).with_extension("c").into());
+        args.extend(flags.iter().map(|flag| match *flag {
+            "-L." => joined("-L"),
+            flag => flag.into(),
+        }));
+        args.extend([joined("-Wl,-rpath,"), "-o".into(), output.join(name).into()]);
+        instrumented(&CcOptions {
+            compiler: clang.clone(),
+            asan: sanitized,
+            ubsan: sanitized,
+            cmp: true,
+            ..CcOptions::new(Language::C, args)
+        });
+    }
+    // C++, where the names of the functions are the same.
+    let mut args: Vec<OsString> = ["-x", "c++", "-O2", "-DALONE", "-pthread"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(sources.join("compare.c").into());
+    args.extend(["-o".into(), output.join("compare-cxx").into()]);
+    instrumented(&CcOptions {
+        compiler: clang.clone(),
+        cmp: true,
+        ..CcOptions::new(Language::Cxx, args)
+    });
+}
 
 /// @brief Compiles the harness of `targets/`, without a sanitizer and with one.
 ///
@@ -302,6 +423,7 @@ fn main() {
             ..CcOptions::new(Language::C, args)
         });
     }
+    compared(&clang, &runtime, &sources, &output);
     // The same source as C++, which has constructors of another kind.
     let mut args: Vec<OsString> = ["-x", "c++", "-Wall", "-Wextra", "-Werror"]
         .map(OsString::from)
@@ -327,6 +449,7 @@ fn main() {
     }
     harnesses(&clang, &output);
     checked_runtime(&clang, &runtime, sources.as_path(), &output);
+    checked_log(&clang, &runtime, sources.as_path(), &output);
 
     // Two files that are not programs, and the scripts. They are written here
     // and not by the tests, because a file that a process has open for writing
@@ -434,6 +557,54 @@ fn checked_runtime(clang: &OsStr, runtime: &Path, sources: &Path, output: &Path)
             .arg("-o")
             .arg(output.join(name)));
     }
+}
+
+/// @brief Compiles the runtime with the comparison log, with strict warnings and with
+/// sanitizers of its own, and links it with a program. The log is also compiled as
+/// the wrapper does it, for the test that looks at what it needs.
+///
+/// @param clang The compiler.
+///
+/// @param runtime The directory of the runtime.
+///
+/// @param sources The directory of the programs.
+///
+/// @param output Where the programs go.
+fn checked_log(clang: &OsStr, runtime: &Path, sources: &Path, output: &Path) {
+    let run = |command: &mut Command| {
+        let status = command.status().expect("the compiler ran a moment ago");
+        assert!(status.success(), "{command:?} failed");
+    };
+    let object = |options: &[&str], source: &str, name: String| {
+        let object = output.join(name);
+        run(Command::new(clang)
+            .args(options)
+            .args(["-Wall", "-Wextra", "-Wconversion", "-Werror", "-c"])
+            .arg(LOG_OPTION)
+            .arg(runtime.join(source))
+            .arg("-o")
+            .arg(&object));
+        object
+    };
+    object(OPTIONS, LOG.name, "splicefuzz-log.o".into());
+    let checked = [LOG].into_iter().chain(SOURCES).map(|file| {
+        let name = format!("checked-log-{}.o", file.name);
+        object(&CHECKED_RUNTIME, file.name, name)
+    });
+    let checked: Vec<PathBuf> = checked.collect();
+    let replaced = WRAPPED
+        .into_iter()
+        .flat_map(|name| [format!("-fno-builtin-{name}"), format!("-Wl,--wrap={name}")]);
+    run(Command::new(clang)
+        .args(["-std=gnu17", "-O2", "-g", "-DALONE", "-pthread"])
+        .arg("-fsanitize-coverage=trace-pc-guard,pc-table,trace-cmp")
+        .args(replaced)
+        .args(ASAN)
+        .args(UBSAN)
+        .arg(sources.join("compare.c"))
+        .args(checked)
+        .arg("-o")
+        .arg(output.join("compare-checked")));
 }
 
 /// @brief Finds the compiler, and stops with an explanation if it is not clang.

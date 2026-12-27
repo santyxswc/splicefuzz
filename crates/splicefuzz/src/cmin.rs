@@ -401,6 +401,7 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
             late_guards: 0,
             late_module: false,
             unplaced: false,
+            has_log: false,
         }),
         buckets: options.buckets,
         skipped,

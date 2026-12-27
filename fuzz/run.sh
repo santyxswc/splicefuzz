@@ -40,7 +40,7 @@ esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
 [ $# -gt 0 ] ||
-    set -- asan_report channel coverage_map dictionary favored_set lineage_record \
+    set -- asan_report channel comparison_log coverage_map dictionary favored_set lineage_record \
         mutation_replay protocol \
         symbols
 
@@ -68,6 +68,20 @@ for target in "$@"; do
             printf '\7\377\0\0\2\10\377\0\12\377\0\2\10\377\0\13\377\0\5' \
                 >"$fuzz/corpus/$target/single"
             max_len=1000
+            ;;
+        comparison_log)
+            # Two records behind a right header: the numbers 0x42 and 7, of which
+            # the first one is a constant, and the strings "GET" and "PUT".
+            seeds=
+            dictionary=
+            mkdir -p "$fuzz/corpus/$target"
+            perl -e '
+                binmode STDOUT;
+                print pack("CS<", 0, 2),
+                    pack("QQLCCCCCx7a32a32", 16, 0, 0, 1, 1, 1, 1, 1, "B", "\7"),
+                    pack("QQLCCCCCx7a32a32", 32, ~0, 1, 4, 0, 0, 3, 3, "GET", "PUT");
+                ' >"$fuzz/corpus/$target/two"
+            max_len=2000
             ;;
         coverage_map)
             # Binary too. The longest map has 255 positions, so there is room for

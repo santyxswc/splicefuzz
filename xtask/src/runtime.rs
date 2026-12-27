@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use splicefuzz_proto::runtime::{DRIVER, SOURCES};
+use splicefuzz_proto::runtime::{DRIVER, LOG, LOG_OPTION, SOURCES};
 
 use crate::workspace;
 
@@ -42,7 +42,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let root = workspace::root()?;
     for file in SOURCES.iter().chain([&DRIVER]) {
-        check(&root, &format!("{DIRECTORY}/{}", file.name))?;
+        check(&root, &format!("{DIRECTORY}/{}", file.name), &[])?;
+    }
+    // The same files are other code with the comparison log.
+    for file in SOURCES.iter().chain([&LOG]) {
+        check(&root, &format!("{DIRECTORY}/{}", file.name), &[LOG_OPTION])?;
     }
     println!("runtime: compiled with strict warnings, analyzed, and checked by clang-tidy");
     Ok(())
@@ -54,18 +58,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
 ///
 /// @param source The file, from the root.
 ///
+/// @param defines More options of every check.
+///
 /// @return Nothing.
 ///
 /// @retval `Err(_)` A tool is missing or found something.
-fn check(root: &Path, source: &str) -> Result<(), String> {
+fn check(root: &Path, source: &str, defines: &[&str]) -> Result<(), String> {
+    let options = [&STRICT[..], defines].concat();
     // Both with and without optimizations: some warnings need the analysis
     // that only an optimized build does.
     for level in ["-O0", "-O2"] {
-        let arguments = [&STRICT[..], &[level, "-c", "-o", "/dev/null", source]].concat();
+        let arguments = [&options[..], &[level, "-c", "-o", "/dev/null", source]].concat();
         tool(root, "clang", &arguments)?;
     }
     let analyzer = [
-        &STRICT[..],
+        &options[..],
         &["--analyze", "--analyzer-output", "text", source],
         // Without this it only prints what it finds, and ends with 0.
         &["-Xclang", "-analyzer-werror"],
@@ -73,7 +80,7 @@ fn check(root: &Path, source: &str) -> Result<(), String> {
     .concat();
     tool(root, "clang", &analyzer)?;
     let rules = format!("--config-file={RULES}");
-    let tidy = [&["--quiet", &rules, source, "--"], &STRICT[..]].concat();
+    let tidy = [&["--quiet", &rules, source, "--"], &options[..]].concat();
     tool(root, "clang-tidy", &tidy)
 }
 

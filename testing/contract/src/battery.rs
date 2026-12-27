@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_engine::{Execution, Executor};
+use splicefuzz_engine::{ComparisonLog, Execution, Executor};
 
 use crate::table::{
     BLOCK, exits, hangs, raises, reports, sums, tampers, writes_bytes, writes_nothing, writes_text,
@@ -51,6 +51,9 @@ const LONG_ROW: usize = 120;
 /// @brief Why the cases about what a trace says are skipped.
 const BLIND: &str = "the executor reports no coverage";
 
+/// @brief Why the cases about the comparisons are skipped.
+const SILENT: &str = "the executor does not tell what the target compares";
+
 /// @brief A case with several executions of the same executor.
 type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
 
@@ -61,10 +64,14 @@ type Sequence<S> = (Point, &'static str, fn(&S) -> Result<(), Broken>);
 /// @param subject Obtains the executors.
 ///
 /// @return What happened with each case. A subject without coverage skips the
-/// cases about what a trace says, but not the one about its length.
+/// cases about what a trace says, but not the one about its length. One that does
+/// not tell what the target compares skips the cases about that.
 pub fn check<S: Subject>(subject: &S) -> Report {
     let blind = start(subject, PATIENT).is_ok_and(|executor| executor.map_len() == 0);
-    let sequences: [Sequence<S>; 9] = [
+    let silent = start(subject, PATIENT)
+        .and_then(|mut executor| compared(&mut executor, &exits(0)))
+        .is_ok_and(|log| log == ComparisonLog::Unsupported);
+    let sequences: [Sequence<S>; 12] = [
         (
             Point::Verdicts,
             "runs a program that does not exist",
@@ -78,6 +85,21 @@ pub fn check<S: Subject>(subject: &S) -> Report {
         (Point::TraceOwn, "forgets the counts", forgets),
         (Point::TraceOwn, "starts again after a hang", restarts),
         (Point::TraceSame, "repeats an input", repeats),
+        (
+            Point::Comparisons,
+            "tells comparisons only if it is asked",
+            asked,
+        ),
+        (
+            Point::Comparisons,
+            "forgets the comparisons",
+            forgets_comparisons,
+        ),
+        (
+            Point::Comparisons,
+            "repeats the comparisons",
+            repeats_comparisons,
+        ),
     ];
     let mut cases: Vec<Case> = table(&subject.limits())
         .into_iter()
@@ -95,6 +117,7 @@ pub fn check<S: Subject>(subject: &S) -> Report {
         name: name.into(),
         outcome: match point {
             Point::TraceOwn | Point::TraceSame if blind => Outcome::Skipped(BLIND),
+            Point::Comparisons if silent => Outcome::Skipped(SILENT),
             _ => run(subject).into(),
         },
     }));
@@ -385,6 +408,166 @@ fn repeats<S: Subject>(subject: &S) -> Result<(), Broken> {
         }
     }
     Ok(())
+}
+
+/// @brief An executor tells the comparisons of the executions for which it was
+/// asked, and of no other. The verdict, the diagnostics and the trace are the same
+/// in both cases.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` It told some that nobody wanted, or none that somebody did, or
+/// something else changed.
+fn asked<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, PATIENT)?;
+    let unasked = |executor: &S::Executor, row: &Row| match executor.comparisons() {
+        ComparisonLog::NotAsked => Ok(()),
+        _ => Err(broken(row, Breach::Unasked)),
+    };
+    for row in [exits(0), sums(4096), raises(11), reports()] {
+        unasked(&executor, &row)?;
+        let (mut expected, mut found) = (used(), used());
+        traced(&mut executor, &row, &mut expected)?;
+        unasked(&executor, &row)?;
+        executor.log_comparisons(true);
+        let execution = traced(&mut executor, &row, &mut found)?;
+        executor.log_comparisons(false);
+        same_verdict(&row, execution)?;
+        same_diagnostics(&row, executor.diagnostics(), &subject.limits())?;
+        same_trace(&row, &expected, &found)?;
+        if !tells(executor.comparisons()) {
+            return Err(broken(&row, Breach::NothingCompared));
+        }
+        traced(&mut executor, &row, &mut found)?;
+    }
+    Ok(())
+}
+
+/// @brief The comparisons of an input are the same after any other input and in an
+/// executor that has run nothing.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They are not, or there are none.
+fn forgets_comparisons<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let row = exits(0);
+    let expected = compared(&mut start(subject, PATIENT)?, &row)?;
+    if !tells(&expected) {
+        return Err(broken(&row, Breach::NothingCompared));
+    }
+    let mut executor = start(subject, MIXED)?;
+    for before in [sums(4096), raises(11), hangs(), row.clone(), reports()] {
+        compared(&mut executor, &before)?;
+        same_comparisons(&row, &expected, &compared(&mut executor, &row)?)?;
+    }
+    // What a target leaves in the memory without being asked is not told later.
+    executor.log_comparisons(false);
+    run(&mut executor, &sums(4096))?;
+    same_comparisons(&row, &expected, &compared(&mut executor, &row)?)
+}
+
+/// @brief The same input gives the same comparisons.
+///
+/// @param subject Obtains the executor.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` Two executions in a row have different ones.
+fn repeats_comparisons<S: Subject>(subject: &S) -> Result<(), Broken> {
+    let mut executor = start(subject, PATIENT)?;
+    for row in [sums(4096), exits(1), raises(11)] {
+        let expected = compared(&mut executor, &row)?;
+        for _ in 0..REPETITIONS {
+            same_comparisons(&row, &expected, &compared(&mut executor, &row)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// @brief Gives what the target of the contract compares for several inputs, to
+/// compare one executor with another.
+///
+/// @param subject Obtains the executor.
+///
+/// @return The name of each input, and what the executor told.
+///
+/// # Panics
+///
+/// The executor cannot run the target.
+#[must_use]
+pub fn comparisons<S: Subject>(subject: &S) -> Vec<(String, ComparisonLog)> {
+    let mut executor = start(subject, PATIENT).expect("the contract is checked before");
+    [
+        exits(0),
+        exits(1),
+        sums(0),
+        sums(4096),
+        raises(11),
+        reports(),
+        writes_bytes(),
+        writes_nothing(),
+    ]
+    .into_iter()
+    .map(|row| {
+        let log = compared(&mut executor, &row).expect("the contract is checked before");
+        (row.name, log)
+    })
+    .collect()
+}
+
+/// @brief Runs the target on the input of a row and asks what it compared.
+///
+/// @param executor The executor. It is still asked afterwards.
+///
+/// @param row The row.
+///
+/// @return What it told.
+///
+/// @retval `Err(_)` It did not run it.
+fn compared(executor: &mut impl Executor, row: &Row) -> Result<ComparisonLog, Broken> {
+    executor.log_comparisons(true);
+    run(executor, row)?;
+    Ok(executor.comparisons().clone())
+}
+
+/// @brief Tells whether there is a comparison in a log.
+///
+/// @param log The log.
+///
+/// @return `true` if there is one or more.
+fn tells(log: &ComparisonLog) -> bool {
+    matches!(log, ComparisonLog::Read(found) if !found.list.is_empty())
+}
+
+/// @brief Compares two logs, with their order and their counts.
+///
+/// @param row The row.
+///
+/// @param expected A log.
+///
+/// @param found The one that has to be equal.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They are different.
+fn same_comparisons(
+    row: &Row,
+    expected: &ComparisonLog,
+    found: &ComparisonLog,
+) -> Result<(), Broken> {
+    if expected == found {
+        return Ok(());
+    }
+    let count = |log: &ComparisonLog| match log {
+        ComparisonLog::Read(found) => found.list.len(),
+        _ => 0,
+    };
+    let (expected, found) = (count(expected), count(found));
+    Err(broken(row, Breach::ComparisonsDiffer { expected, found }))
 }
 
 /// @brief Compares the counts of two traces.

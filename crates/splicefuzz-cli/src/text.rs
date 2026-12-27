@@ -29,7 +29,7 @@ mod map;
 
 pub use campaign::{fuzz, lineage, progress, started};
 pub use corpus::cmin;
-pub use map::showmap;
+pub use map::{comparisons, showmap};
 
 /// @brief Most bytes of the standard error that are shown.
 const SHOWN_DIAGNOSTICS: usize = 16 << 10;

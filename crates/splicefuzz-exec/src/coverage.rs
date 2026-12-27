@@ -90,6 +90,8 @@ pub struct TargetGuards {
     /// because there were more than in the greeting or in too many modules. They
     /// share position 0.
     pub unplaced: bool,
+    /// @brief Whether it says that it was built with the comparison log.
+    pub has_log: bool,
 }
 
 impl TargetGuards {
@@ -104,6 +106,7 @@ impl TargetGuards {
             late_guards: 0,
             late_module: false,
             unplaced: false,
+            has_log: false,
         }
     }
 
@@ -118,6 +121,7 @@ impl TargetGuards {
             late_guards: self.late_guards.max(other.late_guards),
             late_module: self.late_module || other.late_module,
             unplaced: self.unplaced || other.unplaced,
+            has_log: self.has_log || other.has_log,
         }
     }
 }
@@ -139,19 +143,19 @@ pub(crate) struct CoverageMap {
 impl CoverageMap {
     /// @brief Creates the region of a target.
     ///
-    /// @param guards How many guards it announced.
+    /// @param guards What it announced.
     ///
     /// @return The region, full of zeros.
     ///
     /// @retval `Err(_)` There is no memory for it.
-    pub(crate) fn new(guards: u32) -> io::Result<Self> {
-        let len = map_len(guards).ok_or(io::ErrorKind::OutOfMemory)?;
+    pub(crate) fn new(guards: TargetGuards) -> io::Result<Self> {
+        let len = map_len(guards.guards).ok_or(io::ErrorKind::OutOfMemory)?;
         let region = SharedRegion::new(len)?;
         Ok(Self {
             positions: len.saturating_sub(MAP_HEADER_LEN),
             region,
             shared: false,
-            guards: TargetGuards::announced(guards),
+            guards,
         })
     }
 
@@ -240,7 +244,7 @@ impl CoverageMap {
 ///
 /// @param timeout The deadline that it had.
 ///
-/// @return How many guards the target has.
+/// @return How many guards the target has, and whether it has the comparison log.
 ///
 /// @retval `Err(_)` The answer is not usable, whatever the region says if the
 /// target did not end by itself.
@@ -249,16 +253,25 @@ pub(crate) fn judge(
     region: &SharedRegion,
     maximum: u32,
     timeout: Duration,
-) -> Result<u32, GreetingError> {
+) -> Result<TargetGuards, GreetingError> {
     let exit_code = match verdict {
         Verdict::Completed { exit_code } => exit_code,
         Verdict::Crashed { signal } => return Err(GreetingError::Killed(signal)),
         Verdict::TimedOut => return Err(GreetingError::TimedOut(timeout)),
     };
-    decode_greeting(&copy_of(region), maximum).map_err(|error| match error {
-        ProtoError::NoMagic => GreetingError::NotInstrumented { exit_code },
-        error => GreetingError::Answer(error),
-    })
+    let copy = copy_of(region);
+    decode_greeting(&copy, maximum)
+        .and_then(|guards| {
+            let flags = MapHeader::decode(&copy)?.flags;
+            Ok(TargetGuards {
+                has_log: flags.has_log(),
+                ..TargetGuards::announced(guards)
+            })
+        })
+        .map_err(|error| match error {
+            ProtoError::NoMagic => GreetingError::NotInstrumented { exit_code },
+            error => GreetingError::Answer(error),
+        })
 }
 
 /// @brief Copies a whole region.
@@ -319,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_process_that_was_not_ended_keeps_the_old_region() {
-        let mut map = CoverageMap::new(3).unwrap();
+        let mut map = CoverageMap::new(TargetGuards::announced(3)).unwrap();
         let first = File::from(map.prepare().unwrap().descriptor().unwrap());
         write(&first, MAP_HEADER_LEN + 2, &[7]);
         assert_eq!(collect(&mut map, true), [0, 0, 7, 0]);
@@ -335,7 +348,7 @@ mod tests {
 
     #[test]
     fn the_header_of_an_execution_is_gone_in_the_next_one() {
-        let mut map = CoverageMap::new(3).unwrap();
+        let mut map = CoverageMap::new(TargetGuards::announced(3)).unwrap();
         let region = File::from(map.prepare().unwrap().descriptor().unwrap());
         write(&region, 0, &[0xff; MAP_HEADER_LEN]);
         collect(&mut map, true);

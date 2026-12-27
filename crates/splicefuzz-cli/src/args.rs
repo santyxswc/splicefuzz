@@ -96,6 +96,10 @@ pub enum Command {
 
 /// @brief The arguments of `splicefuzz cc` and of `splicefuzz c++`.
 #[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is an option of its own, and they combine"
+)]
 pub struct CcArguments {
     /// @brief Whether AddressSanitizer is added.
     #[arg(long, help = "Add AddressSanitizer")]
@@ -112,6 +116,13 @@ pub struct CcArguments {
         help = "Link a main that calls LLVMFuzzerTestOneInput, as -fsanitize=fuzzer does"
     )]
     pub driver: bool,
+    /// @brief Whether the program can tell what it compares.
+    #[arg(
+        long,
+        help = "Let `showmap --cmp` see what the program compares. Use it for every file and \
+                for the link"
+    )]
+    pub cmp: bool,
     /// @brief The arguments of the compiler.
     #[arg(
         last = true,
@@ -601,6 +612,13 @@ pub struct ShowmapArguments {
         help = "Refuse a target with more edges than this"
     )]
     pub max_edges: u32,
+    /// @brief Whether the comparisons are listed in place of the edges.
+    #[arg(
+        long,
+        help = "List what the target compared, and not its edges. It has to be built with \
+                `splicefuzz cc --cmp`"
+    )]
+    pub cmp: bool,
 }
 
 /// @brief The arguments of `splicefuzz cmin`.

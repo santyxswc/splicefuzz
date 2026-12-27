@@ -128,14 +128,69 @@ fn the_runtime_is_for_the_same_machine() {
     ] {
         assert_eq!(machine(line).as_deref(), Some(expected), "{line}");
     }
-    let arguments = runtime_arguments(
-        &[OsStr::new("-m32")],
-        Path::new("/t/runtime.c"),
-        Path::new("/t/runtime.o"),
-    );
+    for (cmp, option) in [(false, ""), (true, " -DSPLICEFUZZ_WITH_LOG")] {
+        let arguments = runtime_arguments(
+            &[OsStr::new("-m32")],
+            cmp,
+            Path::new("/t/runtime.c"),
+            Path::new("/t/runtime.o"),
+        );
+        assert_eq!(
+            joined(&arguments),
+            format!(
+                "-m32 -x c -std=c11 -O2 -fPIC{option} -fno-sanitize=all -c -o /t/runtime.o \
+                 /t/runtime.c"
+            )
+        );
+    }
+}
+
+#[test]
+fn the_comparison_log_adds_its_options_and_changes_no_other() {
+    let log = "-fno-builtin-memcmp -fno-builtin-bcmp -fno-builtin-strcmp \
+               -fno-builtin-strncmp -fno-builtin-strcasecmp -fno-builtin-strncasecmp \
+               -Wl,--wrap=memcmp -Wl,--wrap=bcmp -Wl,--wrap=strcmp -Wl,--wrap=strncmp \
+               -Wl,--wrap=strcasecmp -Wl,--wrap=strncasecmp";
+    let instrumented = "-fsanitize-coverage=trace-cmp";
+    let exported = "-Wl,--export-dynamic-symbol=__wrap_*";
+    for (line, links) in [
+        ("a.c -o a", true),
+        ("-g -c a.c", false),
+        ("-shared a.o -o a.so", false),
+        ("-g -O2 -fsanitize=fuzzer a.c", true),
+    ] {
+        for (asan, ubsan) in [(false, false), (true, false), (false, true), (true, true)] {
+            let without = CcOptions {
+                asan,
+                ubsan,
+                ..options(line)
+            };
+            let with = CcOptions {
+                cmp: true,
+                ..without.clone()
+            };
+            let [without, with] = [without, with].map(|options| {
+                let arguments = Plan::new(&options).arguments(&["/t/a.o".into()]);
+                joined(&arguments)
+            });
+            assert!(!without.contains("cmp"), "{without}");
+            assert!(with.contains(log), "{with}");
+            assert_eq!(with.contains(exported), links, "{with}");
+            let mut rest = with;
+            for added in [log, instrumented, exported] {
+                rest = rest.replacen(&format!("{added} "), "", 1);
+            }
+            assert_eq!(rest, without);
+        }
+    }
+    // The compiler calls itself with it, and everything is already there.
+    let internal = CcOptions {
+        cmp: true,
+        ..options("-cc1 -emit-obj a.c")
+    };
     assert_eq!(
-        joined(&arguments),
-        "-m32 -x c -std=c11 -O2 -fPIC -fno-sanitize=all -c -o /t/runtime.o /t/runtime.c"
+        joined(&Plan::new(&internal).arguments(&[])),
+        "-cc1 -emit-obj a.c"
     );
 }
 

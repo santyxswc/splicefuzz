@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{Evidence, Execution, Executor, Standing};
+use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
 use splicefuzz_proto::channel::End;
 
 use crate::confirm::{Attempt, Candidate, Mortal};
@@ -57,6 +57,10 @@ struct Served<M> {
     diagnostics: Vec<u8>,
     /// @brief Whether the last search left no process.
     quiet: bool,
+    /// @brief Whether the comparisons are wanted.
+    wanted: bool,
+    /// @brief What the last input made the target compare.
+    comparisons: ComparisonLog,
 }
 
 impl<M> Served<M> {
@@ -79,12 +83,17 @@ impl<M> Served<M> {
     ) -> Self {
         Self {
             command,
-            settings,
             timeout,
-            guards: TargetGuards::announced(guards),
+            guards: TargetGuards {
+                has_log: settings.has_log,
+                ..TargetGuards::announced(guards)
+            },
+            settings,
             session: None,
             diagnostics: Vec::new(),
             quiet: true,
+            wanted: false,
+            comparisons: ComparisonLog::NotAsked,
         }
     }
 
@@ -102,6 +111,7 @@ impl<M> Served<M> {
     /// @param\[out\] trace Gets the length of the map, and no counts.
     fn forget(&mut self, trace: &mut Trace<Raw>) {
         self.diagnostics.clear();
+        self.comparisons = ComparisonLog::NotAsked;
         trace.reset(self.positions());
     }
 
@@ -145,6 +155,19 @@ impl<M> Served<M> {
         self.session.as_mut().ok_or(SessionError::Over)
     }
 
+    /// @brief Gives the session for an input, which it asks for the comparisons if
+    /// they are wanted.
+    ///
+    /// @return The session.
+    ///
+    /// @retval `Err(SessionError::Over)` There is none.
+    fn ready(&mut self) -> Result<&mut Session<M>, SessionError> {
+        let wanted = self.wanted;
+        let session = self.session()?;
+        session.log_comparisons(wanted);
+        Ok(session)
+    }
+
     /// @brief Keeps what the last input left.
     ///
     /// @param\[out\] trace Receives the counts.
@@ -155,7 +178,9 @@ impl<M> Served<M> {
     fn collect(&mut self, trace: &mut Trace<Raw>) -> Result<(), SessionError> {
         let session = self.session()?;
         session.collect(trace)?;
+        let comparisons = session.comparisons()?;
         let guards = session.guards();
+        self.comparisons = comparisons;
         self.guards = self.guards.joined(guards);
         self.listen()
     }
@@ -330,7 +355,7 @@ impl Executor for Forkserver {
         self.served.forget(trace);
         self.revive()?;
         let timeout = self.served.timeout;
-        let run = self.served.session()?.run(input, timeout)?;
+        let run = self.served.ready()?.run(input, timeout)?;
         self.served.collect(trace)?;
         judge(run)
     }
@@ -357,6 +382,21 @@ impl Executor for Forkserver {
     /// @param timeout The deadline.
     fn set_timeout(&mut self, timeout: Duration) {
         self.served.timeout = timeout;
+    }
+
+    /// @brief Asks the target to tell what it compares, from the next input on.
+    ///
+    /// @param wanted Whether the comparisons are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.served.wanted = wanted;
+    }
+
+    /// @brief Gives what the child compared during the last input.
+    ///
+    /// @return [`ComparisonLog::Unsupported`] if the target was started without
+    /// [`SessionSettings::has_log`].
+    fn comparisons(&self) -> &ComparisonLog {
+        &self.served.comparisons
     }
 }
 
@@ -513,7 +553,7 @@ impl Persistent {
         self.served.forget(trace);
         let timeout = self.served.timeout;
         self.prepare()?;
-        let mut run = self.served.session()?.run(input, timeout)?;
+        let mut run = self.served.ready()?.run(input, timeout)?;
         if let Outcome::EndedBefore(end) = run.outcome {
             if let End::Signal(signal) = end {
                 self.bury()?;
@@ -522,7 +562,7 @@ impl Persistent {
             // It exited by itself after its answer, which is no crash.
             self.child = None;
             self.prepare()?;
-            run = self.served.session()?.run(input, timeout)?;
+            run = self.served.ready()?.run(input, timeout)?;
         }
         self.served.collect(trace)?;
         let mut execution = judge(run)?;
@@ -676,6 +716,21 @@ impl Executor for Persistent {
     /// @param timeout The deadline.
     fn set_timeout(&mut self, timeout: Duration) {
         self.served.timeout = timeout;
+    }
+
+    /// @brief Asks the target to tell what it compares, from the next input on.
+    ///
+    /// @param wanted Whether the comparisons are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.served.wanted = wanted;
+    }
+
+    /// @brief Gives what the child compared during the last input.
+    ///
+    /// @return [`ComparisonLog::Unsupported`] if the target was started without
+    /// [`SessionSettings::has_log`].
+    fn comparisons(&self) -> &ComparisonLog {
+        &self.served.comparisons
     }
 }
 

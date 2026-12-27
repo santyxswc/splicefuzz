@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use splicefuzz_engine::Executor;
 
-pub use battery::{TOLERANCE, check};
+pub use battery::{TOLERANCE, check, comparisons};
 pub use processes::marked;
 pub use report::{Breach, Broken, Case, Outcome, Point, Report};
 pub use table::{Row, UNKNOWN, table};

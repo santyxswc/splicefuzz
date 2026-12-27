@@ -22,6 +22,7 @@
 //!   the report of AddressSanitizer.
 //! * [`showmap()`]: runs a target once on an input, and lists the edges of the
 //!   program that it reached.
+//! * [`comparisons()`]: runs a target once on an input, and lists what it compared.
 //! * [`cmin()`]: finds a few files of a corpus that together reach what all of them
 //!   do.
 //! * [`doctor()`]: says what this host offers.
@@ -91,17 +92,18 @@ pub use error::{Error, ErrorClass};
 pub use fuzz::{ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher, fuzz};
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
-pub use showmap::{ShowmapOptions, ShowmapReport, showmap};
+pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};
 
+pub use splicefuzz_core::comparison;
 pub use splicefuzz_core::coverage::Buckets;
 pub use splicefuzz_core::dictionary::{
     Dictionary, DictionaryError, DictionaryLimits, EntryError, parse as parse_dictionary,
 };
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{
-    BlockSizes, Budget, CampaignConfig, Cost, Coverage, Event, EventSink, FindingCounts,
-    FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction, Schedule,
-    StopReason, StopSignal, Summary, Trimmed,
+    BlockSizes, Budget, CampaignConfig, Compared, ComparisonLog, Cost, Coverage, Event, EventSink,
+    FindingCounts, FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction,
+    Schedule, StopReason, StopSignal, Summary, Trimmed,
 };
 pub use splicefuzz_exec::{
     CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,

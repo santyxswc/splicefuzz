@@ -20,16 +20,17 @@ use std::time::{Duration, Instant};
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Escaped, Verdict};
-use splicefuzz_engine::{Execution, Executor};
+use splicefuzz_engine::{ComparisonLog, Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::shared::SharedRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
 use splicefuzz_proto::layout::{
-    MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, VARIABLES, table_len,
+    LOG_VARIABLE, MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, VARIABLES, table_len,
 };
 use splicefuzz_proto::{AddressTable, ProtoError};
 use thiserror::Error;
 
+use crate::comparison_log::LogRegion;
 use crate::coverage::{self, CoverageMap, CoverageMode, GreetingError, TargetGuards};
 use crate::sanitizer_options::{self, ASAN_OPTIONS, OptionsError, Symbolize, UBSAN_OPTIONS};
 
@@ -297,6 +298,13 @@ pub struct ForkExec {
     pid: Option<u32>,
     /// @brief Where the target counts, if it was asked to.
     map: Option<CoverageMap>,
+    /// @brief Where the target records what it compares. It is created when that is
+    /// asked for the first time.
+    log: Option<LogRegion>,
+    /// @brief Whether the comparisons are wanted.
+    wanted: bool,
+    /// @brief The comparisons of the last execution.
+    comparisons: ComparisonLog,
 }
 
 impl ForkExec {
@@ -343,6 +351,9 @@ impl ForkExec {
             sweep: None,
             pid: None,
             map: None,
+            log: None,
+            wanted: false,
+            comparisons: ComparisonLog::NotAsked,
         };
         if let CoverageMode::Guards { maximum } = settings.coverage {
             let guards = executor.greet(maximum, None)?;
@@ -380,7 +391,7 @@ impl ForkExec {
             .ok_or_else(|| io::ErrorKind::OutOfMemory.into())
             .and_then(SharedRegion::new)
             .map_err(during(Step::Share))?;
-        let found = self.greet(guards, Some(&table))?;
+        let found = self.greet(guards, Some(&table))?.guards;
         let decoded = if found == guards {
             AddressTable::decode(&coverage::copy_of(&table), guards)
         } else {
@@ -401,10 +412,14 @@ impl ForkExec {
     ///
     /// @param table Receives their addresses, if they are wanted.
     ///
-    /// @return How many guards there are.
+    /// @return How many guards there are, and whether it has the comparison log.
     ///
     /// @retval `Err(_)` There is no answer, or it is not usable.
-    fn greet(&mut self, maximum: u32, table: Option<&SharedRegion>) -> Result<u32, ExecError> {
+    fn greet(
+        &mut self,
+        maximum: u32,
+        table: Option<&SharedRegion>,
+    ) -> Result<TargetGuards, ExecError> {
         let region = SharedRegion::new(MAP_HEADER_LEN).map_err(during(Step::Share))?;
         let mut shared = vec![(MAP_VARIABLE, descriptor(&region)?)];
         if let Some(table) = table {
@@ -482,6 +497,25 @@ impl ForkExec {
         self.diagnostics.clear();
         self.sweep = None;
         self.pid = None;
+        self.comparisons = ComparisonLog::NotAsked;
+    }
+
+    /// @brief Prepares the comparison log for an execution, if it is wanted.
+    ///
+    /// @return A descriptor of it for the target. `None` if nobody wants it or the
+    /// target does not have it.
+    ///
+    /// @retval `Err(_)` There is no memory for it, or no descriptor.
+    fn arm(&mut self) -> Result<Option<OwnedFd>, ExecError> {
+        if !self.wanted || !self.guards().is_some_and(|known| known.has_log) {
+            return Ok(None);
+        }
+        let log = match &mut self.log {
+            Some(log) => log,
+            none => none.insert(LogRegion::new().map_err(during(Step::Share))?),
+        };
+        let region = log.prepare(true).map_err(during(Step::Share))?;
+        descriptor(region).map(Some)
     }
 
     /// @brief Starts the target once, and ends everything that it leaves.
@@ -555,18 +589,28 @@ impl Executor for ForkExec {
     fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
         self.forget();
         trace.reset(self.map_len());
-        let shared = match &mut self.map {
+        let log = self.arm()?;
+        let asked = log.is_some();
+        let mut shared = match &mut self.map {
             Some(map) => {
                 let region = map.prepare().map_err(during(Step::Share))?;
                 vec![(MAP_VARIABLE, descriptor(region)?)]
             }
             None => Vec::new(),
         };
+        shared.extend(log.map(|log| (LOG_VARIABLE, log)));
         let ended = self.execute(input, shared);
+        let quiet = self.sweep.is_some_and(|sweep| sweep.complete);
         // Also after an error, so that no count is left for the next execution.
         if let Some(map) = &mut self.map {
-            let quiet = self.sweep.is_some_and(|sweep| sweep.complete);
             map.collect(trace, quiet).map_err(during(Step::Share))?;
+        }
+        match self.log.as_mut().filter(|_| asked) {
+            Some(log) => {
+                self.comparisons = log.collect(quiet).map_err(during(Step::Share))?;
+            }
+            None if self.wanted => self.comparisons = ComparisonLog::Unsupported,
+            None => {}
         }
         ended
     }
@@ -583,6 +627,21 @@ impl Executor for ForkExec {
     /// @param timeout The deadline. It is also the one of another greeting.
     fn set_timeout(&mut self, timeout: Duration) {
         self.timeout = timeout;
+    }
+
+    /// @brief Asks the target to tell what it compares, from the next execution on.
+    ///
+    /// @param wanted Whether the comparisons are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.wanted = wanted;
+    }
+
+    /// @brief Gives what the target compared in the last execution.
+    ///
+    /// @return [`ComparisonLog::Unsupported`] without coverage, or if the target did
+    /// not say in the greeting that it has the log.
+    fn comparisons(&self) -> &ComparisonLog {
+        &self.comparisons
     }
 }
 

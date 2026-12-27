@@ -21,6 +21,7 @@
 //!   an error in a way that can be told from an ordinary exit.
 //! * [`LlvmSymbolizer`] asks another process for the names of addresses.
 
+mod comparison_log;
 mod confirm;
 mod coverage;
 mod fork_exec;

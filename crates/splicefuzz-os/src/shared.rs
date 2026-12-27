@@ -22,6 +22,7 @@ use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::marker::PhantomData;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt as _;
 use std::ptr::{self, NonNull};
 use std::{fmt, io};
 
@@ -379,6 +380,26 @@ impl SharedRegion {
     /// done.
     pub fn clear(&mut self, offset: usize, len: usize) -> Result<(), OutOfRange> {
         self.memory().clear(offset, len)
+    }
+
+    /// @brief Writes a range.
+    ///
+    /// The kernel does it, through the file. It is for a few bytes that the target
+    /// reads before it runs an input, and costs a call of the system.
+    ///
+    /// @param offset Where the range starts.
+    ///
+    /// @param bytes What goes there. Their number is the length of the range.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` Some of it is outside the region. Nothing was written.
+    pub fn write(&mut self, offset: usize, bytes: &[u8]) -> io::Result<()> {
+        self.memory()
+            .end(offset, bytes.len())
+            .map_err(io::Error::other)?;
+        let offset = u64::try_from(offset).map_err(io::Error::other)?;
+        self.file.write_all_at(bytes, offset)
     }
 
     /// @brief Gives access to the mapping.

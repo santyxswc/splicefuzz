@@ -30,16 +30,18 @@ use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::time::{Duration, Instant};
 
 use splicefuzz_core::coverage::{Raw, Trace};
+use splicefuzz_engine::ComparisonLog;
 use splicefuzz_os::channel::{Channel, Received};
 use splicefuzz_os::memfd::{CappedCapture, InputFile};
 use splicefuzz_os::shared::InputRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Running, Supervisor, Sweep};
 use splicefuzz_proto::channel::{Command, Dialogue, End, Event, Misuse, Mode, Report, Violation};
 use splicefuzz_proto::layout::{
-    CONTROL_VARIABLE, INPUT_VARIABLE, MAP_VARIABLE, MESSAGE_LEN, STATUS_VARIABLE,
+    CONTROL_VARIABLE, INPUT_VARIABLE, LOG_VARIABLE, MAP_VARIABLE, MESSAGE_LEN, STATUS_VARIABLE,
 };
 use thiserror::Error;
 
+use crate::comparison_log::LogRegion;
 use crate::coverage::{CoverageMap, TargetGuards};
 use crate::fork_exec::{
     ExecError, SanitizerPolicy, Step, TargetCommand, descriptor, during, environment,
@@ -69,12 +71,16 @@ pub struct SessionSettings {
     pub core_dumps: CoreDumps,
     /// @brief What to do about the options of the sanitizers.
     pub sanitizers: SanitizerPolicy,
+    /// @brief Whether the target gets the memory for the comparison log. It has to be
+    /// built with it, as [`TargetGuards::has_log`] says. It records nothing before
+    /// it is asked to.
+    pub has_log: bool,
 }
 
 impl Default for SessionSettings {
     /// @brief Gives ten seconds to start, 1 MiB for an input and for the standard
-    /// error, an empty environment, no core dumps, and the options of the
-    /// sanitizers.
+    /// error, an empty environment, no core dumps, the options of the sanitizers,
+    /// and no comparison log.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -85,6 +91,7 @@ impl Default for SessionSettings {
             env: Vec::new(),
             core_dumps: CoreDumps::default(),
             sanitizers: SanitizerPolicy::default(),
+            has_log: false,
         }
     }
 }
@@ -243,6 +250,10 @@ struct Live {
     map: CoverageMap,
     /// @brief Whether there may be counts that nobody took.
     counted: bool,
+    /// @brief Where the target records what it compares, if it has the log.
+    log: Option<LogRegion>,
+    /// @brief Whether it has to.
+    wanted: bool,
     /// @brief The input of a target with the driver.
     region: InputRegion,
     /// @brief The input of any other.
@@ -464,6 +475,11 @@ impl Live {
             self.map.discard().map_err(failed(Step::Share))?;
         }
         self.counted = true;
+        // Nobody runs an input now, and the message that starts this one has not
+        // been sent.
+        if let Some(log) = &mut self.log {
+            log.prepare(self.wanted).map_err(failed(Step::Share))?;
+        }
         Ok(len)
     }
 
@@ -679,7 +695,16 @@ impl Launched {
         let env = environment(settings.env, &settings.sanitizers)?;
         let supervisor = Supervisor::install().map_err(during(Step::Supervise))?;
         let channel = Channel::new().map_err(failed(Step::Talk))?;
-        let mut map = CoverageMap::new(guards).map_err(failed(Step::Share))?;
+        let known = TargetGuards {
+            has_log: settings.has_log,
+            ..TargetGuards::announced(guards)
+        };
+        let mut map = CoverageMap::new(known).map_err(failed(Step::Share))?;
+        let mut log = if settings.has_log {
+            Some(LogRegion::new().map_err(failed(Step::Share))?)
+        } else {
+            None
+        };
         let capacity = usize::try_from(settings.input_capacity).unwrap_or(usize::MAX);
         let region = InputRegion::new(capacity).map_err(failed(Step::Input))?;
         let file = InputFile::new().map_err(failed(Step::Input))?;
@@ -702,8 +727,15 @@ impl Launched {
                 region.descriptor().map_err(failed(Step::Input))?,
             ),
         ];
+        let log_region = match &mut log {
+            Some(log) => {
+                let region = log.prepare(false).map_err(failed(Step::Share))?;
+                Some((LOG_VARIABLE, descriptor(region)?))
+            }
+            None => None,
+        };
         let mut variables = env;
-        for (variable, descriptor) in shared {
+        for (variable, descriptor) in shared.into_iter().chain(log_region) {
             variables.push((variable.into(), descriptor.as_raw_fd().to_string().into()));
             inherit.push(descriptor);
         }
@@ -729,6 +761,8 @@ impl Launched {
                 dialogue: Dialogue::new(guards),
                 map,
                 counted: false,
+                log,
+                wanted: false,
                 region,
                 file,
                 driver: false,
@@ -992,6 +1026,32 @@ impl<M> Session<M> {
             .map
             .collect(trace, true)
             .map_err(failed(Step::Share))
+    }
+
+    /// @brief Asks the target to tell what it compares, from the next input on.
+    ///
+    /// @param wanted Whether the comparisons are wanted.
+    pub fn log_comparisons(&mut self, wanted: bool) {
+        self.live.wanted = wanted;
+    }
+
+    /// @brief Reads what the target compared during the last input. It works after
+    /// every outcome.
+    ///
+    /// @return What it says. [`ComparisonLog::Unsupported`] if it was asked for and
+    /// the session has no log.
+    ///
+    /// @retval `Err(SessionError::System { .. })` The system failed.
+    ///
+    /// @note A persistent child has stopped recording before it says that it is
+    /// done. Its other threads can still be writing a record, and the fuzzer judges
+    /// a copy.
+    pub fn comparisons(&mut self) -> Result<ComparisonLog, SessionError> {
+        match &mut self.live.log {
+            Some(log) => log.collect(true).map_err(failed(Step::Share)),
+            None if self.live.wanted => Ok(ComparisonLog::Unsupported),
+            None => Ok(ComparisonLog::NotAsked),
+        }
     }
 
     /// @brief Reads what the target wrote to its standard error during the last

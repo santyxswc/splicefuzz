@@ -11,7 +11,9 @@
 
 use std::process::ExitCode;
 
-use splicefuzz::{CminReport, ErrorClass, FuzzReport, ReproReport, ShowmapReport};
+use splicefuzz::{
+    CminReport, ComparisonsReport, ErrorClass, FuzzReport, ReproReport, ShowmapReport,
+};
 
 /// @brief How the program ends. The numbers are part of its interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +103,21 @@ impl From<&ReproReport> for Exit {
         if report.result.is_contradictory() {
             Self::Infrastructure
         } else if report.result.verdict.is_finding() {
+            Self::Finding
+        } else {
+            Self::Clean
+        }
+    }
+}
+
+impl From<&ComparisonsReport> for Exit {
+    /// @brief Judges a run whose comparisons were listed.
+    ///
+    /// @param report What is known about it.
+    ///
+    /// @return The code, as for the edges.
+    fn from(report: &ComparisonsReport) -> Self {
+        if report.verdict.is_finding() {
             Self::Finding
         } else {
             Self::Clean

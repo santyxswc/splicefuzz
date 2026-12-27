@@ -2,16 +2,17 @@
 
 The engine of [splicefuzz](https://github.com/santyxswc/splicefuzz), and the ports it works through. The engine decides what to run and what a result means. It knows no processes and never looks at a clock: what it needs from the outside, it asks for through a trait.
 
-It has four use cases:
+It has five use cases:
 
 * `campaign` is the loop of the fuzzer. It runs the seeds, changes them until a budget is spent or somebody asks it to stop, and saves the inputs that make the target crash or time out. When the executor reports a trace of edge counts, it also keeps the inputs that reach something new, runs each of them several times to find what changes between runs, makes them shorter, and mutates them in turn; with an executor that reports none, it is blind. With a budget in executions, the same seed gives the same campaign, if the target depends only on its input and nothing times out.
 * `repro` runs a target once and reads the sanitizer report it left.
 * `showmap` runs a target once and lists the positions of the map that it reached, with their places and names.
+* `comparisons` runs a target once and lists what it compared, with the places and names.
 * `cmin` runs every input of a corpus and chooses a few that reach exactly what all of them do. None of those can be left out.
 
 An executor that keeps its target alive can doubt what it was told. So an `Execution` has a verdict and a `Standing`: `Firm`, `NotReproduced`, which the campaign saves as a finding of its own kind, or `Slow`, which it only counts. The deadline of an execution can be fixed, or come from how long the seeds take.
 
-The ports are `Executor`, `Corpus`, `Feedback`, `Scheduler`, `Stage`, `Mutator`, `FindingSink`, `EventSink`, `Clock`, `StopSignal` and, for `showmap`, `Symbolizer`. Some implementations are here because they need nothing from outside: `CoverageFeedback`; the stage `Random`, which calls a mutator; and the schedulers `Uniform` and `Cycles`, which goes through the queue with the cheapest entries for each position first. An executor does not have to start a process, and one that reports no coverage says that its map has no positions:
+The ports are `Executor`, `Corpus`, `Feedback`, `Scheduler`, `Stage`, `Mutator`, `FindingSink`, `EventSink`, `Clock`, `StopSignal` and, for `showmap` and `comparisons`, `Symbolizer`. Some implementations are here because they need nothing from outside: `CoverageFeedback`; the stage `Random`, which calls a mutator; and the schedulers `Uniform` and `Cycles`, which goes through the queue with the cheapest entries for each position first. An executor that can say what the target compares has two more functions, `log_comparisons` and `comparisons`. No campaign calls them. An executor does not have to start a process, and one that reports no coverage says that its map has no positions:
 
 ```rust
 use core::convert::Infallible;

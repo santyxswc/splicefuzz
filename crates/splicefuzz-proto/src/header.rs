@@ -11,9 +11,9 @@
 
 use crate::ProtoError;
 use crate::layout::{
-    MAP_FIELDS_LEN, MAP_FLAG_FIXED, MAP_FLAG_LATE_MODULE, MAP_FLAG_MODULE_LIMIT, MAP_FLAG_NO_ROOM,
-    MAP_FLAGS, MAP_FLAGS_AT, MAP_GUARDS_AT, MAP_LATE_GUARDS_AT, MAP_MAGIC, MAP_MAGIC_AT,
-    MAP_VERSION_AT, VERSION,
+    MAP_FIELDS_LEN, MAP_FLAG_FIXED, MAP_FLAG_LATE_MODULE, MAP_FLAG_LOG, MAP_FLAG_MODULE_LIMIT,
+    MAP_FLAG_NO_ROOM, MAP_FLAGS, MAP_FLAGS_AT, MAP_GUARDS_AT, MAP_LATE_GUARDS_AT, MAP_MAGIC,
+    MAP_MAGIC_AT, MAP_VERSION_AT, VERSION,
 };
 use crate::read::{u32_at, u64_at};
 
@@ -57,6 +57,14 @@ impl MapFlags {
     #[must_use]
     pub const fn exceeds_modules(self) -> bool {
         self.0 & MAP_FLAG_MODULE_LIMIT != 0
+    }
+
+    /// @brief Tells whether the program was linked with the comparison log.
+    ///
+    /// @return Whether it can be given a region for it.
+    #[must_use]
+    pub const fn has_log(self) -> bool {
+        self.0 & MAP_FLAG_LOG != 0
     }
 }
 

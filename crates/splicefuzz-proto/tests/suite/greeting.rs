@@ -39,6 +39,7 @@ fn each_flag_is_told_apart() {
             flags.has_late_module(),
             flags.lacks_room(),
             flags.exceeds_modules(),
+            flags.has_log(),
         ])
     };
     for (index, flag) in [
@@ -46,16 +47,17 @@ fn each_flag_is_told_apart() {
         MAP_FLAG_LATE_MODULE,
         MAP_FLAG_NO_ROOM,
         MAP_FLAG_MODULE_LIMIT,
+        MAP_FLAG_LOG,
     ]
     .into_iter()
     .enumerate()
     {
-        let mut expected = [false; 4];
+        let mut expected = [false; 5];
         expected[index] = true;
         assert_eq!(read(flag), Ok(expected));
     }
-    assert_eq!(read(MAP_FLAGS), Ok([true; 4]));
-    assert_eq!(read(17), Err(ProtoError::UnknownFlags { flags: 17 }));
+    assert_eq!(read(MAP_FLAGS), Ok([true; 5]));
+    assert_eq!(read(33), Err(ProtoError::UnknownFlags { flags: 33 }));
 }
 
 #[test]

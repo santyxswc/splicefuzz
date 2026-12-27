@@ -1,0 +1,615 @@
+{
+  "schema": "splicefuzz.bench.comparisons/1",
+  "machine": {
+    "date": "2026-12-27T21:30:57Z",
+    "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "logical_cpus": 16,
+    "cpus_used": [
+      0
+    ],
+    "threads_of_the_same_core": "0,8",
+    "governor": "powersave",
+    "kernel": "7.3.9-arch1-1",
+    "load_average": [
+      15.09,
+      11.34,
+      10.48
+    ],
+    "clang": "23.1.9",
+    "aflpp": "5.03c",
+    "load_average_after": [
+      14.49,
+      13.23,
+      11.72
+    ]
+  },
+  "executions_of_the_campaign": 100000,
+  "limits": {
+    "RECORDS": 32768,
+    "SITES": 16384,
+    "SITE_RECORDS": 1024,
+    "SWITCH_RECORDS": 1024
+  },
+  "results": [
+    {
+      "library": "c-ares",
+      "inputs": 29,
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 2,
+        "maximum": 7
+      },
+      "places": 302,
+      "places_that_lose": {
+        "4": {
+          "count": 3,
+          "percent": 0.99
+        },
+        "8": {
+          "count": 0,
+          "percent": 0.0
+        },
+        "16": {
+          "count": 0,
+          "percent": 0.0
+        }
+      },
+      "records_of_a_switch": {
+        "median": 6,
+        "p90": 30,
+        "maximum": 90
+      },
+      "switches": 129,
+      "switches_that_lose": {
+        "32": {
+          "count": 8,
+          "percent": 6.2
+        },
+        "64": {
+          "count": 2,
+          "percent": 1.55
+        }
+      },
+      "records": [
+        {
+          "place": 4,
+          "switch": 32,
+          "median": 55,
+          "p90": 103,
+          "maximum": 123,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 64,
+          "median": 55,
+          "p90": 103,
+          "maximum": 215,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 1024,
+          "median": 55,
+          "p90": 103,
+          "maximum": 267,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 32,
+          "median": 55,
+          "p90": 103,
+          "maximum": 123,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 64,
+          "median": 55,
+          "p90": 103,
+          "maximum": 215,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 1024,
+          "median": 55,
+          "p90": 103,
+          "maximum": 267,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 32,
+          "median": 55,
+          "p90": 103,
+          "maximum": 123,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 64,
+          "median": 55,
+          "p90": 103,
+          "maximum": 215,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 1024,
+          "median": 55,
+          "p90": 103,
+          "maximum": 267,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 32,
+          "median": 55,
+          "p90": 103,
+          "maximum": 123,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 64,
+          "median": 55,
+          "p90": 103,
+          "maximum": 215,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 1024,
+          "median": 55,
+          "p90": 103,
+          "maximum": 267,
+          "inputs_above_4096": 0
+        }
+      ],
+      "calls": {
+        "records": 26,
+        "cut_at_32": 9,
+        "longer_than_8": 20,
+        "longer_than_16": 12,
+        "longer_than_24": 11
+      }
+    },
+    {
+      "library": "md4c",
+      "inputs": 1027,
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 4,
+        "maximum": 1024
+      },
+      "places": 129202,
+      "places_that_lose": {
+        "4": {
+          "count": 10675,
+          "percent": 8.26
+        },
+        "8": {
+          "count": 6300,
+          "percent": 4.88
+        },
+        "16": {
+          "count": 3497,
+          "percent": 2.71
+        }
+      },
+      "records_of_a_switch": {
+        "median": 6,
+        "p90": 30,
+        "maximum": 442
+      },
+      "switches": 27823,
+      "switches_that_lose": {
+        "32": {
+          "count": 2053,
+          "percent": 7.38
+        },
+        "64": {
+          "count": 741,
+          "percent": 2.66
+        }
+      },
+      "records": [
+        {
+          "place": 4,
+          "switch": 32,
+          "median": 471,
+          "p90": 724,
+          "maximum": 1117,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 64,
+          "median": 500,
+          "p90": 802,
+          "maximum": 1483,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 1024,
+          "median": 518,
+          "p90": 892,
+          "maximum": 1781,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 32,
+          "median": 499,
+          "p90": 794,
+          "maximum": 1282,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 64,
+          "median": 528,
+          "p90": 875,
+          "maximum": 1599,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 1024,
+          "median": 546,
+          "p90": 960,
+          "maximum": 1899,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 32,
+          "median": 525,
+          "p90": 867,
+          "maximum": 1536,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 64,
+          "median": 554,
+          "p90": 950,
+          "maximum": 1811,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 1024,
+          "median": 571,
+          "p90": 1036,
+          "maximum": 2107,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 32,
+          "median": 571,
+          "p90": 1474,
+          "maximum": 12360,
+          "inputs_above_4096": 41
+        },
+        {
+          "place": 1024,
+          "switch": 64,
+          "median": 604,
+          "p90": 1541,
+          "maximum": 12381,
+          "inputs_above_4096": 43
+        },
+        {
+          "place": 1024,
+          "switch": 1024,
+          "median": 615,
+          "p90": 1632,
+          "maximum": 12381,
+          "inputs_above_4096": 43
+        }
+      ],
+      "calls": {
+        "records": 907,
+        "cut_at_32": 0,
+        "longer_than_8": 175,
+        "longer_than_16": 0,
+        "longer_than_24": 0
+      }
+    },
+    {
+      "library": "oniguruma",
+      "inputs": 812,
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 3,
+        "maximum": 1024
+      },
+      "places": 95456,
+      "places_that_lose": {
+        "4": {
+          "count": 6799,
+          "percent": 7.12
+        },
+        "8": {
+          "count": 4048,
+          "percent": 4.24
+        },
+        "16": {
+          "count": 2517,
+          "percent": 2.64
+        }
+      },
+      "records_of_a_switch": {
+        "median": 10,
+        "p90": 44,
+        "maximum": 972
+      },
+      "switches": 10833,
+      "switches_that_lose": {
+        "32": {
+          "count": 2461,
+          "percent": 22.72
+        },
+        "64": {
+          "count": 705,
+          "percent": 6.51
+        }
+      },
+      "records": [
+        {
+          "place": 4,
+          "switch": 32,
+          "median": 318.0,
+          "p90": 649,
+          "maximum": 938,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 64,
+          "median": 365.5,
+          "p90": 715,
+          "maximum": 1129,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 1024,
+          "median": 500.0,
+          "p90": 1044,
+          "maximum": 2094,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 32,
+          "median": 337.0,
+          "p90": 712,
+          "maximum": 1077,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 64,
+          "median": 383.5,
+          "p90": 784,
+          "maximum": 1268,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 1024,
+          "median": 517.0,
+          "p90": 1096,
+          "maximum": 2192,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 32,
+          "median": 365.0,
+          "p90": 769,
+          "maximum": 1266,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 64,
+          "median": 408.5,
+          "p90": 844,
+          "maximum": 1457,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 1024,
+          "median": 541.0,
+          "p90": 1176,
+          "maximum": 2273,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 32,
+          "median": 447.0,
+          "p90": 1247,
+          "maximum": 14099,
+          "inputs_above_4096": 5
+        },
+        {
+          "place": 1024,
+          "switch": 64,
+          "median": 488.5,
+          "p90": 1341,
+          "maximum": 14166,
+          "inputs_above_4096": 5
+        },
+        {
+          "place": 1024,
+          "switch": 1024,
+          "median": 623.5,
+          "p90": 1666,
+          "maximum": 14264,
+          "inputs_above_4096": 14
+        }
+      ],
+      "calls": {
+        "records": 0,
+        "cut_at_32": 0,
+        "longer_than_8": 0,
+        "longer_than_16": 0,
+        "longer_than_24": 0
+      }
+    },
+    {
+      "library": "libxml2",
+      "inputs": 840,
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 3,
+        "maximum": 1024
+      },
+      "places": 264298,
+      "places_that_lose": {
+        "4": {
+          "count": 19922,
+          "percent": 7.54
+        },
+        "8": {
+          "count": 9612,
+          "percent": 3.64
+        },
+        "16": {
+          "count": 2809,
+          "percent": 1.06
+        }
+      },
+      "records_of_a_switch": {
+        "median": 5,
+        "p90": 27,
+        "maximum": 135
+      },
+      "switches": 26635,
+      "switches_that_lose": {
+        "32": {
+          "count": 2193,
+          "percent": 8.23
+        },
+        "64": {
+          "count": 860,
+          "percent": 3.23
+        }
+      },
+      "records": [
+        {
+          "place": 4,
+          "switch": 32,
+          "median": 703.5,
+          "p90": 988,
+          "maximum": 1353,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 64,
+          "median": 740.0,
+          "p90": 1041,
+          "maximum": 1461,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 4,
+          "switch": 1024,
+          "median": 746.0,
+          "p90": 1047,
+          "maximum": 1484,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 32,
+          "median": 773.0,
+          "p90": 1112,
+          "maximum": 1566,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 64,
+          "median": 809.0,
+          "p90": 1155,
+          "maximum": 1657,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 8,
+          "switch": 1024,
+          "median": 815.0,
+          "p90": 1161,
+          "maximum": 1680,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 32,
+          "median": 808.5,
+          "p90": 1211,
+          "maximum": 1686,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 64,
+          "median": 847.0,
+          "p90": 1253,
+          "maximum": 1899,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 16,
+          "switch": 1024,
+          "median": 853.0,
+          "p90": 1259,
+          "maximum": 1922,
+          "inputs_above_4096": 0
+        },
+        {
+          "place": 1024,
+          "switch": 32,
+          "median": 900.0,
+          "p90": 1557,
+          "maximum": 14983,
+          "inputs_above_4096": 7
+        },
+        {
+          "place": 1024,
+          "switch": 64,
+          "median": 937.5,
+          "p90": 1613,
+          "maximum": 15113,
+          "inputs_above_4096": 8
+        },
+        {
+          "place": 1024,
+          "switch": 1024,
+          "median": 943.5,
+          "p90": 1619,
+          "maximum": 15119,
+          "inputs_above_4096": 8
+        }
+      ],
+      "calls": {
+        "records": 645,
+        "cut_at_32": 0,
+        "longer_than_8": 133,
+        "longer_than_16": 0,
+        "longer_than_24": 0
+      }
+    }
+  ]
+}

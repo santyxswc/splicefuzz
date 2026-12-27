@@ -20,6 +20,7 @@
 //! * [`dictionary`]: words of a file format, read from a file in the form of AFL.
 //! * [`lineage`]: where an input comes from, and the record that says it.
 //! * [`coverage`]: what an execution reached, and whether it is new.
+//! * [`comparison`]: what an execution compared.
 
 #![no_std]
 #![deny(
@@ -36,6 +37,7 @@
 
 extern crate alloc;
 
+pub mod comparison;
 pub mod coverage;
 pub mod dictionary;
 pub mod lineage;

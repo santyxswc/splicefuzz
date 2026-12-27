@@ -12,6 +12,8 @@
 use std::collections::VecDeque;
 use std::error::Error as _;
 
+use splicefuzz_core::comparison::Comparisons;
+
 use super::*;
 use crate::End;
 
@@ -52,6 +54,10 @@ struct Scripted {
     stops: VecDeque<bool>,
     /// @brief Inputs that it was given.
     calls: u32,
+    /// @brief What it says about comparisons, if it is asked.
+    log: ComparisonLog,
+    /// @brief Whether it was asked.
+    wanted: bool,
 }
 
 impl Scripted {
@@ -65,6 +71,11 @@ impl Scripted {
             quiet: true,
             stops: VecDeque::new(),
             calls: 0,
+            log: ComparisonLog::Read(Comparisons {
+                repeated: mark.into(),
+                ..Comparisons::default()
+            }),
+            wanted: false,
         }
     }
 
@@ -102,6 +113,18 @@ impl Executor for Scripted {
 
     fn set_timeout(&mut self, timeout: Duration) {
         self.timeout = timeout;
+    }
+
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.wanted = wanted;
+    }
+
+    fn comparisons(&self) -> &ComparisonLog {
+        if self.wanted {
+            &self.log
+        } else {
+            &ComparisonLog::NotAsked
+        }
     }
 }
 
@@ -198,6 +221,25 @@ fn the_clean_process_has_the_last_word() {
         assert_eq!(executor.tally().suspicious, u64::from(suspicious));
         assert_eq!(executor.tally().last_suspicion.is_some(), suspicious);
     }
+}
+
+#[test]
+fn the_comparisons_are_of_the_execution_that_is_believed() {
+    let script = [COMPLETED, crashed(6), COMPLETED, COMPLETED].map(claimed);
+    let fast = Retrying::new(Scripted::new(1, script));
+    let clean = Scripted::clean([crashed(6)]);
+    let mut executor = Confirming::new(fast, clean, TIMEOUT, None);
+    executor.log_comparisons(true);
+    for mark in [1, 2, 1] {
+        executor.run(b"x", &mut Trace::new()).unwrap();
+        let ComparisonLog::Read(found) = executor.comparisons() else {
+            panic!("{:?}", executor.comparisons());
+        };
+        assert_eq!(found.repeated, mark);
+    }
+    executor.log_comparisons(false);
+    executor.run(b"x", &mut Trace::new()).unwrap();
+    assert_eq!(executor.comparisons(), &ComparisonLog::NotAsked);
 }
 
 #[test]

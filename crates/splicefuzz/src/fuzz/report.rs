@@ -461,6 +461,7 @@ mod tests {
                 late_guards: u32::from(late_module) * 4,
                 late_module,
                 unplaced,
+                has_log: false,
             });
             let warnings = report.warnings();
             assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
