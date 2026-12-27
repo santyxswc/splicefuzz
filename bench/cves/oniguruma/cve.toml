@@ -1,0 +1,24 @@
+# An octal number above 0xff in a character class sets a bit outside of the
+# set of the class.
+
+project = "Oniguruma"
+upstream = "https://github.com/kkos/oniguruma"
+version = "v6.2.0"
+commit = "c4ce370f5754b34321c7f87cdc6f198864221eca"
+license = "BSD-2-Clause"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/kkos/oniguruma/archive/c4ce370f5754b34321c7f87cdc6f198864221eca.tar.gz"
+sha256 = "c751492e8ef6b9d35379528c22ae81f10915fe5e6c7ac22562f37c5bc03a262c"
+
+[[bug]]
+cve = "CVE-2017-9226"
+errors = ["heap-buffer-overflow"]
+frames = ["next_state_val", "parse_char_class"]
+reference = "https://github.com/kkos/oniguruma/issues/55"
+
+[run]
+# The first byte chooses the encoding, and the rest is the expression.
+seed = "0[a]"

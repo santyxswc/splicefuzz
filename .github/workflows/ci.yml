@@ -65,6 +65,8 @@ jobs:
           cargo xtask layers
       - name: Check file headers and documentation tags
         run: cargo xtask doc-style
+      - name: Check that no compiled program is committed
+        run: cargo xtask binaries
       - name: Check that the list of unsafe code is complete and up to date
         run: cargo xtask unsafe-ledger --check
       # The layouts of the shared memory are defined once, in Rust.

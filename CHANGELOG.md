@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The runtime can be a forkserver, which creates a child for each input, and has a persistent loop, in which one child runs many inputs of a harness.
 - `Session` in `splicefuzz-exec`, for programs in Rust: it talks to such a target. Every way in which the target can break the protocol is an error with a name, and every wait has a deadline. The example `session` measures it.
 - The messages of the protocol and the rules of their order, in `splicefuzz-proto`, and a fuzz target for both.
+- A bench, which is not part of the released program: an image with AFL++ 5.03c, a baseline of executions per second in `docs/performance.md`, and known bugs in pinned versions of seven libraries in `bench/cves/`, tried with AFL++ and libFuzzer.
+- `cargo xtask binaries`, a check of the CI that no compiled program is committed.
 
 ### Changed
 

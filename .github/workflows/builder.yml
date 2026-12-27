@@ -13,11 +13,17 @@ on:
     branches: [main]
     paths:
       - "builder/**"
+      - "bench/**"
+      - "!bench/**/*.md"
+      - "!bench/**/results/**"
       - "dev.sh"
       - ".github/workflows/builder.yml"
   pull_request:
     paths:
       - "builder/**"
+      - "bench/**"
+      - "!bench/**/*.md"
+      - "!bench/**/results/**"
       - "dev.sh"
       - ".github/workflows/builder.yml"
 
@@ -43,9 +49,9 @@ jobs:
       - name: Install hadolint and shellcheck
         run: builder/install-tool.sh --dest "$RUNNER_TEMP/bin" hadolint shellcheck
       - name: Lint Dockerfiles
-        run: '"$RUNNER_TEMP/bin/hadolint" builder/dev.Dockerfile'
+        run: '"$RUNNER_TEMP/bin/hadolint" builder/dev.Dockerfile builder/bench.Dockerfile'
       - name: Lint shell scripts
-        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh'
+        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh bench/cves/*/build.sh'
 
   images:
     name: Build images
@@ -59,10 +65,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Build images
-        run: ./dev.sh images
+        run: ./dev.sh images stable nightly bench
       # Ubuntu takes the capabilities away from a user namespace created by a
       # program without its own AppArmor profile, whatever the container allows.
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Smoke test
         run: builder/smoke.sh
+      - name: Smoke test of the bench image
+        run: builder/smoke-bench.sh

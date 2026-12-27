@@ -1,0 +1,237 @@
+{
+  "schema": "splicefuzz.bench.speed/1",
+  "machine": {
+    "date": "2026-12-27T03:15:37Z",
+    "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "logical_cpus": 16,
+    "cpus_used": [
+      6
+    ],
+    "threads_of_the_same_core": "6,14",
+    "governor": "powersave",
+    "kernel": "7.3.9-arch1-1",
+    "load_average": [
+      10.67,
+      9.37,
+      10.54
+    ],
+    "clang": "23.1.9",
+    "aflpp": "5.03c",
+    "load_average_after": [
+      4.0,
+      5.01,
+      7.37
+    ]
+  },
+  "seconds_per_pass": 50,
+  "flags": [
+    "-O2",
+    "-g"
+  ],
+  "results": [
+    {
+      "engine": "aflpp-forkserver",
+      "harness": "return",
+      "median_execs_per_sec": 4627.71,
+      "passes": [
+        {
+          "execs_per_sec": 4170.57,
+          "execs": 208566,
+          "load_before": [
+            10.67,
+            9.37,
+            10.54
+          ]
+        },
+        {
+          "execs_per_sec": 4825.64,
+          "execs": 241287,
+          "load_before": [
+            10.51,
+            9.51,
+            10.53
+          ]
+        },
+        {
+          "execs_per_sec": 4627.71,
+          "execs": 231395,
+          "load_before": [
+            9.44,
+            9.36,
+            10.42
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-forkserver",
+      "harness": "parse",
+      "median_execs_per_sec": 4790.35,
+      "passes": [
+        {
+          "execs_per_sec": 4790.35,
+          "execs": 239556,
+          "load_before": [
+            9.18,
+            9.26,
+            10.33
+          ]
+        },
+        {
+          "execs_per_sec": 4917.53,
+          "execs": 245896,
+          "load_before": [
+            7.4,
+            8.78,
+            10.11
+          ]
+        },
+        {
+          "execs_per_sec": 4510.24,
+          "execs": 225521,
+          "load_before": [
+            6.55,
+            8.29,
+            9.87
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-persistent",
+      "harness": "return",
+      "median_execs_per_sec": 138549.93,
+      "passes": [
+        {
+          "execs_per_sec": 137233.33,
+          "execs": 6861941,
+          "load_before": [
+            4.79,
+            7.56,
+            9.54
+          ]
+        },
+        {
+          "execs_per_sec": 138549.93,
+          "execs": 6927912,
+          "load_before": [
+            8.19,
+            7.94,
+            9.56
+          ]
+        },
+        {
+          "execs_per_sec": 142651.44,
+          "execs": 7133000,
+          "load_before": [
+            7.42,
+            7.69,
+            9.38
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-persistent",
+      "harness": "parse",
+      "median_execs_per_sec": 133867.58,
+      "passes": [
+        {
+          "execs_per_sec": 132802.74,
+          "execs": 6640270,
+          "load_before": [
+            5.0,
+            6.98,
+            9.05
+          ]
+        },
+        {
+          "execs_per_sec": 137935.08,
+          "execs": 6896892,
+          "load_before": [
+            5.47,
+            6.77,
+            8.87
+          ]
+        },
+        {
+          "execs_per_sec": 133867.58,
+          "execs": 6693513,
+          "load_before": [
+            6.01,
+            6.75,
+            8.75
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "libfuzzer",
+      "harness": "return",
+      "median_execs_per_sec": 3543719.0,
+      "passes": [
+        {
+          "execs_per_sec": 3557274.0,
+          "execs": 181420991,
+          "load_before": [
+            6.04,
+            6.65,
+            8.61
+          ]
+        },
+        {
+          "execs_per_sec": 3469920.0,
+          "execs": 176965951,
+          "load_before": [
+            6.09,
+            6.59,
+            8.49
+          ]
+        },
+        {
+          "execs_per_sec": 3543719.0,
+          "execs": 180729686,
+          "load_before": [
+            4.83,
+            6.15,
+            8.23
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "libfuzzer",
+      "harness": "parse",
+      "median_execs_per_sec": 1232703.0,
+      "passes": [
+        {
+          "execs_per_sec": 1232703.0,
+          "execs": 62867872,
+          "load_before": [
+            4.85,
+            5.92,
+            8.04
+          ]
+        },
+        {
+          "execs_per_sec": 1252179.0,
+          "execs": 63861129,
+          "load_before": [
+            3.68,
+            5.46,
+            7.77
+          ]
+        },
+        {
+          "execs_per_sec": 1230949.0,
+          "execs": 62778407,
+          "load_before": [
+            3.62,
+            5.17,
+            7.55
+          ]
+        }
+      ]
+    }
+  ]
+}

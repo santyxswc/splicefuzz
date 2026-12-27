@@ -1,0 +1,50 @@
+#!/bin/sh
+# @file smoke-bench.sh
+# @brief Smoke test of the bench image through dev.sh: isolation, AFL++,
+#        libFuzzer, and one bug of the bench found by both.
+# @author Santiago Caicedo
+# @date 2026-12-27
+# @since 0.4.0
+# @copyright Apache-2.0
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+
+# Announces one step.
+step() {
+    printf '\n== %s\n' "$*"
+}
+
+# Fails when the given command succeeds.
+must_fail() {
+    if "$@"; then
+        echo "smoke-bench: expected to fail: $*" >&2
+        exit 1
+    fi
+}
+
+# Runs the bug bench on its smallest target.
+bugs() {
+    ./dev.sh bench bench/cves/bench.py "$@"
+}
+
+step "isolation: no network, read-only root, caller's uid"
+must_fail ./dev.sh bench curl -sS -m 5 https://example.com
+must_fail ./dev.sh bench touch /probe
+[ "$(./dev.sh bench id -u | tr -d '\r')" = "$(id -u)" ]
+
+step "the same clang as the development image, and the pinned AFL++"
+[ "$(./dev.sh run clang --version)" = "$(./dev.sh bench clang --version)" ]
+./dev.sh bench sh -c 'afl-fuzz -h 2>&1 | grep -F "++5.03c"'
+
+step "AFL++ and libFuzzer run every small target"
+./dev.sh bench bench/speed/measure.py --cpu 0 --seconds 2 --passes 1
+
+step "both find the bug of cJSON, from sources fetched by checksum"
+./dev.sh bench-fetch cjson
+for engine in libfuzzer aflpp; do
+    bugs build "$engine" cjson
+    bugs run "$engine" cjson --cpu 0 --limit 60 --trial --require-all
+done
+
+echo "smoke-bench: all checks passed"

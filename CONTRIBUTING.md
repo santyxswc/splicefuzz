@@ -59,6 +59,16 @@ Tool versions and their checksums live in `builder/tools.lock`. CI installs from
 
 A test that makes a target crash with `repro` passes `--no-core`. One that uses `ForkExec` leaves its default, and `fuzz` always suppresses the dump. A container shares the setting for core dumps with its host, and the host would store the dump.
 
+A third image, `splicefuzz-bench`, has AFL++ and what the comparisons need. Only the [bench](bench/README.md) uses it, and it is not built by default:
+
+```sh
+./dev.sh images bench           # on top of the stable image
+./dev.sh bench-fetch            # download the libraries of the bug bench, by checksum
+./dev.sh bench CMD...           # a command in that image, offline
+```
+
+After changing it or something in `bench/`, run `builder/smoke-bench.sh`.
+
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 
 ## Checks before a pull request
@@ -75,12 +85,13 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags
+./dev.sh cargo xtask binaries                       # no compiled program is committed
 ./dev.sh cargo xtask unsafe-ledger --check          # docs/unsafe.md is up to date
 ./dev.sh cargo xtask proto-header --check           # the C header of the protocol is up to date
 ./dev.sh cargo xtask runtime                        # strict warnings and static analysis of the C runtime
 ```
 
-The last five are the project's own, and [`docs/architecture.md`](docs/architecture.md) explains what they check. When unsafe code changes, `./dev.sh cargo xtask unsafe-ledger` writes `docs/unsafe.md` again, and when a layout of the protocol changes, `./dev.sh cargo xtask proto-header` writes the C header; commit them with the change.
+The last six are the project's own, and [`docs/architecture.md`](docs/architecture.md) explains what they check. When unsafe code changes, `./dev.sh cargo xtask unsafe-ledger` writes `docs/unsafe.md` again, and when a layout of the protocol changes, `./dev.sh cargo xtask proto-header` writes the C header; commit them with the change.
 
 A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.toml`. If its layer is `pure`, build it for a target without a standard library too:
 
@@ -161,8 +172,8 @@ AFL++ is a design reference and not a source of code. Do not copy or translate c
 
 ## Targets, crashes and binaries
 
-- No compiled binary is committed. Test targets are kept as source and built when they are needed.
-- No source code of third-party targets is committed either.
+- No compiled binary is committed, and `cargo xtask binaries` checks it. Test targets are kept as source and built when they are needed.
+- No source code of third-party targets is committed either. `./dev.sh bench-fetch` downloads it. A fuzzing harness of another project may be copied if its license allows it, with its header and a line in [`bench/cves/THIRD-PARTY.md`](bench/cves/THIRD-PARTY.md).
 - An input that crashes third-party software does not enter this repository, an issue or a pull request before its maintainers have published a fix or agreed to disclose it. Report it to them first.
 
 Report security problems in splicefuzz privately, as described in [`SECURITY.md`](SECURITY.md).

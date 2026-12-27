@@ -9,6 +9,7 @@
 
 //! @brief Development tasks of the workspace, run as `cargo xtask <subcommand>`.
 
+mod binaries;
 mod coverage_plot;
 mod doc_style;
 mod files;
@@ -28,6 +29,8 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       crates of one layer
   doc-style
       check the file headers and the documentation tags
+  binaries
+      check that no file is a compiled program
   unsafe-ledger [--check]
       write docs/unsafe.md, the list of unsafe code with its justifications,
       or check that it is up to date
@@ -53,6 +56,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
     match name {
         "layers" => Some(layers::run),
         "doc-style" => Some(doc_style::run),
+        "binaries" => Some(binaries::run),
         "unsafe-ledger" => Some(unsafe_ledger::run),
         "proto-header" => Some(proto_header::run),
         "runtime" => Some(runtime::run),

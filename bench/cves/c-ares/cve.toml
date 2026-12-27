@@ -1,0 +1,25 @@
+# One byte is written after the end of a buffer when a name ends with an
+# escaped dot. The smoke test of the bench.
+
+project = "c-ares"
+upstream = "https://github.com/c-ares/c-ares"
+version = "the commit of google/fuzzer-test-suite, before 1.12.0"
+commit = "51fbb479f7948fca2ace3ff34a15ff27e796afdd"
+license = "MIT"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/c-ares/c-ares/archive/51fbb479f7948fca2ace3ff34a15ff27e796afdd.tar.gz"
+sha256 = "6bcc8d43656a29502a09bd419fc1088a3d1c26ba9be772449677cb3784d2d046"
+
+[[bug]]
+cve = "CVE-2016-5180"
+errors = ["heap-buffer-overflow"]
+access = "WRITE"
+frames = ["ares_create_query"]
+reference = "https://c-ares.org/docs/adv_20160929.html"
+
+[run]
+# A name. The project of the harness gives no seeds.
+seed = "example.com"

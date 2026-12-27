@@ -13,6 +13,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 label=project=splicefuzz
 stable_image=splicefuzz-dev:stable
 nightly_image=splicefuzz-dev:nightly
+bench_image=splicefuzz-bench:latest
 # Each checkout builds into its own volume. Every checkout is mounted at the
 # same path inside the container, and cargo decides what is up to date by path
 # and time: two checkouts sharing one build directory could each run what the
@@ -20,6 +21,9 @@ nightly_image=splicefuzz-dev:nightly
 target_prefix=splicefuzz-target-
 target_volume=$target_prefix$(printf '%s' "$root" | sha256sum | cut -c1-12)
 cargo_volume=splicefuzz-cargo
+# Third-party sources that bench-fetch downloads, and what is built and
+# measured with them. Every checkout shares it.
+bench_volume=splicefuzz-bench
 budget_gb=14
 
 # Prints the usage text.
@@ -27,8 +31,8 @@ usage() {
     cat <<'USAGE'
 usage: ./dev.sh <command> [arguments]
 
-  images [NAME...]       build the images; both, or only those named
-                         (stable, nightly)
+  images [NAME...]       build the images; stable and nightly, or only those
+                         named (stable, nightly, bench)
   fetch [--unlocked] [DIR | --manifest-path FILE]
                          download dependencies and, for the workspace itself,
                          the advisory database (the only command with network);
@@ -43,10 +47,16 @@ usage: ./dev.sh <command> [arguments]
   nightly CMD...         run a command in the nightly image, without network
   userns CMD...          same as run, in a container where an unprivileged
                          process may create user namespaces (sandbox tests)
+  bench CMD...           run a command in the bench image, without network,
+                         with the volume of the bench at /bench
+  bench-fetch [NAME...]  download the sources of the bug bench into that
+                         volume, with network: all, or only those named
   disk                   show the disk used by images and volumes
-  clean [--all]          remove the build volume of this checkout; with --all
+  clean [--all | --bench]
+                         remove the build volume of this checkout; with --all
                          the build volumes of every checkout, the registry
-                         volume and the images
+                         volume and the images, but not the volume of the
+                         bench; with --bench that volume and the bench image
   help                   show this text
 
 SPLICEFUZZ_CPUS (default 4) and SPLICEFUZZ_MEMORY (default 6g) limit each container.
@@ -140,7 +150,29 @@ userns() {
         "$stable_image" "$@"
 }
 
-# Builds one image; the argument is stable or nightly.
+# Runs a command in the bench image without network.
+bench() {
+    [ $# -gt 0 ] || die "no command given"
+    bench_sandbox --network=none "$bench_image" "$@"
+}
+
+# Downloads the sources of the bug bench. Each one is named by its commit and
+# checked against the checksum in its description before it is kept.
+bench_fetch() {
+    bench_sandbox "$bench_image" bench/cves/bench.py fetch "$@"
+}
+
+# Runs docker run as sandbox does, with the volume of the bench. The arguments
+# are further options, the image and the command.
+bench_sandbox() {
+    require_image "$stable_image"
+    docker image inspect "$bench_image" >/dev/null 2>&1 ||
+        die "$bench_image is missing, run ./dev.sh images bench"
+    ensure_volume "$bench_volume"
+    sandbox "$bench_image" --volume "$bench_volume:/bench" "$@"
+}
+
+# Builds one image; the argument is stable, nightly or bench.
 build_image() {
     case $1 in
         stable)
@@ -151,11 +183,17 @@ build_image() {
             docker build --label "$label" --target nightly --tag "$nightly_image" \
                 --file "$root/builder/dev.Dockerfile" "$root/builder"
             ;;
-        *) die "unknown image $1 (stable or nightly)" ;;
+        bench)
+            # It starts from the stable image of this machine.
+            require_image "$stable_image"
+            docker build --label "$label" --tag "$bench_image" \
+                --file "$root/builder/bench.Dockerfile" "$root/builder"
+            ;;
+        *) die "unknown image $1 (stable, nightly or bench)" ;;
     esac
 }
 
-# Builds the images named, or both of them.
+# Builds the images named, or the two that development needs.
 build_images() {
     [ $# -gt 0 ] || set -- stable nightly
     for name in "$@"; do
@@ -202,19 +240,13 @@ fetch() {
 
 # Prints every labelled image and volume with its size, and fails above the budget.
 disk() {
-    # The nightly image contains all the layers of the stable one, so the stable
-    # one is left out of the total when both exist.
-    shared=
-    if docker image inspect "$nightly_image" >/dev/null 2>&1; then
-        shared=$(docker image inspect --format '{{.Id}}' "$stable_image" 2>/dev/null || true)
-    fi
     images=$(docker image ls --no-trunc --filter "label=$label" \
-        --format 'image {{.Repository}}:{{.Tag}} {{.Size}} {{.ID}}')
+        --format 'image {{.Repository}}:{{.Tag}} {{.Size}}')
     volumes=$(docker system df --verbose \
         --format '{{range .Volumes}}volume {{.Name}} {{.Size}} {{.Labels}}{{println}}{{end}}' |
         awk -v label="$label" 'index("," $4 ",", "," label ",")')
     printf '%s\n%s\n' "$images" "$volumes" |
-        awk -v shared="$shared" -v budget="$budget_gb" '
+        awk -v base="$stable_image" -v budget="$budget_gb" '
             # Converts a Docker size such as 1.5GB to bytes.
             function bytes(size, unit) {
                 unit = size
@@ -227,12 +259,22 @@ disk() {
             }
             NF == 0 { next }
             {
-                note = ""
-                if ($1 == "image" && $4 == shared) note = "  (part of nightly)"
-                else total += bytes($3)
-                printf "%-7s %-28s %10s%s\n", $1, $2, $3, note
+                total += bytes($3)
+                if ($1 == "image" && $2 == base) shared = bytes($3)
+                else if ($1 == "image") derived++
+                kind[NR] = $1; name[NR] = $2; size[NR] = $3
             }
             END {
+                # The other images contain all the layers of the stable one,
+                # which are on the disk once.
+                total -= derived * shared
+                for (i = 1; i <= NR; i++) {
+                    if (!(i in kind)) continue
+                    note = ""
+                    if (kind[i] == "image" && name[i] != base && shared)
+                        note = sprintf("  (%.2f GB besides %s)", (bytes(size[i]) - shared) / 1e9, base)
+                    printf "%-7s %-34s %10s%s\n", kind[i], name[i], size[i], note
+                }
                 printf "total %.2f GB, budget %d GB\n", total / 1e9, budget
                 if (total > budget * 1e9) {
                     print "dev.sh: over the disk budget, see ./dev.sh clean" > "/dev/stderr"
@@ -242,11 +284,18 @@ disk() {
 }
 
 # Removes the build volume of this checkout; with --all the build volumes of
-# every checkout, the registry volume and the images.
+# every checkout, the registry volume and the images; with --bench the volume
+# and the image of the bench. The volume of the bench holds measurements and
+# sources that may be gone from the network, so --all says that it stays.
 clean() {
     case ${1:-} in
         '' | --all) ;;
-        *) die "usage: clean [--all]" ;;
+        --bench)
+            remove_volume "$bench_volume"
+            remove_image "$bench_image"
+            return
+            ;;
+        *) die "usage: clean [--all | --bench]" ;;
     esac
     remove_volume "$target_volume"
     [ "${1:-}" = --all ] || return 0
@@ -258,11 +307,20 @@ clean() {
             esac
         done
     remove_volume "$cargo_volume"
-    for image in "$nightly_image" "$stable_image"; do
-        if docker image inspect "$image" >/dev/null 2>&1; then
-            docker image rm "$image"
-        fi
+    for image in "$bench_image" "$nightly_image" "$stable_image"; do
+        remove_image "$image"
     done
+    if docker volume inspect "$bench_volume" >/dev/null 2>&1; then
+        echo "dev.sh: kept $bench_volume, the sources and results of the bench;" \
+            "./dev.sh clean --bench removes it"
+    fi
+}
+
+# Removes one image if it exists.
+remove_image() {
+    if docker image inspect "$1" >/dev/null 2>&1; then
+        docker image rm "$1"
+    fi
 }
 
 # Removes one volume if it exists.
@@ -274,7 +332,7 @@ remove_volume() {
 
 command=${1:-help}
 case $command in
-    images | fetch | run | nightly | userns | disk | clean | help) [ $# -eq 0 ] || shift ;;
+    images | fetch | run | nightly | userns | bench | bench-fetch | disk | clean | help) [ $# -eq 0 ] || shift ;;
     -h | --help) command=help ;;
     -*) die "unknown option $command" ;;
     *) command=run ;;
@@ -286,6 +344,8 @@ case $command in
     run) offline "$stable_image" "$@" ;;
     nightly) offline "$nightly_image" "$@" ;;
     userns) userns "$@" ;;
+    bench) bench "$@" ;;
+    bench-fetch) bench_fetch "$@" ;;
     disk) disk ;;
     clean) clean "$@" ;;
     help) usage ;;

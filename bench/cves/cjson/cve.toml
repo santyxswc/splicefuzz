@@ -1,0 +1,23 @@
+# A comment that does not end is skipped with the end of the string.
+
+project = "cJSON"
+upstream = "https://github.com/DaveGamble/cJSON"
+version = "v1.7.10"
+commit = "c69134d01746dcf551dd7724b4edb12f922eb0d1"
+license = "MIT"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/DaveGamble/cJSON/archive/c69134d01746dcf551dd7724b4edb12f922eb0d1.tar.gz"
+sha256 = "8be10482989f1789cd97dfe62cafd28840e3d19cb69c3e73bf03bedbd80a059a"
+
+[[bug]]
+cve = "CVE-2019-11835"
+errors = ["heap-buffer-overflow"]
+frames = ["cJSON_Minify"]
+reference = "https://github.com/DaveGamble/cJSON/issues/338"
+
+[run]
+# The smallest object.
+seed = "{}"

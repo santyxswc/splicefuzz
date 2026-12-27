@@ -1,0 +1,31 @@
+# An XML declaration that does not end is read after the end of the input.
+
+project = "libxml2"
+upstream = "https://gitlab.gnome.org/GNOME/libxml2"
+version = "v2.9.2"
+commit = "726f67e2f140f8d936dfe993bf9ded3180d750d2"
+license = "MIT"
+sanitizer = "address"
+
+[[source]]
+name = "library"
+url = "https://github.com/GNOME/libxml2/archive/726f67e2f140f8d936dfe993bf9ded3180d750d2.tar.gz"
+sha256 = "68ca4d28115ac044d49c22bd6d8ea6833891a9a9e97a480fa94b2a55f54a97d8"
+
+[[source]]
+name = "xml.dict"
+url = "https://raw.githubusercontent.com/google/AFL/e9be6bce2282e8db95221c9a17fd10aba9e901bc/dictionaries/xml.dict"
+sha256 = "038852d1f0a879f3a20f363e1d3105c2fb6d34f78885b670b2e8068db9b574b8"
+
+[[bug]]
+cve = "CVE-2015-8317"
+errors = ["heap-buffer-overflow"]
+access = "READ"
+frames = ["xmlParseXMLDecl", "xmlParseDocument"]
+reference = "https://bugzilla.gnome.org/show_bug.cgi?id=751603"
+
+[run]
+# The smallest document. The project of the harness gives no seeds, and it does
+# give this dictionary.
+seed = "<a/>"
+dictionary = "xml.dict"
