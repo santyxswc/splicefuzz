@@ -6,13 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### For 0.5.0: a queue in cycles, dictionaries, splicing and smaller corpora
+## [0.5.0] - 2026-12-27
 
 `splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and can make new entries shorter. It takes dictionaries, joins entries when the queue gives nothing new, and its random changes are mostly short. `splicefuzz cmin` reduces a corpus.
 
 **What to do:** add `--deterministic` to a campaign with coverage that has to be repeated, because by default the time of an entry decides how often it is changed. `--schedule uniform --no-trim --block-sizes even` saves the same inputs as 0.4.0.
 
-#### Added in 0.5.0
+### Added
 
 Commands and options:
 
@@ -42,13 +42,20 @@ The libraries:
 - `splicefuzz-mutators` has `Havoc::with_dictionary`, `splice`, `walk`, and `stages`, which puts them together for a campaign.
 - `splicefuzz-store` has `load_dictionary` and `CorpusDirectory`, and reads lineage records of up to 256 KiB and two bytes more for each byte of the maximum length of an input.
 
-#### Changed in 0.5.0
+### Changed
 
 - **A campaign with coverage and without `--deterministic` does not repeat any more**, unless it has `--schedule uniform` or `--cost work`. The line `repeat` says so.
 - The same seed gives other inputs than in 0.4.0, also with `--deterministic` and also with `--blind`, because the blocks are shorter.
 - A new entry is saved after it was calibrated, and trimmed with `--trim`, and not before. If the fuzzer is killed with SIGKILL in between, it is lost.
 - The line `repeat` has the schedule, `--deterministic` if the campaign had it, and every switch that is not at its default.
 - **`MutationOp` is no longer `Copy`.** In `splicefuzz-engine`, `Scheduler` has other methods and gives a `Choice`, `Ports` has `stages` in place of `mutator`, and `CampaignConfig`, `Event` and `Summary` have more. `HavocConfig` has `blocks`. In `splicefuzz`, `FuzzOptions`, `FuzzReport` and `Error` have more.
+
+### Security
+
+- A dictionary is a hostile file. It is opened like a seed, without following a link and only if it is a regular file, with a maximum of 1 MiB for each file, and of 16384 words of 128 bytes for all of them together. A wrong line stops `fuzz` before it creates anything, with the number of the line and never its text.
+- The words are written in `splicefuzz/parameters` escaped and in quotes, so a word cannot add a line that looks like another parameter. They are there in full: if a dictionary is secret, so is that file.
+- A corpus that `cmin` reads is read like seeds, and a file keeps its name only if it is plain ASCII that no shell interprets.
+- [`docs/threat-model.md`](docs/threat-model.md#what-the-queue-and-the-dictionaries-open) says what the queue and the dictionaries open: a target decides what an entry costs, and what trimming and `cmin` keep, and each of those has a bound.
 
 ## [0.4.0] - 2026-12-27
 
@@ -184,7 +191,8 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.5.0
 [0.4.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.2.0
