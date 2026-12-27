@@ -57,13 +57,22 @@ impl Place {
         place
     }
 
-    /// @brief The start of `splicefuzz fuzz`, with a long deadline for each
-    /// execution.
+    /// @brief The start of `splicefuzz fuzz --blind`, with a long deadline for
+    /// each execution. The target can be any program.
     ///
     /// @param options More options, separated by spaces.
     ///
     /// @return The command, without the target.
     pub fn fuzz(&self, options: &str) -> Command {
+        self.guided(&format!("--blind {options}"))
+    }
+
+    /// @brief The same with coverage, for a target that `splicefuzz cc` built.
+    ///
+    /// @param options More options, separated by spaces.
+    ///
+    /// @return The command, without the target.
+    pub fn guided(&self, options: &str) -> Command {
         let mut command = splicefuzz();
         command.arg("fuzz").arg("-i").arg(&self.seeds);
         command.arg("-o").arg(&self.out);
@@ -74,7 +83,7 @@ impl Place {
         command
     }
 
-    /// @brief Runs a campaign on a test program that reads a file.
+    /// @brief Runs a blind campaign on a test program that reads a file.
     ///
     /// @param options The options, separated by spaces.
     ///

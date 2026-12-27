@@ -9,7 +9,7 @@
 
 //! @brief Tests of the text of a campaign.
 
-use splicefuzz::{Signal, Summary};
+use splicefuzz::{Signal, Summary, TargetGuards};
 
 use super::*;
 
@@ -44,6 +44,7 @@ fn report() -> FuzzReport {
             coverage: None,
             elapsed: Duration::from_millis(2543),
         },
+        guards: None,
         target: "/t\x1b".into(),
         output: "out\r".into(),
         seeds_used: 3,
@@ -133,12 +134,19 @@ fn a_campaign_with_coverage_says_what_it_reached() {
     };
     let mut report = report();
     report.summary.coverage = Some(coverage);
+    report.guards = Some(TargetGuards {
+        guards: 4095,
+        late_guards: 0,
+        late_module: false,
+        unplaced: false,
+    });
     let timeouts = report.summary.findings.get_mut(&FindingKind::TimedOut);
     timeouts.unwrap().known_trace = 6;
     let text = fuzz(&report, Style::PLAIN);
     assert!(
         text.contains(
             "\n  timeout: 1 saved, 0 repeated, 1 over the limit, 6 with nothing new\n\
+             guards     4095 in the target\n\
              coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable\n\
              repeat     "
         ),

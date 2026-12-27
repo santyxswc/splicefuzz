@@ -103,6 +103,10 @@ fn the_subcommands_refuse_other_arguments() {
             &["unsafe-ledger", "x"],
             "usage: cargo xtask unsafe-ledger [--check]",
         ),
+        (
+            &["coverage-plot", "x"],
+            "usage: cargo xtask coverage-plot EVENTS SVG",
+        ),
     ] {
         let (code, _, errors) = run(Path::new("/"), args);
         assert_eq!(code, Some(1));
@@ -406,4 +410,87 @@ fn runtime_says_which_tool_failed() {
         (code, errors.as_str()),
         (Some(1), "xtask: runtime takes no arguments\n")
     );
+}
+
+/// @brief Makes the log of a campaign.
+///
+/// @param events The fields of each event, without the schema.
+///
+/// @return The lines.
+fn log(events: &[&str]) -> String {
+    let line = |event: &&str| format!("{{\"schema\":\"splicefuzz.event/1\",\"event\":{event}}}\n");
+    events.iter().map(line).collect()
+}
+
+/// @brief The first event of a campaign with 8 guards.
+const STARTED: &str = r#""started","seed":"7","coverage":{"map_len":9}"#;
+
+#[test]
+fn coverage_plot_draws_a_log_in_the_same_way_every_time() {
+    let events = log(&[
+        STARTED,
+        r#""seed_run","entry":0"#,
+        r#""entry_calibrated","execution":5,"positions":2"#,
+        r#""entry_added","execution":500,"positions":4"#,
+        r#""progress","executions":1000,"coverage":{"positions":4},"elapsed_us":3"#,
+        r#""finding_saved","execution":1500"#,
+        r#""finding_saved","execution":1600"#,
+        r#""finished","executions":2000,"coverage":{"positions":4}"#,
+    ]);
+    let slower = events.replace("\"elapsed_us\":3", "\"elapsed_us\":4");
+    let cut = format!("{events}{{\"schema\":\"spl");
+    let repository = Repository::new(
+        "plot",
+        &[
+            ("a.jsonl", &events),
+            ("b.jsonl", &slower),
+            ("c.jsonl", &cut),
+        ],
+    );
+    let path = |name: &str| repository.0.join(name).display().to_string();
+    let pictures = ["a", "b", "c"].map(|name| {
+        let picture = path(&format!("{name}.svg"));
+        let (code, output, errors) =
+            repository.run(&["coverage-plot", &path(&format!("{name}.jsonl")), &picture]);
+        assert_eq!((code, errors.as_str()), (Some(0), ""));
+        assert_eq!(output, format!("coverage-plot: written to {picture}\n"));
+        std::fs::read_to_string(picture).unwrap()
+    });
+    assert_eq!(pictures[0], pictures[1]);
+    assert_eq!(pictures[0], pictures[2]);
+    let picture = &pictures[0];
+    assert!(picture.starts_with("<svg ") && picture.ends_with("</svg>\n"));
+    assert!(picture.contains("seed 7, 8 guards in the target"));
+    assert!(picture.contains("first finding, execution 1 500"));
+    // 2 of 8 positions at execution 5 of 2000, 4 of them at 500.
+    assert!(
+        picture.contains("d=\"M57.5 244.0H214.5V184.0H690\""),
+        "{picture}"
+    );
+}
+
+#[test]
+fn coverage_plot_refuses_what_is_not_the_log_of_a_campaign_with_coverage() {
+    let blind = log(&[r#""started","seed":"7""#, r#""progress","executions":9"#]);
+    let hostile = log(&[r#""started","seed":"<script>","coverage":{"map_len":9}"#]);
+    let missing = log(&[STARTED, r#""entry_added","positions":3"#]);
+    let early = log(&[STARTED]);
+    for (name, text, message) in [
+        ("blind", blind.as_str(), "the campaign has no coverage"),
+        ("empty", "", "the campaign has no coverage"),
+        ("early", &early, "the campaign has no coverage"),
+        ("hostile", &hostile, "line 1: a field is missing"),
+        ("missing", &missing, "line 2: a field is missing"),
+        ("other", "{}\n", "line 1: not an event of a campaign"),
+        ("text", "text\n", "line 1: expected ident"),
+    ] {
+        let repository = Repository::new(&format!("plot-{name}"), &[("log", text)]);
+        let [log, picture] = ["log", "svg"].map(|name| repository.0.join(name));
+        let [log, picture] = [log.to_str().unwrap(), picture.to_str().unwrap()];
+        let (code, _, errors) = repository.run(&["coverage-plot", log, picture]);
+        assert_eq!(code, Some(1));
+        let expected = format!("xtask: {log}: {message}");
+        assert!(errors.starts_with(&expected), "{errors}");
+        assert!(!Path::new(picture).exists());
+    }
 }

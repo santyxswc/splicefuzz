@@ -131,6 +131,9 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
             counts.over_limit
         ));
     }
+    if let Some(guards) = &report.guards {
+        lines.push(format!("guards     {} in the target", guards.guards));
+    }
     if let Some(coverage) = &summary.coverage {
         lines.push(format!("coverage   {}", reached(coverage)));
     }

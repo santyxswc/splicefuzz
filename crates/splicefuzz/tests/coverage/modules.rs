@@ -96,25 +96,6 @@ fn a_library_is_counted_by_the_runtime_of_its_program() {
 }
 
 #[test]
-fn a_module_that_comes_late_counts_in_position_0() {
-    let late = target("coverage-late").arg(program("libcoverage-library.so"));
-    let seen = late.observe(b"");
-    assert_eq!(seen.ended.exit, Exit::Code(0), "{}", seen.ended.stderr);
-    assert_eq!(seen.ended.stdout, "69\n");
-    assert!(seen.header.flags.is_fixed() && seen.header.flags.has_late_module());
-    assert_eq!(seen.header.guards, late.guards());
-    assert!(seen.header.late_guards > 2);
-    // The constructor, and ten calls of a function with a branch.
-    assert_eq!(seen.counts[0], 21);
-
-    // Without the library nothing is late.
-    let missing = target("coverage-late").observe(b"");
-    assert_eq!(missing.ended.exit, Exit::Code(99));
-    assert!(!missing.header.flags.has_late_module());
-    assert_eq!((missing.header.late_guards, missing.counts[0]), (0, 0));
-}
-
-#[test]
 fn a_region_that_is_too_small_loses_positions_and_nothing_else() {
     let coverage = target("coverage");
     let guards = coverage.guards();

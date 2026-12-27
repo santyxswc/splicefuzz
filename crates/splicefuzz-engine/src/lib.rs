@@ -18,6 +18,7 @@
 //! * [`repro()`]: runs a target once and reads its sanitizer report.
 //! * [`campaign()`]: fuzzes a target in a way that can be repeated. It keeps the
 //!   inputs that reach something new, if the executor says what they reach.
+//! * [`showmap()`]: runs a target once and lists what the input reached.
 //!
 //! The ports:
 //!
@@ -29,6 +30,7 @@
 //! * [`Mutator`]: changes an input.
 //! * [`FindingSink`]: saves what was found.
 //! * [`EventSink`]: is told what happens.
+//! * [`Symbolizer`]: gives names to addresses.
 //! * [`Clock`] and [`StopSignal`]: the time, and the request to stop.
 
 #![no_std]
@@ -57,6 +59,7 @@ mod mutator;
 mod policy;
 mod repro;
 mod scheduler;
+mod showmap;
 
 pub use campaign::{
     Budget, CampaignConfig, CampaignError, Coverage, Ports, PortsError, ProgressInterval,
@@ -72,3 +75,4 @@ pub use mutator::Mutator;
 pub use policy::FindingCounts;
 pub use repro::{ReportOutcome, Reproduction, repro};
 pub use scheduler::{Scheduler, Uniform};
+pub use showmap::{Place, Reached, Shown, Symbolizer, showmap};

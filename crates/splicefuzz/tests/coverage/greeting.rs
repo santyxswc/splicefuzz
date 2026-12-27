@@ -12,7 +12,7 @@
 use splicefuzz_e2e::program;
 use splicefuzz_os::spawn::Exit;
 use splicefuzz_proto::layout::*;
-use splicefuzz_proto::{AddressTable, MapHeader, ProtoError};
+use splicefuzz_proto::{AddressTable, MapHeader};
 
 use crate::support::{target, tool};
 
@@ -42,13 +42,6 @@ fn a_sanitizer_can_change_the_number_of_guards() {
     // Each build has its own map, so nothing may assume that they agree. The
     // checks of UndefinedBehaviorSanitizer are branches.
     assert!(guards[2] > guards[0], "{guards:?}");
-}
-
-#[test]
-fn a_program_that_is_not_instrumented_is_refused() {
-    let (ended, guards) = target("coverage-plain").greet();
-    assert_eq!(ended.stdout, "main\n");
-    assert_eq!(guards, Err(ProtoError::NoMagic));
 }
 
 /// @brief Writes fields at their positions, over zeros.

@@ -15,6 +15,8 @@
 //!
 //! * [`parse_asan`]: reads the last AddressSanitizer report of a text. The
 //!   last, because what a program prints before it crashes can look like one.
+//! * [`parse_symbols`]: reads the names that `llvm-symbolizer` gives to
+//!   addresses.
 //! * [`Limits`]: how much of it is read and kept.
 //! * [`Text`]: a name or a path from a report, which can only be displayed
 //!   escaped.
@@ -64,6 +66,7 @@ mod asan;
 mod error;
 mod limits;
 mod scan;
+mod symbols;
 mod text;
 
 pub use asan::{
@@ -72,4 +75,5 @@ pub use asan::{
 };
 pub use error::{HeaderPart, LimitKind, ParseError};
 pub use limits::Limits;
+pub use symbols::{Symbol, SymbolsError, parse_symbols};
 pub use text::Text;

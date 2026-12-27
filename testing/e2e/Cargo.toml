@@ -23,6 +23,7 @@ splicefuzz-proto = { path = "../../crates/splicefuzz-proto" }
 [dev-dependencies]
 splicefuzz = { path = "../../crates/splicefuzz" }
 splicefuzz-contract = { path = "../contract" }
+splicefuzz-proto = { path = "../../crates/splicefuzz-proto" }
 
 [lints]
 workspace = true

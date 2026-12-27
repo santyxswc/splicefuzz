@@ -15,6 +15,8 @@ categories = ["development-tools::testing"]
 splicefuzz-core = { path = "../splicefuzz-core", version = "0.2.0" }
 splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.2.0" }
 splicefuzz-os = { path = "../splicefuzz-os", version = "0.2.0" }
+splicefuzz-proto = { path = "../splicefuzz-proto", version = "0.2.0" }
+splicefuzz-triage = { path = "../splicefuzz-triage", version = "0.2.0" }
 thiserror = "2"
 
 [lints]

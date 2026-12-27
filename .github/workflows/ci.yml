@@ -139,6 +139,98 @@ jobs:
           path: ${{ runner.temp }}/doctor/
           if-no-files-found: error
 
+  # What coverage buys, on a compiled target (docs/roadblocks.md): ten campaigns
+  # with it and the same ten without it. They need minutes, and nothing of what
+  # they run is measured, so they are not in the job of the tests.
+  roadblocks:
+    name: Roadblocks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      - name: Run the gates
+        run: >-
+          ./dev.sh cargo nextest run --cargo-profile release --locked --profile ci
+          --package splicefuzz-cli --run-ignored only --success-output final
+          -E 'test(/^roadblocks::/)'
+
+  # The other jobs use the clang of the development image, which is the newest
+  # supported one. This is the oldest one (docs/adr/0004 and 0006), from the
+  # archive of the distribution.
+  oldest-clang:
+    name: Oldest clang
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install clang 14 and its symbolizer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang-14 llvm-14
+          clang-14 --version
+      - name: Build splicefuzz
+        run: cargo build --release --locked --package splicefuzz-cli
+      # With all the warnings as errors, so that an option that this clang does
+      # not know or does not use is one too.
+      - name: Compile a target
+        env:
+          SPLICEFUZZ_CLANG: clang-14
+        run: |
+          mkdir "$RUNNER_TEMP/oldest"
+          target/release/splicefuzz cc -- -std=c11 -O2 -Wall -Wextra -Werror \
+            targets/roadblocks/magic-bytes.c -o "$RUNNER_TEMP/oldest/magic-bytes"
+      # The word of the target: the crash has to be there, and so do the lines.
+      - name: List the edges of an input
+        env:
+          SPLICEFUZZ_SYMBOLIZER: /usr/bin/llvm-symbolizer-14
+        run: |
+          cd "$RUNNER_TEMP/oldest"
+          printf BOOM > word
+          code=0
+          "$GITHUB_WORKSPACE/target/release/splicefuzz" showmap --no-core word -- ./magic-bytes > map || code=$?
+          cat map
+          test "$code" -eq 1
+          grep -q '^verdict    crashed with SIGSEGV' map
+          grep -q 'magic-bytes\.c:[0-9]' map
+      # Half of the word is in the seed, so that this takes a minute and not
+      # several. The whole word is what the job of the roadblocks is for. The
+      # edges can have other numbers than with another clang, and then a seed
+      # gives another campaign, so there are three.
+      - name: Fuzz it until the crash
+        run: |
+          cd "$RUNNER_TEMP/oldest"
+          mkdir seeds
+          printf BOAAAAAA > seeds/a
+          for seed in 1 2 3; do
+            code=0
+            "$GITHUB_WORKSPACE/target/release/splicefuzz" fuzz -i seeds -o "out-$seed" --seed "$seed" \
+              --max-len 48 --budget 30000x --deterministic --quiet -- ./magic-bytes > summary || code=$?
+            cat summary
+            # No finding is the only other result that is not a failure.
+            [ "$code" -ne 0 ] || continue
+            test "$code" -eq 1
+            grep -q 'SIGSEGV (signal 11): [1-9]' summary
+            exit 0
+          done
+          echo "::error::no campaign found the crash"
+          exit 1
+
   docs:
     name: Documentation
     runs-on: ubuntu-24.04

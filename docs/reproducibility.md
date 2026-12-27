@@ -73,13 +73,11 @@ repeat     not exactly: execution 2 timed out, and what follows it may differ
 
 What was saved before that execution repeats. What came after it may or may not. An execution that almost timed out leaves no sign: in another run it can go over the deadline. If a target is slow, give it a longer `--timeout`.
 
-**A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. The inputs it is given are still the same in each run, because `splicefuzz fuzz` has no coverage yet, and then nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ. With coverage more depends on the target: see [below](#with-coverage).
+**A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. With `--blind`, the inputs it is given are still the same in each run, because nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ. With coverage, which is the default, more depends on the target: see [below](#with-coverage).
 
 ### With coverage
 
-The engine can use coverage, and the executor of `splicefuzz fuzz` reports none yet. This is what holds for an executor that does, such as the one of the tests.
-
-What the target reaches decides which inputs are kept, and so what is made next. **If the trace of an input is always the same, the campaign repeats**: the same entries, findings and events, in the same order. The test `two_equal_campaigns_tell_the_same_story` compares two whole campaigns.
+What the target reaches decides which inputs are kept, and so what is made next. **If the trace of an input is always the same, the campaign repeats**: the same entries, findings and events, in the same order. The test `two_equal_campaigns_tell_the_same_story` compares two whole campaigns of the engine, and `the_same_seed_leaves_the_same_tree_with_coverage` two output directories of the command, on compiled targets.
 
 If some positions of the trace change between runs of one input, the campaign can differ from there on. Calibration looks for them: each entry is run 5 times when it enters, and the positions that were not the same are not judged any more. That makes the campaign depend less on them. It does not make it repeat, because a position counts until it is found out. The sign is the stability in the summary and in the log. With 100.0 % no such position was seen, and with less the campaign may not repeat.
 

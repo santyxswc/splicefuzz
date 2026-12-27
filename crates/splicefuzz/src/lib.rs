@@ -15,15 +15,16 @@
 //!
 //! * [`cc()`]: compiles a target with the instrumentation that reports its
 //!   coverage.
-//! * [`fuzz()`]: runs a target on random changes of the seeds, and saves the
-//!   inputs that make it crash or hang.
+//! * [`fuzz()`]: runs a target on random changes of the seeds, keeps the inputs
+//!   that reach new code, and saves the ones that make it crash or hang.
 //! * [`lineage()`]: rebuilds one of those inputs from its seed.
 //! * [`repro()`]: runs a target once on an input, says how it ended and reads
 //!   the report of AddressSanitizer.
+//! * [`showmap()`]: runs a target once on an input, and lists the edges of the
+//!   program that it reached.
 //! * [`doctor()`]: says what this host offers.
 //!
-//! The fuzzer is blind for now: it does not look at the coverage of the target,
-//! also if [`cc()`] compiled it, so it only finds what is close to the seeds. The target is hostile (ADR 0009)
+//! The target is hostile (ADR 0009)
 //! and this version does not confine it: run only what you would run without
 //! splicefuzz, or do it in a disposable machine.
 //!
@@ -59,6 +60,7 @@ mod error;
 pub mod fuzz;
 pub mod lineage;
 pub mod repro;
+pub mod showmap;
 mod target;
 
 pub use cc::{CcOptions, Language, cc};
@@ -67,6 +69,7 @@ pub use error::{Error, ErrorClass};
 pub use fuzz::{FuzzOptions, FuzzReport, StopOnSignal, fuzz};
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
+pub use showmap::{ShowmapOptions, ShowmapReport, showmap};
 
 pub use splicefuzz_core::coverage::Buckets;
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
@@ -74,7 +77,7 @@ pub use splicefuzz_engine::{
     Budget, Coverage, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
     Reproduction, StopReason, StopSignal, Summary,
 };
-pub use splicefuzz_exec::{CoreDumps, ExecError};
+pub use splicefuzz_exec::{CoreDumps, CoverageMode, ExecError, GreetingError, TargetGuards};
 pub use splicefuzz_os::file::ReadError;
 pub use splicefuzz_os::probe::signal_name;
 pub use splicefuzz_store::{SavedInput, SkipReason, Skipped, Step, StoreError};

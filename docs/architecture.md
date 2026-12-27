@@ -7,26 +7,26 @@ This document describes the code that exists and the rules it is checked against
 | Crate | Layer | Contents |
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it, and no executor of a real target does yet. The ports it needs are described [below](#how-a-campaign-runs) |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
-| [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes |
+| [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
-| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input. The options of the sanitizers |
+| [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | `ForkExec`: an executor that starts a new process for each input, and reads its coverage if it is asked to. `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common |
-| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
+| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries |
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. The table can have coverage: a word that is compared byte by byte, loops, and positions that change between runs. Its own tests are those of `campaign` |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
-The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill. The tests of the runtime and of the shared memory are in [`crates/splicefuzz/tests`](../crates/splicefuzz/tests/coverage), because they start targets with the `system` crate, which a `tool` crate may not use.
+The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill. The tests of the executor with the memory that a target shares are in `testing/e2e` too. Those of the runtime alone are in [`crates/splicefuzz/tests`](../crates/splicefuzz/tests/coverage), because they start targets with the `system` crate, which a `tool` crate may not use.
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
-The program has six commands, and each one is a function of the facade, which `cc` and `c++` share. They compile a target [with the instrumentation](#how-a-target-reports-its-coverage). `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `doctor` looks at the host. `fuzz` is blind: the engine can use coverage and a target can report it, but `ForkExec` does not read it yet, so it only finds bugs that are close to the seeds.
+The program has seven commands, and each one is a function of the facade, which `cc` and `c++` share. They compile a target [with the instrumentation](#how-a-target-reports-its-coverage). `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `showmap` does too, and lists [the edges that it reached](#how-an-edge-gets-a-name). `doctor` looks at the host. `fuzz` is guided by the coverage of the target, unless it is told to be blind. [`roadblocks.md`](roadblocks.md) has measurements of what that buys.
 
 ## How a target is run
 
@@ -39,6 +39,8 @@ The program has six commands, and each one is a function of the facade, which `c
 5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
 6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
 
+With coverage there is a step before the first run and two in each run, described [below](#how-the-executor-reads-the-map).
+
 `fuzz` does this for every input, always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for an AddressSanitizer report in the standard error, whatever the verdict is, and compares the two. A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
 A target that could not be started is an error and never a verdict. Nothing of this confines the target. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
@@ -47,14 +49,33 @@ A target that could not be started is an error and never a verdict. Nothing of t
 
 `splicefuzz cc` compiles a target with the instrumentation of clang and links a runtime of about 500 lines of C ([ADR 0006](adr/0006-target-runtime-in-c.md)). The runtime is inside the crate `splicefuzz-proto`, so that it is part of the package that is published, and the wrapper compiles it for each program. The runtime counts the hits of each edge in memory that the fuzzer owns. [`protocol.md`](protocol.md) says what is in that memory and in which order things happen.
 
-**No campaign uses it yet.** These parts exist, with their tests:
+These are its parts:
 
 - **The wrapper.** A function without effects turns the arguments of the user into a plan: what is added, whether the runtime is needed, and which options choose the machine. The rest of `cc` does what the plan says.
 - **The runtime.** It uses no heap and no stdio, it has no lock that anybody waits for, and it remembers up to 256 modules. The function that clang calls at each edge has 8 instructions on x86-64 and no branch.
 - **The memory.** `SharedRegion` owns a sealed memory file and its mapping. It never gives a reference to it: `copy` and `take` read it with volatile accesses into a buffer of the caller ([ADR 0009](adr/0009-target-is-hostile.md)). `take` also leaves zeros, 8 bytes at a time, and does not write words that are zero already.
 - **The decoders.** They read a private copy and believe no number in it. They are fuzzed.
 
-**Cost.** Measured with clang 23 on one machine. `take` with 2 % of the bytes not zero, against a pass byte by byte over private memory (`./dev.sh cargo run --release --package splicefuzz-os --example take`):
+### How the executor reads the map
+
+`ForkExec` has a setting for the coverage: none, or the guards of the target up to a maximum.
+
+1. **The greeting is in the constructor.** `ForkExec::new` starts the target once with a region that only has a header, and checks the answer. So an executor that exists has a map of a known size, and a target that is not instrumented is refused before a campaign creates anything. The constructors of the libraries of the target run in a greeting, so it has the deadline and the sweep of an execution. No answer, a target that hangs or ends with a signal, another version, no guards and too many guards are different errors, and none of them is a verdict.
+2. The region of the executions has the exact size. It is one for the whole campaign, and it is created again if the last sweep could not end every process, because one that is still alive could write in it.
+3. Before each run, the header is cleared. After the run **and after the sweep**, when nobody is writing any more, the counts are taken into the trace, and the flags are read from a copy of the header.
+4. What the region holds is the trace, also if the header is damaged. A target can lie about its coverage and nothing else.
+
+Guards that came late, with a library that was loaded with `dlopen`, and modules that the runtime has no room for are no errors. The executor remembers them, and `fuzz` and `showmap` warn once.
+
+### How an edge gets a name
+
+`showmap` asks for the table of addresses with a second greeting. It says in which module each guard is, and its offset there, which does not depend on where the module was loaded.
+
+`Symbolizer` is a port of the engine: it is given the path of a module and some offsets, and gives a name and a line for each one. The adapter runs `llvm-symbolizer` once for each module. It has an empty environment, so it asks no server about the target. The path of the module comes from the memory that the target wrote, so it must be an absolute path to a regular file, and it is an argument of its own and never part of a command for a shell. The answer has a maximum of 64 MiB, all the modules together have one deadline, and a pure and fuzzed parser reads it. If anything of this fails, the offsets are still there, with a warning.
+
+### What it costs
+
+Measured with clang 23 on one machine. `take` with 2 % of the bytes not zero, against a pass byte by byte over private memory (`./dev.sh cargo run --release --package splicefuzz-os --example take`):
 
 | Size of the map | `take` | Byte by byte |
 | --- | --- | --- |
@@ -62,7 +83,7 @@ A target that could not be started is an error and never a verdict. Nothing of t
 | 64 KiB | 4.9 µs | 17 µs |
 | 1 MiB | 87 µs | 289 µs |
 
-Processes per second of a small target on one core, one process for each input (`./dev.sh taskset -c 0 cargo run --release --package splicefuzz --example executions`): 1608 plain, 1542 instrumented without a map, and 1525 instrumented with a map that is taken each time.
+Processes per second of a small target on one core, one process for each input (`./dev.sh taskset -c 0 cargo run --release --package splicefuzz --example executions`): 1608 plain, 1542 instrumented without a map, and 1525 instrumented with a map that is taken each time. A whole campaign with coverage has about 3 % fewer executions per second than a blind one on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say).
 
 ## What every executor guarantees
 
@@ -79,7 +100,7 @@ The trait `Executor` says which functions there are. These ten points say what t
 9. **The trace is of this execution.** It has no count of an earlier one, and nothing of what the buffer had.
 10. **The same input has the same trace**, if the target is deterministic.
 
-The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. `ForkExec` has no coverage, so it skips the cases of the points 9 and 10. The synthetic target follows the table, with coverage, and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
+The tests are in [`testing/contract`](../testing/contract), as a function that takes any executor. The target is [`contract.c`](../testing/programs/contract.c), whose first input bytes say what it does, and the same table is there as data, with the expected results. `ForkExec` runs the cases in [`testing/e2e`](../testing/e2e/tests/contract/main.rs), with the input as standard input and as a path. Without coverage it skips the cases of the points 9 and 10. With coverage, on the same program compiled with `splicefuzz cc`, it skips none. The synthetic target follows the table, with coverage, and skips the cases that only mean something for a process. The report names each skipped case with the reason, and a test fixes the list. Other tests run the cases on executors that are wrong on purpose, and check that the right ones fail.
 
 ## How an input is repeated
 

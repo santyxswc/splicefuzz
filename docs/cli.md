@@ -1,17 +1,22 @@
 # The command line
 
-There are six commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds and saves the inputs that make it crash or hang. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+There are seven commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
 
-**The fuzzer is blind for now.** It does not look at the coverage of the target, also if `splicefuzz cc` compiled it, so it only finds bugs that are close to the seeds. The engine can already use coverage, but the executor does not read that of a real target yet. What this document says about coverage is marked.
+**A target has to be compiled with `splicefuzz cc`** for `fuzz` and `showmap`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
 
 ```text
 splicefuzz cc [--asan] [--ubsan] -- <ARGUMENTS OF clang...>
 splicefuzz c++ [--asan] [--ubsan] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
+                [--max-edges 1048576 | --blind]
                 [--quiet] [--timeout 1s] [--max-len 1MiB] [--env NAME=VALUE]...
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
+splicefuzz showmap <INPUT> [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
+                   [--env NAME=VALUE]... [--no-symbolize] [--no-core]
+                   [--format text|json]
+                   -- <TARGET> [ARGUMENTS... @@]
 splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
@@ -25,15 +30,15 @@ splicefuzz doctor [--format text|json]
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command finished. For `repro` and `fuzz`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
-| 1 | `repro` or `fuzz` has a finding: the target crashed or did not end in time |
+| 0 | The command finished. For `repro`, `showmap` and `fuzz`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
+| 1 | `repro`, `showmap` or `fuzz` has a finding: the target crashed or did not end in time |
 | 2 | The arguments, the input, the seeds or the output directory were refused |
-| 3 | The target is missing or cannot be executed |
+| 3 | The target is missing or cannot be executed. For `showmap`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
-**Links.** The path of the seeds, of the output directory and of the input of `repro` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
+**Links.** The path of the seeds, of the output directory and of the input of `repro` and `showmap` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
 
 `cc` and `c++` end with the code of the compiler, which can be any of these with another meaning. [Their section](#splicefuzz-cc) says which codes are of the wrapper.
 
@@ -117,7 +122,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 - Options in a configuration file of clang are not seen either.
 - A program that is linked with `ld` directly, and not through the compiler, has no runtime.
 - `-nostdlib` and a program without the C library do not work: the runtime needs it.
-- It is tested with clang 23 on x86-64. Other versions and machines are not tested yet.
+- **The oldest supported clang is 14**, and the newest that is tested is 23, both on x86-64. All the tests run with clang 23. With clang 14, CI compiles one target, lists its edges and fuzzes it. The versions between them and other machines are not tested.
 
 ## `splicefuzz fuzz`
 
@@ -133,7 +138,9 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--budget BUDGET` | none | When the campaign ends by itself: after a number of executions, as `1000000x`, or after a time, as `90s`, `30m` or `2h`. The runs of the seeds count. Without it, the campaign runs until it is interrupted |
 | `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, and the progress is reported every 1000 executions |
 | `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout or a crash with a given signal. The others are counted |
-| `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It is stored in `splicefuzz/parameters`, and **changes nothing else yet**, because there is no coverage |
+| `--max-edges N` | `1048576` | The most edges that the target may have. The map has a byte for each edge that the target really has, so the option costs nothing by itself. It is a limit for what a hostile target can ask for: reading a map of the default maximum takes about 0.1 ms, which is a small part of starting a process |
+| `--blind` | off | Does not look at the coverage. The target can be any program |
+| `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It changes nothing with `--blind` |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
 | `--timeout TIME` | `1s` | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds |
 | `--max-len SIZE` | `1MiB` | No longer input is made, and no longer seed is used. A whole number followed by `KiB` or `MiB`, or alone for bytes, up to `256MiB` |
@@ -141,6 +148,10 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
 **The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution times out. The line `repeat` of the summary has the options for it, or says which execution timed out first. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
+
+**Coverage.** Before the campaign, the target is started once to ask how many edges it has. It ends before its `main`, but the constructors of its libraries run. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs. The [protocol](protocol.md) says what the target and the fuzzer share.
+
+There is one warning if the target loaded an instrumented library after its start, with `dlopen`, because its edges are not told apart, and one if it has more instrumented modules than the runtime has room for.
 
 **Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
 
@@ -156,11 +167,11 @@ Any other code, and also these after a message of the compiler, is the one of th
 
 ### Example
 
-The program is [`testing/programs/planted-overflow.c`](../testing/programs/planted-overflow.c), which copies a line of any length into a block of 16 bytes. In `target/seeds` there is a file `a` with the word `hello`, and a directory `old`.
+The program is [`testing/programs/planted-overflow.c`](../testing/programs/planted-overflow.c), which copies a line of any length into a block of 16 bytes. It is so simple that it needs no coverage, and it is compiled without `splicefuzz cc`, so the campaign is blind. In `target/seeds` there is a file `a` with the word `hello`, and a directory `old`.
 
 ```sh
 ./dev.sh clang -g -fsanitize=address testing/programs/planted-overflow.c -o target/planted-overflow
-./dev.sh cargo run --quiet --package splicefuzz-cli -- fuzz -i target/seeds -o target/campaign \
+./dev.sh cargo run --quiet --package splicefuzz-cli -- fuzz --blind -i target/seeds -o target/campaign \
     --seed 7 --budget 2000x --deterministic --max-findings 4 -- target/planted-overflow @@
 ```
 
@@ -189,14 +200,15 @@ output     target/campaign
 
 "Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
 
-**With coverage**, which no target has in this version, there is one line more, and each way of ending also says how many findings had nothing new:
+**With coverage** there are two lines more, and each way of ending also says how many findings had nothing new:
 
 ```text
-  SIGABRT (signal 6): 4 saved, 0 repeated, 2 over the limit, 624 with nothing new
-coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable
+  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
+guards     8 in the target
+coverage   4 entries, 5 of 9 positions seen, 100.0% stable
 ```
 
-The entries are those of the queue, with the seeds. The positions are the places of the target that are counted, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The lines of progress have the same.
+This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The lines of progress have the same.
 
 ### Summary as JSON
 
@@ -243,7 +255,7 @@ The same campaign with `--format json`, in another output directory:
 - `stop` is `budget_spent` or `stop_requested`.
 - `first_timeout` is the number of the first execution that timed out, counted from 1, or `null`. From it on, the campaign may not repeat.
 - `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, and then `timed_out`, which has no `signal`. `signal_name` is `null` for a signal without a name.
-- With coverage, which no target has in this version, there is an object `coverage` with `entries`, `map_len`, `positions` (those that were seen), `unstable` and `stability_permille`, and each object of `findings` has `known_trace`, the findings that reached nothing new. Without it, both are left out.
+- With coverage, there is an object `guards` with `announced` (the edges of the target), `late` (those of libraries that came after the start) and `all_placed` (whether every guard has a position), an object `coverage` with `entries`, `map_len`, `positions` (those that were seen), `unstable` and `stability_permille`, and each object of `findings` has `known_trace`, the findings that reached nothing new. With `--blind`, all of them are left out.
 - `incomplete_sweeps` counts the executions after which some process of the target could not be ended at once. `cleanup_complete` is `false` if that was still so after the last one.
 - `log.complete` is `false` if the log could not be written up to the end. The exit code is then 4.
 - `warnings` has sentences for people. Programs should read the other fields.
@@ -271,7 +283,7 @@ input      crashes/id:000004,sig:06, after 4 operations
 rebuilt    5 bytes, equal to the stored file
 ```
 
-An input that was made from an entry that the campaign added has more steps. All of them are listed, from the seed down, each with its operations: a line `input` for each one in the text, and an object of `steps` in the JSON. Campaigns add entries only with coverage.
+An input that was made from an entry that the campaign added has more steps. All of them are listed, from the seed down, each with its operations: a line `input` for each one in the text, and an object of `steps` in the JSON. Blind campaigns add no entries.
 
 Each operation has the text that it has in the record, whose grammar is in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. With `--format json`:
 
@@ -297,6 +309,89 @@ Each operation has the text that it has in the record, whose grammar is in the m
   ]
 }
 ```
+
+## `splicefuzz showmap`
+
+It runs a target once on an input, and lists the edges that the input reached. The target has to be compiled with `splicefuzz cc`.
+
+`INPUT`, `TARGET`, `@@`, the standard input, the environment, the core dumps and what is printed are as in [`repro`](#splicefuzz-repro), and so are `--timeout`, `--max-len`, `--env`, `--no-core` and `--format`. `--max-edges` is as in [`fuzz`](#splicefuzz-fuzz). `--no-symbolize` leaves out the names.
+
+```sh
+mkdir -p target/roadblock
+printf BOXX > target/roadblock/word
+./dev.sh cargo run --quiet --package splicefuzz-cli -- cc -- \
+    -O2 -o target/roadblock/magic-bytes targets/roadblocks/magic-bytes.c
+./dev.sh cargo run --quiet --package splicefuzz-cli -- showmap target/roadblock/word -- target/roadblock/magic-bytes
+```
+
+```text
+verdict    completed with exit code 0
+input      target/roadblock/word (4 bytes)
+target     /work/target/roadblock/magic-bytes
+reached    2 of 8 edges
+position  count  place
+       1      1  /work/target/roadblock/magic-bytes+0x1b00 main /work/targets/roadblocks/magic-bytes.c:44
+       5      1  /work/target/roadblock/magic-bytes+0x1bcc main /work/targets/roadblocks/magic-bytes.c:58:17
+```
+
+- **Each line is an edge**: its position in the map, how many times it was passed, from 1 to 255, the module and the offset in it, and the function, the file, the line and the column. They are sorted by position. A count does not go past 255.
+- The offset is the address in the file of the module. It does not change with the address where the module is loaded, so **the same input gives the same output** if the target depends only on it.
+- Clang leaves out the edges that others imply, so not every line of the source is there.
+- Position 0 is for the guards without a position, those of a library that was loaded after the start. It is one line, `guards without a position`, and there is a warning. A place that the target does not know, because a file was compiled without `pc-table`, is `unknown address`.
+- `showmap` does not look for a sanitizer report. `repro` does.
+
+**Names** come from `llvm-symbolizer`: the program that the variable `SPLICEFUZZ_SYMBOLIZER` names, or the one in `PATH`. Names with a version, such as `llvm-symbolizer-14`, are only found through the variable. If there is none, a warning says so once, and the lines end at the offset. It runs with an empty environment, so it asks no server, also if `--env` has `DEBUGINFOD_URLS`. It has 60 seconds for all the modules. If it fails for a module, there is a warning and the offsets of that module have no names.
+
+The exit code is 1 if the target crashed or timed out, and the edges up to there are listed. It is 0 if it ended by itself, with any exit code. The others are in the [table](#exit-codes).
+
+### Edges as JSON
+
+The same run with `--format json`, with only the last position:
+
+```json
+{
+  "schema": "splicefuzz.showmap/1",
+  "verdict": {
+    "kind": "completed",
+    "exit_code": 0
+  },
+  "finding": false,
+  "input": {
+    "path": "target/roadblock/word",
+    "size": 4
+  },
+  "target": "/work/target/roadblock/magic-bytes",
+  "guards": {
+    "announced": 8,
+    "late": 0,
+    "all_placed": true
+  },
+  "cleanup_complete": true,
+  "symbolizer": {
+    "status": "program",
+    "path": "/usr/lib/llvm-23/bin/llvm-symbolizer"
+  },
+  "positions": [
+    {
+      "position": 5,
+      "count": 1,
+      "module": "/work/target/roadblock/magic-bytes",
+      "offset": "0x1bcc",
+      "function_start": false,
+      "function": "main",
+      "file": "/work/targets/roadblocks/magic-bytes.c",
+      "line": 58,
+      "column": 17
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `verdict` has the form that it has in [`repro`](#json), and `guards` the one of [`fuzz`](#summary-as-json).
+- `symbolizer.status` is `program`, `not_found` or `disabled`. `path` is `null` without a program.
+- What is not known of a position is `null`. For position 0 that is everything except the count.
+- `function_start` says that the edge is the entry of a function.
 
 ## `splicefuzz repro`
 

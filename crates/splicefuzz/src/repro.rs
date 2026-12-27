@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use splicefuzz_engine::{ReportOutcome, Reproduction};
 use splicefuzz_exec::sanitizer_options::Symbolize;
-use splicefuzz_exec::{CoreDumps, ForkExec, SanitizerPolicy, Settings, TargetCommand};
+use splicefuzz_exec::{
+    CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings, TargetCommand,
+};
 use splicefuzz_os::file::{find_program, read_regular};
 use splicefuzz_triage::Limits;
 
@@ -24,7 +26,11 @@ use crate::{Error, target};
 mod json;
 
 /// @brief Name of the symbolizer that is looked up in `PATH`.
-const SYMBOLIZER: &str = "llvm-symbolizer";
+pub(crate) const SYMBOLIZER: &str = "llvm-symbolizer";
+
+/// @brief The warning about a target that left processes.
+pub(crate) const LEFT_BEHIND: &str =
+    "not every process that the target left could be ended: some may still be running";
 
 /// @brief Bytes that have to be left in the capture to believe that no write was
 /// refused. The sanitizers and `stdio` write far less at once.
@@ -232,13 +238,29 @@ impl ReproReport {
             }
         }
         if !self.cleanup_complete {
-            found.push(
-                "not every process that the target left could be ended: some may still be running"
-                    .to_owned(),
-            );
+            found.push(LEFT_BEHIND.to_owned());
         }
         found
     }
+}
+
+/// @brief Reads the input and finds the target, without starting anything.
+///
+/// @param options What to run.
+///
+/// @return The bytes of the input, and the target with its arguments.
+///
+/// @retval `Err(_)` The errors of [`repro`] about the input and the arguments.
+pub(crate) fn prepare(options: &ReproOptions) -> Result<(Vec<u8>, TargetCommand), Error> {
+    let input = read_regular(&options.input, options.max_len).map_err(|source| Error::Input {
+        path: options.input.clone(),
+        source,
+    })?;
+    let command = TargetCommand {
+        args: target::arguments(&options.args)?,
+        program: target::resolve(&options.target)?,
+    };
+    Ok((input, command))
 }
 
 /// @brief Runs a target once on an input and says what is known about the run.
@@ -264,19 +286,7 @@ impl ReproReport {
 ///
 /// @warning The target is not confined. It can do whatever this process can.
 pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
-    let input = match read_regular(&options.input, options.max_len) {
-        Ok(input) => input,
-        Err(source) => {
-            return Err(Error::Input {
-                path: options.input,
-                source,
-            });
-        }
-    };
-    let command = TargetCommand {
-        args: target::arguments(&options.args)?,
-        program: target::resolve(&options.target)?,
-    };
+    let (input, command) = prepare(&options)?;
     let program = command.program.clone();
     let symbolizer = Symbolizer::choose(options.symbolize);
     let settings = Settings {
@@ -288,6 +298,7 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
             Symbolizer::Program(path) => Symbolize::External(path.clone()),
             Symbolizer::NotFound | Symbolizer::Disabled => Symbolize::Off,
         }),
+        coverage: CoverageMode::Off,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let result = splicefuzz_engine::repro(&mut executor, &input, &Limits::default())?;

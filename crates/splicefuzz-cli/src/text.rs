@@ -18,14 +18,16 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 use splicefuzz::doctor::Status;
-use splicefuzz::triage::{AccessKind, AsanReport, Frame, Stack, Text};
+use splicefuzz::triage::{AccessKind, AsanReport, Frame, SourceLocation, Stack, Text};
 use splicefuzz::{DoctorReport, Escaped, ReportOutcome, ReproReport, Verdict, signal_name};
 
 use crate::output::{Style, Tone};
 
 mod campaign;
+mod map;
 
 pub use campaign::{fuzz, lineage, progress, started};
+pub use map::showmap;
 
 /// @brief Most bytes of the standard error that are shown.
 const SHOWN_DIAGNOSTICS: usize = 16 << 10;
@@ -46,7 +48,10 @@ const SHOWN_NAME: usize = 200;
 pub fn repro(report: &ReproReport, style: Style) -> String {
     let result = &report.result;
     let mut lines = vec![
-        format!("verdict    {}", verdict(report, style)),
+        format!(
+            "verdict    {}",
+            verdict(result.verdict, result.is_contradictory(), style)
+        ),
         format!("elapsed    {} ms", tenths(result.elapsed.as_micros())),
         format!(
             "input      {} ({})",
@@ -75,15 +80,17 @@ pub fn repro(report: &ReproReport, style: Style) -> String {
 
 /// @brief Writes how the target ended.
 ///
-/// @param report The run.
+/// @param verdict How it ended.
+///
+/// @param doubtful Whether something contradicts it.
 ///
 /// @param style Whether there is colour.
 ///
 /// @return The words.
-fn verdict(report: &ReproReport, style: Style) -> String {
-    match report.result.verdict {
+fn verdict(verdict: Verdict, doubtful: bool, style: Style) -> String {
+    match verdict {
         Verdict::Completed { exit_code } => {
-            let tone = if report.result.is_contradictory() {
+            let tone = if doubtful {
                 Tone::Attention
             } else {
                 Tone::Good
@@ -169,14 +176,7 @@ fn frame(frame: &Frame) -> String {
         words.push(name(function));
     }
     if let Some(source) = &frame.source {
-        let mut place = name(&source.file);
-        // The parser gives 0 for a line that the report does not have.
-        for number in [Some(source.line), source.column].into_iter().flatten() {
-            if number > 0 {
-                let _ = write!(place, ":{number}");
-            }
-        }
-        words.push(place);
+        words.push(line(source));
     } else if let Some(module) = &frame.module {
         let mut place = name(module);
         if let Some(offset) = frame.module_offset {
@@ -188,6 +188,22 @@ fn frame(frame: &Frame) -> String {
         words.push(format!("{:#x}", frame.pc));
     }
     words.join(" ")
+}
+
+/// @brief Writes a place in the source code.
+///
+/// @param source The place.
+///
+/// @return The file, and the line and the column if they are known.
+fn line(source: &SourceLocation) -> String {
+    let mut place = name(&source.file);
+    // The parser gives 0 for a line that it does not have.
+    for number in [Some(source.line), source.column].into_iter().flatten() {
+        if number > 0 {
+            let _ = write!(place, ":{number}");
+        }
+    }
+    place
 }
 
 /// @brief Escapes and cuts a name of the report.

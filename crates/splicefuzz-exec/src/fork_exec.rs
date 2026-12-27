@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -22,9 +22,13 @@ use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::{Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::shared::SharedRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
+use splicefuzz_proto::layout::{MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, table_len};
+use splicefuzz_proto::{AddressTable, ProtoError};
 use thiserror::Error;
 
+use crate::coverage::{self, CoverageMap, CoverageMode, GreetingError, TargetGuards};
 use crate::sanitizer_options::{self, ASAN_OPTIONS, OptionsError, Symbolize, UBSAN_OPTIONS};
 
 /// @brief One argument of the target.
@@ -83,11 +87,13 @@ pub struct Settings {
     pub core_dumps: CoreDumps,
     /// @brief What to do about the options of the sanitizers.
     pub sanitizers: SanitizerPolicy,
+    /// @brief Whether to ask it what an input reaches.
+    pub coverage: CoverageMode,
 }
 
 impl Default for Settings {
     /// @brief Gives one second, 1 MiB of standard error, an empty environment,
-    /// no core dumps, and the options of the sanitizers.
+    /// no core dumps, the options of the sanitizers, and no coverage.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -97,6 +103,7 @@ impl Default for Settings {
             env: Vec::new(),
             core_dumps: CoreDumps::default(),
             sanitizers: SanitizerPolicy::default(),
+            coverage: CoverageMode::default(),
         }
     }
 }
@@ -111,6 +118,8 @@ pub enum Step {
     Input,
     /// @brief Creating or reading the file for the standard error.
     Capture,
+    /// @brief Creating or reading the memory that the target shares.
+    Share,
     /// @brief Waiting for the target.
     Wait,
     /// @brief Ending what the target left behind.
@@ -128,6 +137,7 @@ impl fmt::Display for Step {
             Self::Supervise => "adopt the orphans of the target",
             Self::Input => "prepare the input",
             Self::Capture => "capture the standard error",
+            Self::Share => "share memory with the target",
             Self::Wait => "wait for the target",
             Self::Sweep => "end the processes that the target left",
         })
@@ -146,6 +156,10 @@ pub enum ExecError {
     /// @brief A variable has a name that no variable can have.
     #[error("`{}` is not the name of a variable", Escaped::truncated(.0.as_bytes(), 200))]
     VariableName(OsString),
+    /// @brief A variable belongs to the protocol between the fuzzer and the
+    /// target, so nobody else can set it.
+    #[error("the variable {0} is only for splicefuzz")]
+    ReservedVariable(&'static str),
     /// @brief The target could not be started.
     #[error("cannot start {}", Escaped::truncated(program.as_os_str().as_bytes(), 4096))]
     Start {
@@ -153,6 +167,30 @@ pub enum ExecError {
         program: PathBuf,
         /// @brief The reason.
         source: SpawnError,
+    },
+    /// @brief The target did not say how many guards it has, or the answer is
+    /// not usable. No input was run.
+    #[error(
+        "cannot read the coverage of {}",
+        Escaped::truncated(program.as_os_str().as_bytes(), 4096)
+    )]
+    Greeting {
+        /// @brief The program.
+        program: PathBuf,
+        /// @brief The reason.
+        source: GreetingError,
+    },
+    /// @brief The target did not say where its guards are, or the answer is not
+    /// usable.
+    #[error(
+        "cannot read the addresses of {}",
+        Escaped::truncated(program.as_os_str().as_bytes(), 4096)
+    )]
+    Table {
+        /// @brief The program.
+        program: PathBuf,
+        /// @brief The reason.
+        source: ProtoError,
     },
     /// @brief The system failed around the execution.
     #[error("cannot {step}")]
@@ -178,6 +216,10 @@ fn during(step: Step) -> impl FnOnce(io::Error) -> ExecError {
 /// The input reaches the target in a sealed file that it cannot change, and
 /// its standard error comes back in a file of limited size. Each execution has
 /// new files, so nothing that survives one can write into the next.
+///
+/// With [`CoverageMode::Guards`] each execution also counts what the input
+/// reaches, in memory that is taken when no process of the target is left. If
+/// one is, the next execution gets other memory.
 ///
 /// @warning From [`ForkExec::new`] on, this process adopts the orphans of its
 /// descendants, and each run kills every child that no [`ForkExec`] started. Do
@@ -223,16 +265,23 @@ pub struct ForkExec {
     sweep: Option<Sweep>,
     /// @brief The process of the last execution.
     pid: Option<u32>,
+    /// @brief Where the target counts, if it was asked to.
+    map: Option<CoverageMap>,
 }
 
 impl ForkExec {
-    /// @brief Prepares an executor. The target is not started yet.
+    /// @brief Prepares an executor.
+    ///
+    /// With coverage it starts the target once, with an empty input and the same
+    /// deadline and cleaning as an execution, to ask how many guards it has. An
+    /// instrumented target answers and ends before its `main`. Without
+    /// coverage, the target is not started.
     ///
     /// @param command The target.
     ///
     /// @param settings How to run it.
     ///
-    /// @return The executor.
+    /// @return The executor. The length of its map never changes.
     ///
     /// @retval `Err(ExecError::Options(_))` The options of the sanitizers in the
     /// environment contradict the required ones, or are malformed.
@@ -240,9 +289,20 @@ impl ForkExec {
     /// @retval `Err(ExecError::VariableName(_))` A name is empty or has an equals
     /// sign.
     ///
-    /// @retval `Err(ExecError::System { .. })` This process cannot adopt orphans.
+    /// @retval `Err(ExecError::ReservedVariable(_))` A variable of the protocol
+    /// is in the environment.
+    ///
+    /// @retval `Err(ExecError::Greeting { .. })` The target cannot say what an
+    /// input reaches. With [`GreetingError::NotInstrumented`], it has no runtime
+    /// of splicefuzz.
+    ///
+    /// @retval `Err(ExecError::Start { .. })` The target cannot be started, and
+    /// the executor needs its coverage.
+    ///
+    /// @retval `Err(ExecError::System { .. })` This process cannot adopt orphans,
+    /// or the greeting failed around the target.
     pub fn new(command: TargetCommand, settings: Settings) -> Result<Self, ExecError> {
-        Ok(Self {
+        let mut executor = Self {
             command,
             env: environment(settings.env, &settings.sanitizers)?,
             timeout: settings.timeout,
@@ -252,6 +312,82 @@ impl ForkExec {
             diagnostics: Vec::new(),
             sweep: None,
             pid: None,
+            map: None,
+        };
+        if let CoverageMode::Guards { maximum } = settings.coverage {
+            let guards = executor.greet(maximum, None)?;
+            let map = CoverageMap::new(guards).map_err(during(Step::Share))?;
+            executor.map = Some(map);
+        }
+        Ok(executor)
+    }
+
+    /// @brief Tells what is known about the guards of the target.
+    ///
+    /// @return The number that it announced, and what the executions until now
+    /// said about others. `None` without coverage.
+    #[must_use]
+    pub fn guards(&self) -> Option<TargetGuards> {
+        self.map.as_ref().map(CoverageMap::guards)
+    }
+
+    /// @brief Asks the target where its guards are, in another greeting.
+    ///
+    /// @return The table. `None` without coverage.
+    ///
+    /// @retval `Err(ExecError::Greeting { .. })` The target did not answer as it
+    /// did the first time.
+    ///
+    /// @retval `Err(ExecError::Table { .. })` The table is missing or makes no
+    /// sense, or the target has another number of guards now.
+    ///
+    /// @retval `Err(_)` The target cannot be started, or the system failed.
+    pub fn addresses(&mut self) -> Result<Option<AddressTable>, ExecError> {
+        let Some(TargetGuards { guards, .. }) = self.guards() else {
+            return Ok(None);
+        };
+        let table = table_len(guards)
+            .ok_or_else(|| io::ErrorKind::OutOfMemory.into())
+            .and_then(SharedRegion::new)
+            .map_err(during(Step::Share))?;
+        let found = self.greet(guards, Some(&table))?;
+        let decoded = if found == guards {
+            AddressTable::decode(&coverage::copy_of(&table), guards)
+        } else {
+            Err(ProtoError::OtherGuards {
+                found,
+                expected: guards,
+            })
+        };
+        decoded.map(Some).map_err(|source| ExecError::Table {
+            program: self.command.program.clone(),
+            source,
+        })
+    }
+
+    /// @brief Starts the target only to ask about its guards.
+    ///
+    /// @param maximum Most guards that are accepted.
+    ///
+    /// @param table Receives their addresses, if they are wanted.
+    ///
+    /// @return How many guards there are.
+    ///
+    /// @retval `Err(_)` There is no answer, or it is not usable.
+    fn greet(&mut self, maximum: u32, table: Option<&SharedRegion>) -> Result<u32, ExecError> {
+        let region = SharedRegion::new(MAP_HEADER_LEN).map_err(during(Step::Share))?;
+        let mut shared = vec![(MAP_VARIABLE, descriptor(&region)?)];
+        if let Some(table) = table {
+            shared.push((TABLE_VARIABLE, descriptor(table)?));
+        }
+        let ended = self.execute(b"", shared);
+        // It was no execution of an input, so nobody has to see it as one.
+        self.forget();
+        coverage::judge(ended?.verdict, &region, maximum, self.timeout).map_err(|source| {
+            ExecError::Greeting {
+                program: self.command.program.clone(),
+                source,
+            }
         })
     }
 
@@ -281,25 +417,37 @@ impl ForkExec {
     ///
     /// @param capture Receives the standard error.
     ///
+    /// @param shared The memory that it gets, and the variables that name it.
+    ///
     /// @return What to start.
     ///
     /// @retval `Err(_)` There are no descriptors left.
-    fn launch(&self, input: &SealedInput, capture: &CappedCapture) -> Result<Launch, ExecError> {
+    fn launch(
+        &self,
+        input: &SealedInput,
+        capture: &CappedCapture,
+        shared: Vec<(&'static str, OwnedFd)>,
+    ) -> Result<Launch, ExecError> {
         let reader = input.reader().map_err(during(Step::Input))?;
         let path = OsString::from(format!("/proc/self/fd/{}", reader.as_raw_fd()));
         let args = self.command.args.iter().map(|arg| match arg {
             Arg::Literal(text) => text.clone(),
             Arg::InputPath => path.clone(),
         });
-        let (stdin, inherit) = if self.command.args.contains(&Arg::InputPath) {
+        let (stdin, mut inherit) = if self.command.args.contains(&Arg::InputPath) {
             (None, vec![reader])
         } else {
             (Some(reader), Vec::new())
         };
+        let mut env = self.env.clone();
+        for (variable, region) in shared {
+            env.push((variable.into(), region.as_raw_fd().to_string().into()));
+            inherit.push(region);
+        }
         Ok(Launch {
             program: self.command.program.clone(),
             args: args.collect(),
-            env: self.env.clone(),
+            env,
             stdin,
             stdout: None,
             stderr: capture.writer().map_err(during(Step::Capture))?,
@@ -307,35 +455,33 @@ impl ForkExec {
             core_dumps: self.core_dumps,
         })
     }
-}
 
-impl Executor for ForkExec {
-    type Error = ExecError;
-
-    /// @brief Tells that it knows nothing about coverage.
-    ///
-    /// @return Always zero.
-    fn map_len(&self) -> usize {
-        0
-    }
-
-    /// @brief Runs the target once in a new process.
-    ///
-    /// @param input The input.
-    ///
-    /// @param\[out\] trace Left without positions.
-    ///
-    /// @return The verdict, and the time from before the process is created
-    /// until it has been reaped.
-    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
-        trace.reset(0);
+    /// @brief Forgets what the last execution left to be asked for.
+    fn forget(&mut self) {
         self.diagnostics.clear();
         self.sweep = None;
         self.pid = None;
+    }
 
+    /// @brief Starts the target once, and ends everything that it leaves.
+    ///
+    /// @param input The input.
+    ///
+    /// @param shared The memory that it gets, and the variables that name it.
+    ///
+    /// @return The verdict and the time. The rest is in the fields that
+    /// [`ForkExec::forget`] clears.
+    ///
+    /// @retval `Err(_)` The execution did not take place, or the system failed
+    /// around it.
+    fn execute(
+        &mut self,
+        input: &[u8],
+        shared: Vec<(&'static str, OwnedFd)>,
+    ) -> Result<Execution, ExecError> {
         let sealed = SealedInput::new(input).map_err(during(Step::Input))?;
         let capture = CappedCapture::new(self.capture_capacity).map_err(during(Step::Capture))?;
-        let launch = self.launch(&sealed, &capture)?;
+        let launch = self.launch(&sealed, &capture, shared)?;
 
         let start = Instant::now();
         let running = self
@@ -363,6 +509,46 @@ impl Executor for ForkExec {
         self.pid = Some(pid);
         Ok(Execution { verdict, elapsed })
     }
+}
+
+impl Executor for ForkExec {
+    type Error = ExecError;
+
+    /// @brief Gives the length of the map.
+    ///
+    /// @return One more than the target has guards, or zero without coverage.
+    fn map_len(&self) -> usize {
+        self.map.as_ref().map_or(0, CoverageMap::positions)
+    }
+
+    /// @brief Runs the target once in a new process.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace What the shared memory holds when every process of the
+    /// target has ended. It has the length of the map, also if the target
+    /// damaged the header. Without coverage it has no positions.
+    ///
+    /// @return The verdict, and the time from before the process is created
+    /// until it has been reaped.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
+        self.forget();
+        trace.reset(self.map_len());
+        let shared = match &mut self.map {
+            Some(map) => {
+                let region = map.prepare().map_err(during(Step::Share))?;
+                vec![(MAP_VARIABLE, descriptor(region)?)]
+            }
+            None => Vec::new(),
+        };
+        let ended = self.execute(input, shared);
+        // Also after an error, so that no count is left for the next execution.
+        if let Some(map) = &mut self.map {
+            let quiet = self.sweep.is_some_and(|sweep| sweep.complete);
+            map.collect(trace, quiet).map_err(during(Step::Share))?;
+        }
+        ended
+    }
 
     /// @brief Gives what the target wrote to its standard error.
     ///
@@ -370,6 +556,17 @@ impl Executor for ForkExec {
     fn diagnostics(&self) -> &[u8] {
         &self.diagnostics
     }
+}
+
+/// @brief Gives a descriptor of shared memory for the target.
+///
+/// @param region The memory.
+///
+/// @return The descriptor.
+///
+/// @retval `Err(_)` There are none left.
+fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
+    region.descriptor().map_err(during(Step::Share))
 }
 
 /// @brief Builds the environment of the target.
@@ -382,6 +579,8 @@ impl Executor for ForkExec {
 ///
 /// @retval `Err(ExecError::VariableName(_))` A name is not possible.
 ///
+/// @retval `Err(ExecError::ReservedVariable(_))` A name is one of the protocol.
+///
 /// @retval `Err(ExecError::Options(_))` The options cannot be joined.
 fn environment(
     given: Vec<(OsString, OsString)>,
@@ -391,6 +590,11 @@ fn environment(
     for (name, value) in given {
         if name.is_empty() || name.as_bytes().contains(&b'=') {
             return Err(ExecError::VariableName(name));
+        }
+        for reserved in [MAP_VARIABLE, TABLE_VARIABLE] {
+            if name == reserved {
+                return Err(ExecError::ReservedVariable(reserved));
+            }
         }
         variables.insert(name, value);
     }
@@ -465,11 +669,23 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_of_the_protocol_is_refused() {
+        for name in ["SPLICEFUZZ_MAP_FD", "SPLICEFUZZ_TABLE_FD"] {
+            let error = build(&[(name, "3")], &SanitizerPolicy::Untouched).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("the variable {name} is only for splicefuzz")
+            );
+        }
+    }
+
+    #[test]
     fn a_failure_of_the_system_names_the_step() {
         for step in [
             Step::Supervise,
             Step::Input,
             Step::Capture,
+            Step::Share,
             Step::Wait,
             Step::Sweep,
         ] {

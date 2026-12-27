@@ -1,6 +1,6 @@
 # Contributing
 
-splicefuzz can fuzz a program, blindly for now: nothing guides it by coverage yet. The [README](README.md#try-it) has a session to try. This file says how to report a bug, how to build and test, and what a change needs. It grows together with the code it describes.
+splicefuzz can fuzz a program, guided by its coverage. The [README](README.md#try-it) has a session to try. This file says how to report a bug, how to build and test, and what a change needs. It grows together with the code it describes.
 
 ## Reporting bugs
 
@@ -87,6 +87,15 @@ A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.t
 ```sh
 ./dev.sh cargo build --locked --target x86_64-unknown-none -p splicefuzz-core
 ```
+
+The two gates of the [roadblocks](docs/roadblocks.md) take minutes, so `cargo test` ignores them. CI runs them in a job of their own, and so can you, after a change in the engine, in the mutator or in the runtime:
+
+```sh
+./dev.sh cargo nextest run --cargo-profile release --locked --package splicefuzz-cli \
+    --run-ignored only --success-output final -E 'test(/^roadblocks::/)'
+```
+
+Another job compiles and fuzzes a target with clang 14, the oldest supported one. The development image only has the newest.
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
 

@@ -40,6 +40,7 @@ mod fuzz;
 mod lineage;
 mod output;
 mod repro;
+mod showmap;
 mod text;
 mod value;
 
@@ -68,6 +69,7 @@ fn main() -> ExitCode {
             Command::Fuzz(options) => fuzz::run(options),
             Command::Lineage(options) => lineage::run(&options),
             Command::Repro(options) => repro::run(options),
+            Command::Showmap(options) => showmap::run(options),
             Command::Doctor(options) => doctor::run(&options),
         },
         Err(error) => explain(&error),

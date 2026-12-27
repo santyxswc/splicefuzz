@@ -16,7 +16,7 @@ use splicefuzz_core::coverage::Trace;
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_e2e::program;
 use splicefuzz_engine::Executor as _;
-use splicefuzz_exec::{Arg, ForkExec, Settings, TargetCommand};
+use splicefuzz_exec::{Arg, CoverageMode, ExecError, ForkExec, Settings, TargetCommand};
 
 /// @brief Deadline of a target that has to end by itself. It is far more than
 /// it needs, also on a loaded machine.
@@ -63,6 +63,43 @@ pub fn patient() -> Settings {
         timeout: LONG,
         ..Settings::default()
     }
+}
+
+/// @brief Most guards that the tests accept.
+pub const MAXIMUM: u32 = 1 << 20;
+
+/// @brief Creates an executor that asks the target what an input reaches.
+///
+/// @param command The command.
+///
+/// @param settings How to run it, apart from the coverage.
+///
+/// @return The executor, after the greeting.
+///
+/// @retval `Err(_)` The target did not answer as it should.
+pub fn with_coverage(command: TargetCommand, settings: Settings) -> Result<ForkExec, ExecError> {
+    let coverage = CoverageMode::Guards { maximum: MAXIMUM };
+    ForkExec::new(
+        command,
+        Settings {
+            coverage,
+            ..settings
+        },
+    )
+}
+
+/// @brief Runs an input and gives what it reached.
+///
+/// @param executor The executor.
+///
+/// @param input The input.
+///
+/// @return The verdict, and the count of each position.
+pub fn observe(executor: &mut ForkExec, input: &[u8]) -> (Verdict, Vec<u8>) {
+    let mut trace = Trace::new();
+    let verdict = executor.run(input, &mut trace).unwrap().verdict;
+    assert_eq!(trace.len(), executor.map_len());
+    (verdict, trace.counts().to_vec())
 }
 
 /// @brief Runs a command once.

@@ -11,23 +11,23 @@
 
 use splicefuzz::{CoreDumps, ReproOptions};
 
-use crate::args::{Format, ReproArguments};
+use crate::args::{Format, RunArguments};
 use crate::exit::Exit;
 use crate::output::{self, Style};
 use crate::text;
 
-/// @brief Runs a target once and writes what is known about the run.
+/// @brief Gives the options that the commands which run a target once share.
 ///
-/// @param arguments The arguments of the command.
+/// @param arguments The arguments of the command, without the format, which is
+/// not an option of a run.
 ///
-/// @return The exit code.
-pub fn run(arguments: ReproArguments) -> Exit {
-    let format = arguments.format;
+/// @return The options.
+pub fn options(arguments: RunArguments) -> ReproOptions {
     let mut words = arguments.target.into_iter();
     // The argument parser requires at least one word. An empty name is refused
     // like any other that does not exist.
     let target = words.next().unwrap_or_default();
-    let options = ReproOptions {
+    ReproOptions {
         max_len: arguments.max_len,
         args: words.collect(),
         timeout: arguments.timeout,
@@ -39,8 +39,17 @@ pub fn run(arguments: ReproArguments) -> Exit {
             CoreDumps::Allow
         },
         ..ReproOptions::new(arguments.input, target)
-    };
-    let report = match splicefuzz::repro(options) {
+    }
+}
+
+/// @brief Runs a target once and writes what is known about the run.
+///
+/// @param arguments The arguments of the command.
+///
+/// @return The exit code.
+pub fn run(arguments: RunArguments) -> Exit {
+    let format = arguments.format;
+    let report = match splicefuzz::repro(options(arguments)) {
         Ok(report) => report,
         Err(error) => {
             output::complain(&output::chain(&error));

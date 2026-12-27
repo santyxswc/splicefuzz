@@ -77,7 +77,7 @@ const LIBRARY: &str = "libcoverage-library.so";
 /// @brief Programs that `splicefuzz cc` builds: name, source without extension,
 /// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
 /// arguments. The library comes first, because another one is linked with it.
-const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 7] = [
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 10] = [
     (
         LIBRARY,
         "coverage-library",
@@ -97,7 +97,21 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 7] = [
         &["-L.", "-lcoverage-library"],
     ),
     ("coverage-late", "coverage-late", false, false, &[]),
+    ("contract-coverage", "contract", false, false, &[]),
+    ("planted-coverage", "planted-signal", false, false, &[]),
+    (
+        "hostile-names",
+        "hostile-names",
+        false,
+        false,
+        &["-fdebug-compilation-dir=/src/\x1b[31m\r\u{202e}"],
+    ),
 ];
+
+/// @brief The roadblocks of `targets/`. They are built with the optimizer, as a
+/// program that somebody fuzzes is, and without a sanitizer. A static program
+/// starts sooner, and a gate starts them more than a million times.
+const ROADBLOCKS: [&str; 1] = ["magic-bytes"];
 
 /// @brief Flags that the runtime has to accept without a warning, with both
 /// sanitizers watching it.
@@ -122,6 +136,19 @@ impl StopSignal for Never {
         false
     }
 }
+
+/// @brief Programs that take the place of the symbolizer: the name of each one,
+/// and its text.
+const SYMBOLIZERS: [(&str, &str); 3] = [
+    // It answers every question with its environment as the name.
+    (
+        "symbolizer-environment",
+        "all=$(export -p | tr '\\n' ' ')\n\
+         while read -r address; do printf '%s\\n[%s]\\na.c:1:1\\n\\n' \"$address\" \"$all\"; done",
+    ),
+    ("symbolizer-hangs", "while :; do :; done"),
+    ("symbolizer-fails", "echo wrong >&2; exit 1"),
+];
 
 /// @brief Programs called `clang` for the tests of `doctor`: the directory of
 /// each one, and its text.
@@ -173,18 +200,28 @@ fn main() {
         let mut rpath = OsString::from("-Wl,-rpath,");
         rpath.push(&output);
         args.extend([rpath, "-o".into(), output.join(name).into()]);
-        let options = CcOptions {
+        instrumented(&CcOptions {
             compiler: clang.clone(),
             asan,
             ubsan,
             ..CcOptions::new(Language::C, args)
-        };
-        let code = splicefuzz::cc(&options, &Never).expect("the compiler ran a moment ago");
-        assert_eq!(code, 0, "splicefuzz cc failed on {source}.c");
+        });
+    }
+    let roadblocks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/roadblocks");
+    println!("cargo::rerun-if-changed={}", roadblocks.display());
+    for name in ROADBLOCKS {
+        let flags = ["-std=c11", "-O2", "-static", "-Wall", "-Wextra", "-Werror"];
+        let mut args: Vec<OsString> = flags.map(OsString::from).to_vec();
+        args.push(roadblocks.join(name).with_extension("c").into());
+        args.extend(["-o".into(), output.join(name).into()]);
+        instrumented(&CcOptions {
+            compiler: clang.clone(),
+            ..CcOptions::new(Language::C, args)
+        });
     }
     checked_runtime(&clang, &runtime, sources.as_path(), &output);
 
-    // Two files that are not programs, and two scripts. They are written here
+    // Two files that are not programs, and the scripts. They are written here
     // and not by the tests, because a file that a process has open for writing
     // cannot be executed, and the tests of one process start others all the
     // time.
@@ -196,9 +233,10 @@ fn main() {
     for (directory, text) in COMPILERS {
         let directory = output.join(directory);
         fs::create_dir_all(&directory).expect("OUT_DIR is writable");
-        let path = directory.join("clang");
-        fs::write(&path, format!("#!/bin/sh\n{text}\n")).expect("OUT_DIR is writable");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("the file is ours");
+        script(&directory.join("clang"), text);
+    }
+    for (name, text) in SYMBOLIZERS {
+        script(&output.join(name), text);
     }
 
     println!("cargo::rustc-env=SPLICEFUZZ_PROGRAMS={}", output.display());
@@ -210,6 +248,24 @@ fn main() {
         "cargo::rustc-env=SPLICEFUZZ_SYMBOLIZER={}",
         String::from_utf8_lossy(&symbolizer.stdout).trim()
     );
+}
+
+/// @brief Writes a program for the shell.
+///
+/// @param path Where it goes.
+///
+/// @param text Its lines.
+fn script(path: &Path, text: &str) {
+    fs::write(path, format!("#!/bin/sh\n{text}\n")).expect("OUT_DIR is writable");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the file is ours");
+}
+
+/// @brief Builds a program as `splicefuzz cc` does.
+///
+/// @param options The compiler, its arguments and the sanitizers.
+fn instrumented(options: &CcOptions) {
+    let code = splicefuzz::cc(options, &Never).expect("the compiler ran a moment ago");
+    assert_eq!(code, 0, "splicefuzz cc failed: {:?}", options.args);
 }
 
 /// @brief Compiles the runtime with strict warnings: as the wrapper does it, and

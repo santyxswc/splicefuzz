@@ -39,7 +39,7 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay protocol
+[ $# -gt 0 ] || set -- asan_report coverage_map lineage_record mutation_replay protocol symbols
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -82,6 +82,17 @@ for target in "$@"; do
             done
             # The table of the fixture has 4624 bytes.
             max_len=6000
+            ;;
+        symbols)
+            # Two answers in the form of the symbolizer. The first byte is the
+            # number of addresses.
+            seeds=
+            dictionary=
+            mkdir -p "$fuzz/corpus/$target"
+            printf '\0020x0\nmain\n/src/a.c:3:24\n\n0x10\nin\na.c:1:2\nout\na.c:9:0\n\n' \
+                >"$fuzz/corpus/$target/inlined"
+            printf '\0010x0\n??\n??:0:0\n\n' >"$fuzz/corpus/$target/unknown"
+            max_len=1000
             ;;
         *)
             echo "run.sh: unknown target $target" >&2

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{Clock, Event, EventSink, Execution, Executor, StopSignal};
-use splicefuzz_exec::{ExecError, ForkExec};
+use splicefuzz_exec::{ExecError, ForkExec, TargetGuards};
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_os::signal::StopRequest;
 use splicefuzz_store::Skipped;
@@ -100,6 +100,13 @@ impl Swept {
             incomplete: 0,
             last_complete: true,
         }
+    }
+
+    /// @brief Asks the executor about the guards of the target.
+    ///
+    /// @return What is known, or `None` if the campaign is blind.
+    pub fn guards(&self) -> Option<TargetGuards> {
+        self.executor.guards()
     }
 
     /// @brief Counts what one execution left.

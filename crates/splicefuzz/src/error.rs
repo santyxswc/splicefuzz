@@ -33,7 +33,8 @@ const SHOWN: usize = 4096;
 pub enum ErrorClass {
     /// @brief An option or the input was refused. Another one may work.
     Rejected,
-    /// @brief This host has no such target, or it cannot be executed here.
+    /// @brief This host has no such target, or it cannot be executed here, or it
+    /// cannot say what an input reaches.
     Environment,
     /// @brief The system failed around the execution.
     Infrastructure,
@@ -204,6 +205,7 @@ fn execution_class(error: &ExecError) -> ErrorClass {
     match error {
         ExecError::Options(_)
         | ExecError::VariableName(_)
+        | ExecError::ReservedVariable(_)
         | ExecError::Start {
             source: SpawnError::ZeroByte,
             ..
@@ -211,7 +213,9 @@ fn execution_class(error: &ExecError) -> ErrorClass {
         ExecError::Start {
             source: SpawnError::Execute(_),
             ..
-        } => ErrorClass::Environment,
+        }
+        | ExecError::Greeting { .. }
+        | ExecError::Table { .. } => ErrorClass::Environment,
         _ => ErrorClass::Infrastructure,
     }
 }
@@ -263,8 +267,9 @@ impl Error {
 
 #[cfg(test)]
 mod tests {
-    use splicefuzz_exec::{Protection, Step};
+    use splicefuzz_exec::{GreetingError, Protection, Step};
     use splicefuzz_os::directory::{FileName, Operation};
+    use splicefuzz_proto::ProtoError;
     use splicefuzz_store::{SkipReason, StoredFile};
 
     use super::*;
@@ -290,6 +295,26 @@ mod tests {
             (
                 ExecError::VariableName("".into()).into(),
                 ErrorClass::Rejected,
+            ),
+            (
+                ExecError::ReservedVariable("A").into(),
+                ErrorClass::Rejected,
+            ),
+            (
+                ExecError::Greeting {
+                    program: "/a".into(),
+                    source: GreetingError::NotInstrumented { exit_code: 0 },
+                }
+                .into(),
+                ErrorClass::Environment,
+            ),
+            (
+                ExecError::Table {
+                    program: "/a".into(),
+                    source: ProtoError::NoMagic,
+                }
+                .into(),
+                ErrorClass::Environment,
             ),
             (start(SpawnError::ZeroByte), ErrorClass::Rejected),
             (Error::TargetNotFound("a".into()), ErrorClass::Environment),

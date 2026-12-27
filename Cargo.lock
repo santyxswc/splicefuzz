@@ -255,6 +255,8 @@ dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
  "splicefuzz-os",
+ "splicefuzz-proto",
+ "splicefuzz-triage",
  "thiserror",
 ]
 
