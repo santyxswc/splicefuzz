@@ -12,6 +12,7 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 
+use splicefuzz_core::comparison::{Comparisons, LogError};
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 
@@ -82,6 +83,24 @@ pub struct Evidence<'a> {
     /// are copies that the target could never write to.
     pub earlier: &'a [Vec<u8>],
 }
+
+/// @brief What an executor can say about the comparisons of the last execution.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ComparisonLog {
+    /// @brief Nobody asked for them, or there was no execution.
+    #[default]
+    NotAsked,
+    /// @brief The target was not built to tell them, or the executor cannot ask.
+    Unsupported,
+    /// @brief The target was asked, and what it left is no log. It is no error of the
+    /// executor and says nothing about the input.
+    Refused(LogError),
+    /// @brief This is what the target says that it compared.
+    Read(Comparisons),
+}
+
+/// @brief What an executor without a log answers.
+static UNSUPPORTED: ComparisonLog = ComparisonLog::Unsupported;
 
 /// @brief Runs a target.
 ///
@@ -194,4 +213,30 @@ pub trait Executor {
     /// @note This does nothing, which is right for an executor that never waits
     /// for a process. Every other one has to replace it.
     fn set_timeout(&mut self, _timeout: Duration) {}
+
+    /// @brief Asks the target to tell what it compares, from the next execution on.
+    ///
+    /// Until somebody calls this, no execution tells it. It changes nothing else:
+    /// not the verdict, and not the trace.
+    ///
+    /// @param _wanted Whether the comparisons are wanted.
+    ///
+    /// @note This does nothing, which is right for an executor that knows nothing
+    /// about comparisons.
+    fn log_comparisons(&mut self, _wanted: bool) {}
+
+    /// @brief Gives what the target compared in the last execution.
+    ///
+    /// @return The comparisons of that execution and of no other: of the one whose
+    /// verdict and trace [`Executor::run`] gave, also if the input was run twice.
+    ///
+    /// @post Every executor of the same deterministic target gives the same for the
+    /// same input. What the program compares before it takes an input is not in
+    /// it.
+    ///
+    /// @warning The target chose all of it. Escape the operands before they are
+    /// shown.
+    fn comparisons(&self) -> &ComparisonLog {
+        &UNSUPPORTED
+    }
 }

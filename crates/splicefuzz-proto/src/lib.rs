@@ -18,6 +18,7 @@
 //! * [`MapHeader`] and [`decode_greeting`]: what the runtime says about the
 //!   program at the start of the coverage region.
 //! * [`AddressTable`]: which module and which offset a guard belongs to.
+//! * [`decode_log`]: what the target compared.
 //! * [`channel`]: the messages of the two pipes, and the order in which they may
 //!   come.
 //! * [`c_header()`]: the same definitions as a C header.
@@ -47,6 +48,7 @@ pub mod channel;
 mod error;
 mod header;
 pub mod layout;
+mod log;
 mod read;
 pub mod runtime;
 mod table;
@@ -54,6 +56,7 @@ mod table;
 pub use c_header::c_header;
 pub use error::ProtoError;
 pub use header::{MapFlags, MapHeader, decode_greeting};
+pub use log::decode_log;
 pub use table::{AddressTable, Location, Module};
 
 /// @brief Compiles the example of the README with the other examples.

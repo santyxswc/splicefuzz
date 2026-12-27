@@ -11,6 +11,7 @@
 #ifndef SPLICEFUZZ_RUNTIME_H
 #define SPLICEFUZZ_RUNTIME_H
 
+#include <link.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -109,6 +110,50 @@ SPLICEFUZZ_HIDDEN void splicefuzz_next(struct splicefuzz_input *input);
 /** @brief Says that the input was run. A process that the harness created and
  *         that came back from it ends here, and says nothing. */
 SPLICEFUZZ_HIDDEN void splicefuzz_done(void);
+
+#ifdef SPLICEFUZZ_WITH_LOG
+
+/** @brief Takes the region of the comparison log from its variable. */
+SPLICEFUZZ_HIDDEN void splicefuzz_open_log(void);
+
+/** @brief Starts recording what the program compares, if the fuzzer armed the log
+ *         for the input that comes now. */
+SPLICEFUZZ_HIDDEN void splicefuzz_arm_log(void);
+
+/** @brief Stops recording. */
+SPLICEFUZZ_HIDDEN void splicefuzz_disarm_log(void);
+
+#else
+
+/** @brief Does nothing, in a program without the comparison log. */
+static inline void splicefuzz_arm_log(void) {}
+
+/** @brief Does nothing, in a program without the comparison log. */
+static inline void splicefuzz_disarm_log(void) {}
+
+#endif
+
+/**
+ * @brief Finds the addresses of a program or library.
+ * @param[in]  info  What the loader knows about it.
+ * @param[out] start Its first address.
+ * @param[out] end   The address after its last one.
+ * @return Whether it has any. Without them it is in no list of modules.
+ */
+static inline bool splicefuzz_extent(const struct dl_phdr_info *info, uintptr_t *start,
+                                     uintptr_t *end) {
+    *start = UINTPTR_MAX;
+    *end = 0;
+    for (size_t i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *header = &info->dlpi_phdr[i];
+        if (header->p_type == PT_LOAD && header->p_memsz > 0) {
+            uintptr_t first = info->dlpi_addr + header->p_vaddr;
+            *start = first < *start ? first : *start;
+            *end = first + header->p_memsz > *end ? first + header->p_memsz : *end;
+        }
+    }
+    return *start < *end;
+}
 
 /**
  * @brief Tells the fuzzer that this process cannot go on, and ends it.

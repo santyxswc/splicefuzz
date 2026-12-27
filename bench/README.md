@@ -31,6 +31,25 @@ splicefuzz is not in the image, so that the image does not depend on the checkou
 
 The second one takes about half an hour: three passes of 50 seconds for each of the six ways and the two harnesses. Every case gets its first pass before any gets its second, so that a change in the load of the machine reaches all of them. `--help` lists the rest, and names after the options run only those. Choose a CPU that nothing else uses, and look at the thread that shares its core too.
 
+**What `--cmp` costs** has a script of its own, because no campaign asks for comparisons. It needs one more program, an example that runs an executor without a campaign, and the sources of the libraries, as for [the bugs](#bugs):
+
+```sh
+./dev.sh cargo build --release --locked --target x86_64-unknown-linux-musl \
+    --package splicefuzz-exec --example comparisons
+./dev.sh bench bench/speed/comparisons.py speed --cpu 6 --output bench/speed/results/DATE-comparisons.json
+./dev.sh bench bench/speed/comparisons.py count --output bench/speed/results/DATE-comparisons-count.json
+```
+
+`speed` measures three builds of each target. `count` says how many comparisons the inputs of four libraries make, and how many of them the log has no room for. `bounds` says what lower limits of the log would lose, from logs that lose hardly anything:
+
+```sh
+./dev.sh bench bench/speed/comparisons.py bounds --output bench/speed/results/DATE-comparisons-bounds.json
+```
+
+It needs a program with raised limits, and stops without them: set `LOG_RECORDS` to 32768, `LOG_SITES` to 16384, and `LOG_SITE_RECORDS` and `LOG_SWITCH_RECORDS` to 1024 in `crates/splicefuzz-proto/src/layout.rs`, run `./dev.sh cargo xtask proto-header`, and build the two programs again. Afterwards undo that change, write the header and build once more.
+
+All of them build the libraries in the container and leave nothing in the volume.
+
 **To add a way of running a target,** write one more entry in `ENGINES` of `measure.py`: how the harness is compiled, and a function that runs one pass and returns the rate and the executions.
 
 ## Bugs

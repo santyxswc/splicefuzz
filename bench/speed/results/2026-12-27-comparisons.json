@@ -1,0 +1,678 @@
+{
+  "schema": "splicefuzz.bench.comparisons/1",
+  "machine": {
+    "date": "2026-12-27T20:22:02Z",
+    "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "logical_cpus": 16,
+    "cpus_used": [
+      6
+    ],
+    "threads_of_the_same_core": "6,14",
+    "governor": "powersave",
+    "kernel": "7.3.9-arch1-1",
+    "load_average": [
+      3.57,
+      5.23,
+      7.04
+    ],
+    "clang": "23.1.9",
+    "aflpp": "5.03c",
+    "load_average_after": [
+      7.03,
+      11.41,
+      10.79
+    ]
+  },
+  "executions_of_the_campaign": 100000,
+  "seconds_per_pass": 20,
+  "results": [
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "without",
+      "median_execs_per_sec": 3788.48,
+      "passes": [
+        {
+          "execs_per_sec": 3788.48,
+          "records_per_exec": 0.0,
+          "load_before": [
+            5.98,
+            5.39,
+            6.92
+          ]
+        },
+        {
+          "execs_per_sec": 4004.51,
+          "records_per_exec": 0.0,
+          "load_before": [
+            5.21,
+            5.84,
+            6.67
+          ]
+        },
+        {
+          "execs_per_sec": 1841.86,
+          "records_per_exec": 0.0,
+          "load_before": [
+            19.37,
+            15.33,
+            10.4
+          ]
+        }
+      ]
+    },
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "never",
+      "median_execs_per_sec": 3705.01,
+      "passes": [
+        {
+          "execs_per_sec": 3847.18,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.34,
+            5.51,
+            6.92
+          ]
+        },
+        {
+          "execs_per_sec": 3705.01,
+          "records_per_exec": 0.0,
+          "load_before": [
+            5.39,
+            5.83,
+            6.65
+          ]
+        },
+        {
+          "execs_per_sec": 1842.4,
+          "records_per_exec": 0.0,
+          "load_before": [
+            26.04,
+            17.15,
+            11.1
+          ]
+        }
+      ]
+    },
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "always",
+      "median_execs_per_sec": 3245.47,
+      "passes": [
+        {
+          "execs_per_sec": 3438.43,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.11,
+            5.53,
+            6.9
+          ]
+        },
+        {
+          "execs_per_sec": 3245.47,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.02,
+            5.94,
+            6.66
+          ]
+        },
+        {
+          "execs_per_sec": 1579.39,
+          "records_per_exec": 0.0,
+          "load_before": [
+            29.24,
+            18.45,
+            11.66
+          ]
+        }
+      ]
+    },
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "without",
+      "median_execs_per_sec": 87707.89,
+      "passes": [
+        {
+          "execs_per_sec": 87707.89,
+          "records_per_exec": 0.0,
+          "load_before": [
+            5.78,
+            5.49,
+            6.86
+          ]
+        },
+        {
+          "execs_per_sec": 88781.94,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.33,
+            6.03,
+            6.68
+          ]
+        },
+        {
+          "execs_per_sec": 79804.75,
+          "records_per_exec": 0.0,
+          "load_before": [
+            32.42,
+            19.92,
+            12.29
+          ]
+        }
+      ]
+    },
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "never",
+      "median_execs_per_sec": 88641.06,
+      "passes": [
+        {
+          "execs_per_sec": 88641.06,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.89,
+            5.78,
+            6.92
+          ]
+        },
+        {
+          "execs_per_sec": 89173.55,
+          "records_per_exec": 0.0,
+          "load_before": [
+            8.35,
+            6.5,
+            6.82
+          ]
+        },
+        {
+          "execs_per_sec": 80488.09,
+          "records_per_exec": 0.0,
+          "load_before": [
+            25.78,
+            19.23,
+            12.22
+          ]
+        }
+      ]
+    },
+    {
+      "target": "return",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "always",
+      "median_execs_per_sec": 19893.56,
+      "passes": [
+        {
+          "execs_per_sec": 19893.56,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.77,
+            5.83,
+            6.91
+          ]
+        },
+        {
+          "execs_per_sec": 21135.63,
+          "records_per_exec": 0.0,
+          "load_before": [
+            8.72,
+            6.68,
+            6.87
+          ]
+        },
+        {
+          "execs_per_sec": 18119.88,
+          "records_per_exec": 0.0,
+          "load_before": [
+            21.32,
+            18.63,
+            12.18
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "without",
+      "median_execs_per_sec": 3819.55,
+      "passes": [
+        {
+          "execs_per_sec": 3819.55,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.39,
+            5.8,
+            6.88
+          ]
+        },
+        {
+          "execs_per_sec": 3933.97,
+          "records_per_exec": 0.0,
+          "load_before": [
+            7.71,
+            6.59,
+            6.83
+          ]
+        },
+        {
+          "execs_per_sec": 3732.37,
+          "records_per_exec": 0.0,
+          "load_before": [
+            18.64,
+            18.21,
+            12.18
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "never",
+      "median_execs_per_sec": 4008.98,
+      "passes": [
+        {
+          "execs_per_sec": 3816.11,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.61,
+            5.9,
+            6.89
+          ]
+        },
+        {
+          "execs_per_sec": 4028.96,
+          "records_per_exec": 0.0,
+          "load_before": [
+            7.27,
+            6.56,
+            6.82
+          ]
+        },
+        {
+          "execs_per_sec": 4008.98,
+          "records_per_exec": 0.0,
+          "load_before": [
+            15.0,
+            17.42,
+            12.04
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "forkserver",
+      "log": "always",
+      "median_execs_per_sec": 3007.63,
+      "passes": [
+        {
+          "execs_per_sec": 3014.92,
+          "records_per_exec": 43.0,
+          "load_before": [
+            6.73,
+            5.97,
+            6.9
+          ]
+        },
+        {
+          "execs_per_sec": 3007.63,
+          "records_per_exec": 43.0,
+          "load_before": [
+            7.52,
+            6.67,
+            6.85
+          ]
+        },
+        {
+          "execs_per_sec": 2935.71,
+          "records_per_exec": 43.0,
+          "load_before": [
+            12.27,
+            16.63,
+            11.9
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "without",
+      "median_execs_per_sec": 89199.59,
+      "passes": [
+        {
+          "execs_per_sec": 89516.35,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.96,
+            6.07,
+            6.91
+          ]
+        },
+        {
+          "execs_per_sec": 89199.59,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.74,
+            6.55,
+            6.81
+          ]
+        },
+        {
+          "execs_per_sec": 89167.61,
+          "records_per_exec": 0.0,
+          "load_before": [
+            12.23,
+            16.32,
+            11.9
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "never",
+      "median_execs_per_sec": 88452.29,
+      "passes": [
+        {
+          "execs_per_sec": 88452.29,
+          "records_per_exec": 0.0,
+          "load_before": [
+            7.02,
+            6.15,
+            6.92
+          ]
+        },
+        {
+          "execs_per_sec": 71942.4,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.97,
+            6.61,
+            6.82
+          ]
+        },
+        {
+          "execs_per_sec": 88925.23,
+          "records_per_exec": 0.0,
+          "load_before": [
+            10.27,
+            15.6,
+            11.75
+          ]
+        }
+      ]
+    },
+    {
+      "target": "parse",
+      "inputs": 1,
+      "mode": "persistent",
+      "log": "always",
+      "median_execs_per_sec": 19284.53,
+      "passes": [
+        {
+          "execs_per_sec": 19609.32,
+          "records_per_exec": 43.0,
+          "load_before": [
+            7.01,
+            6.2,
+            6.92
+          ]
+        },
+        {
+          "execs_per_sec": 11436.91,
+          "records_per_exec": 43.0,
+          "load_before": [
+            10.32,
+            7.33,
+            7.05
+          ]
+        },
+        {
+          "execs_per_sec": 19284.53,
+          "records_per_exec": 43.0,
+          "load_before": [
+            9.42,
+            15.06,
+            11.66
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "forkserver",
+      "log": "without",
+      "median_execs_per_sec": 231.55,
+      "passes": [
+        {
+          "execs_per_sec": 236.51,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.41,
+            6.12,
+            6.88
+          ]
+        },
+        {
+          "execs_per_sec": 105.0,
+          "records_per_exec": 0.0,
+          "load_before": [
+            16.07,
+            8.81,
+            7.54
+          ]
+        },
+        {
+          "execs_per_sec": 231.55,
+          "records_per_exec": 0.0,
+          "load_before": [
+            8.5,
+            14.49,
+            11.54
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "forkserver",
+      "log": "never",
+      "median_execs_per_sec": 214.01,
+      "passes": [
+        {
+          "execs_per_sec": 225.68,
+          "records_per_exec": 0.0,
+          "load_before": [
+            5.87,
+            6.03,
+            6.83
+          ]
+        },
+        {
+          "execs_per_sec": 142.46,
+          "records_per_exec": 0.0,
+          "load_before": [
+            33.13,
+            14.14,
+            9.39
+          ]
+        },
+        {
+          "execs_per_sec": 214.01,
+          "records_per_exec": 0.0,
+          "load_before": [
+            7.36,
+            13.63,
+            11.35
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "forkserver",
+      "log": "always",
+      "median_execs_per_sec": 170.9,
+      "passes": [
+        {
+          "execs_per_sec": 170.9,
+          "records_per_exec": 844.58,
+          "load_before": [
+            5.02,
+            5.82,
+            6.73
+          ]
+        },
+        {
+          "execs_per_sec": 151.3,
+          "records_per_exec": 844.58,
+          "load_before": [
+            27.38,
+            14.53,
+            9.67
+          ]
+        },
+        {
+          "execs_per_sec": 212.38,
+          "records_per_exec": 844.59,
+          "load_before": [
+            6.69,
+            12.97,
+            11.19
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "persistent",
+      "log": "without",
+      "median_execs_per_sec": 7582.54,
+      "passes": [
+        {
+          "execs_per_sec": 7582.54,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.28,
+            6.04,
+            6.78
+          ]
+        },
+        {
+          "execs_per_sec": 7128.86,
+          "records_per_exec": 0.0,
+          "load_before": [
+            25.37,
+            15.08,
+            9.98
+          ]
+        },
+        {
+          "execs_per_sec": 8390.93,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.58,
+            12.35,
+            11.04
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "persistent",
+      "log": "never",
+      "median_execs_per_sec": 7042.99,
+      "passes": [
+        {
+          "execs_per_sec": 7372.63,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.36,
+            6.07,
+            6.77
+          ]
+        },
+        {
+          "execs_per_sec": 5623.82,
+          "records_per_exec": 0.0,
+          "load_before": [
+            22.88,
+            15.16,
+            10.12
+          ]
+        },
+        {
+          "execs_per_sec": 7042.99,
+          "records_per_exec": 0.0,
+          "load_before": [
+            6.52,
+            11.97,
+            10.94
+          ]
+        }
+      ]
+    },
+    {
+      "target": "libxml2",
+      "inputs": 841,
+      "mode": "persistent",
+      "log": "always",
+      "median_execs_per_sec": 1517.51,
+      "passes": [
+        {
+          "execs_per_sec": 1569.33,
+          "records_per_exec": 738.71,
+          "load_before": [
+            6.08,
+            6.03,
+            6.75
+          ]
+        },
+        {
+          "execs_per_sec": 1260.19,
+          "records_per_exec": 738.71,
+          "load_before": [
+            21.96,
+            15.5,
+            10.34
+          ]
+        },
+        {
+          "execs_per_sec": 1517.51,
+          "records_per_exec": 738.71,
+          "load_before": [
+            6.78,
+            11.67,
+            10.87
+          ]
+        }
+      ]
+    }
+  ]
+}

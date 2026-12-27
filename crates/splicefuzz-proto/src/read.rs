@@ -41,3 +41,14 @@ pub(crate) fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 pub(crate) fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     array(bytes, at).map(u64::from_ne_bytes)
 }
+
+/// @brief Reads a byte.
+///
+/// @param bytes Where to read.
+///
+/// @param at The position.
+///
+/// @return `None` if it is not there.
+pub(crate) fn u8_at(bytes: &[u8], at: usize) -> Option<u8> {
+    bytes.get(at).copied()
+}

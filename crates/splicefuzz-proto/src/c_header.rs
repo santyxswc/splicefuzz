@@ -61,8 +61,8 @@ struct Structure {
     fields: &'static [Field],
 }
 
-/// @brief The structures of the two regions and of the messages.
-const STRUCTURES: [Structure; 5] = [
+/// @brief The structures of the regions and of the messages.
+const STRUCTURES: [Structure; 7] = [
     Structure {
         name: "splicefuzz_map_header",
         brief: "The start of the coverage region.",
@@ -210,6 +210,157 @@ const STRUCTURES: [Structure; 5] = [
         ],
     },
     Structure {
+        name: "splicefuzz_log_header",
+        brief: "The start of the comparison log.",
+        len: layout::LOG_HEADER_LEN,
+        fields: &[
+            field(
+                "uint64_t",
+                "magic",
+                layout::LOG_MAGIC_AT,
+                "SPLICEFUZZ_LOG_MAGIC.",
+            ),
+            field(
+                "uint32_t",
+                "version",
+                layout::LOG_VERSION_AT,
+                "SPLICEFUZZ_VERSION.",
+            ),
+            field(
+                "uint32_t",
+                "armed",
+                layout::LOG_ARMED_AT,
+                "Whether the target records. The fuzzer writes it.",
+            ),
+            field(
+                "uint32_t",
+                "records",
+                layout::LOG_RECORDS_AT,
+                "Number of records.",
+            ),
+            field("uint32_t", "unused", 20, "Not used."),
+            field(
+                "uint64_t",
+                "repeated",
+                layout::LOG_REPEATED_AT,
+                "Comparisons that were already in the log.",
+            ),
+            field(
+                "uint64_t",
+                "full_site",
+                layout::LOG_FULL_SITE_AT,
+                "Those that came when their site was full.",
+            ),
+            field(
+                "uint64_t",
+                "full_sites",
+                layout::LOG_FULL_SITES_AT,
+                "Those at one site too many.",
+            ),
+            field(
+                "uint64_t",
+                "full_log",
+                layout::LOG_FULL_LOG_AT,
+                "Those that came when the log was full.",
+            ),
+            field(
+                "uint64_t",
+                "unplaced",
+                layout::LOG_UNPLACED_AT,
+                "Those in code that was not loaded at the start.",
+            ),
+            field(
+                "uint64_t",
+                "contended",
+                layout::LOG_CONTENDED_AT,
+                "Those that came while another one was recorded.",
+            ),
+            Field {
+                kind: "uint64_t",
+                name: "reserved",
+                elements: Some(3),
+                at: 72,
+                brief: "Not used.",
+            },
+        ],
+    },
+    Structure {
+        name: "splicefuzz_record",
+        brief: "A comparison. The records follow the header of the log.",
+        len: layout::RECORD_LEN,
+        fields: &[
+            field(
+                "uint64_t",
+                "offset",
+                layout::RECORD_OFFSET_AT,
+                "Address of the site in the file of its module.",
+            ),
+            field(
+                "uint64_t",
+                "length",
+                layout::RECORD_LENGTH_AT,
+                "What the target asked to compare. Zero for numbers.",
+            ),
+            field(
+                "uint32_t",
+                "module",
+                layout::RECORD_MODULE_AT,
+                "Index of the module.",
+            ),
+            field(
+                "uint8_t",
+                "kind",
+                layout::RECORD_KIND_AT,
+                "SPLICEFUZZ_RECORD_*. It is written last.",
+            ),
+            field(
+                "uint8_t",
+                "width",
+                layout::RECORD_WIDTH_AT,
+                "Bytes of the numbers. Zero for the rest.",
+            ),
+            field(
+                "uint8_t",
+                "flags",
+                layout::RECORD_FLAGS_AT,
+                "SPLICEFUZZ_RECORD_FLAG_*.",
+            ),
+            field(
+                "uint8_t",
+                "first_len",
+                layout::RECORD_FIRST_LEN_AT,
+                "Bytes of the first operand.",
+            ),
+            field(
+                "uint8_t",
+                "second_len",
+                layout::RECORD_SECOND_LEN_AT,
+                "Bytes of the second one.",
+            ),
+            Field {
+                kind: "uint8_t",
+                name: "reserved",
+                elements: Some(layout::RECORD_FIRST_AT - layout::RECORD_RESERVED_AT),
+                at: layout::RECORD_RESERVED_AT,
+                brief: "Zero.",
+            },
+            Field {
+                kind: "uint8_t",
+                name: "first",
+                elements: Some(layout::RECORD_OPERAND_LEN),
+                at: layout::RECORD_FIRST_AT,
+                brief: "The first operand, and zeros.",
+            },
+            Field {
+                kind: "uint8_t",
+                name: "second",
+                elements: Some(layout::RECORD_OPERAND_LEN),
+                at: layout::RECORD_SECOND_AT,
+                brief: "The second one, and zeros.",
+            },
+        ],
+    },
+    Structure {
         name: "splicefuzz_message",
         brief: "A message, in both directions. A field without a meaning is zero.",
         len: layout::MESSAGE_LEN,
@@ -262,7 +413,7 @@ const STRUCTURES: [Structure; 5] = [
 ];
 
 /// @brief The numbers of 32 bits that both sides use, by the end of their name.
-const NUMBERS: [(&str, u32, &str); 30] = [
+const NUMBERS: [(&str, u32, &str); 31] = [
     (
         "VERSION",
         layout::VERSION,
@@ -287,6 +438,11 @@ const NUMBERS: [(&str, u32, &str); 30] = [
         "MAP_FLAG_MODULE_LIMIT",
         layout::MAP_FLAG_MODULE_LIMIT,
         "There are more modules than the runtime remembers.",
+    ),
+    (
+        "MAP_FLAG_LOG",
+        layout::MAP_FLAG_LOG,
+        "The program was linked with the comparison log.",
     ),
     (
         "TABLE_FLAG_TOO_SMALL",
@@ -399,8 +555,66 @@ const NUMBERS: [(&str, u32, &str); 30] = [
     ),
 ];
 
+/// @brief The numbers of 8 bits that both sides use, by the end of their name.
+const BYTES: [(&str, u8, &str); 8] = [
+    (
+        "RECORD_INTEGER",
+        layout::RECORD_INTEGER,
+        "Kind: two numbers.",
+    ),
+    (
+        "RECORD_CASE",
+        layout::RECORD_CASE,
+        "Kind: a case of a switch, and its value.",
+    ),
+    (
+        "RECORD_MEMORY",
+        layout::RECORD_MEMORY,
+        "Kind: two blocks of memory.",
+    ),
+    ("RECORD_TEXT", layout::RECORD_TEXT, "Kind: two strings."),
+    (
+        "RECORD_FLAG_CONSTANT",
+        layout::RECORD_FLAG_CONSTANT,
+        "The first operand is a constant.",
+    ),
+    (
+        "RECORD_FLAG_IGNORES_CASE",
+        layout::RECORD_FLAG_IGNORES_CASE,
+        "Upper and lower case are the same.",
+    ),
+    (
+        "RECORD_FLAG_FIRST_CUT",
+        layout::RECORD_FLAG_FIRST_CUT,
+        "There is more of the first operand.",
+    ),
+    (
+        "RECORD_FLAG_SECOND_CUT",
+        layout::RECORD_FLAG_SECOND_CUT,
+        "There is more of the second one.",
+    ),
+];
+
 /// @brief The sizes that both sides use, by the end of their name.
-const SIZES: [(&str, usize, &str); 3] = [
+const SIZES: [(&str, usize, &str); 9] = [
+    ("LOG_LEN", layout::LOG_LEN, "Bytes of the comparison log."),
+    ("LOG_RECORDS", layout::LOG_RECORDS, "Most records."),
+    ("LOG_SITES", layout::LOG_SITES, "Most sites."),
+    (
+        "LOG_SITE_RECORDS",
+        layout::LOG_SITE_RECORDS,
+        "Most records of a site that is not a switch.",
+    ),
+    (
+        "LOG_SWITCH_RECORDS",
+        layout::LOG_SWITCH_RECORDS,
+        "Most records of a switch.",
+    ),
+    (
+        "RECORD_OPERAND_LEN",
+        layout::RECORD_OPERAND_LEN,
+        "Most bytes of an operand.",
+    ),
     (
         "MAP_HEADER_LEN",
         layout::MAP_HEADER_LEN,
@@ -458,23 +672,39 @@ pub fn c_header() -> String {
          /** @brief Variable with the descriptor of the reports. */\n\
          #define SPLICEFUZZ_STATUS_VARIABLE \"{}\"\n\
          /** @brief Variable with the descriptor of the input region. */\n\
-         #define SPLICEFUZZ_INPUT_VARIABLE \"{}\"\n\n\
+         #define SPLICEFUZZ_INPUT_VARIABLE \"{}\"\n\
+         /** @brief Variable with the descriptor of the comparison log. */\n\
+         #define SPLICEFUZZ_LOG_VARIABLE \"{}\"\n\n\
          /** @brief First field of the coverage region. */\n\
          #define SPLICEFUZZ_MAP_MAGIC UINT64_C({:#018x})\n\
          /** @brief First field of the table of addresses. */\n\
-         #define SPLICEFUZZ_TABLE_MAGIC UINT64_C({:#018x})\n\n",
+         #define SPLICEFUZZ_TABLE_MAGIC UINT64_C({:#018x})\n\
+         /** @brief First field of the comparison log. */\n\
+         #define SPLICEFUZZ_LOG_MAGIC UINT64_C({:#018x})\n\n\
+         /** @brief The length of strings that have no limit. */\n\
+         #define SPLICEFUZZ_RECORD_NO_LIMIT UINT64_C({})\n\n",
         layout::MAP_VARIABLE,
         layout::TABLE_VARIABLE,
         layout::CONTROL_VARIABLE,
         layout::STATUS_VARIABLE,
         layout::INPUT_VARIABLE,
+        layout::LOG_VARIABLE,
         layout::MAP_MAGIC,
         layout::TABLE_MAGIC,
+        layout::LOG_MAGIC,
+        layout::RECORD_NO_LIMIT,
     );
     for (name, value, brief) in NUMBERS {
         let _ = writeln!(
             text,
             "/** @brief {brief} */\n#define SPLICEFUZZ_{name} UINT32_C({value})"
+        );
+    }
+    text.push('\n');
+    for (name, value, brief) in BYTES {
+        let _ = writeln!(
+            text,
+            "/** @brief {brief} */\n#define SPLICEFUZZ_{name} UINT8_C({value})"
         );
     }
     text.push('\n');

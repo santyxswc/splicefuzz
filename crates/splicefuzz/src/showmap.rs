@@ -26,7 +26,10 @@ use crate::fuzz::{MAX_EDGES, report};
 use crate::repro::{self, ReproOptions, Symbolizer};
 use crate::{Error, ExecError, Verdict, target};
 
+mod comparisons;
 mod json;
+
+pub use comparisons::{ComparisonsReport, comparisons};
 
 /// @brief How long the symbolizer may take for all the modules together.
 const SYMBOLIZER_BUDGET: Duration = Duration::from_secs(60);
@@ -136,27 +139,7 @@ impl ShowmapReport {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if self.symbolizer == Symbolizer::NotFound {
-            found.push(
-                "no symbolizer was found, so there are no names and lines: install \
-                 llvm-symbolizer in PATH, or name one in SPLICEFUZZ_SYMBOLIZER"
-                    .to_owned(),
-            );
-        }
-        for (index, reason) in self.unnamed.iter().take(NAMED) {
-            let path = self
-                .modules
-                .get(*index)
-                .map_or(b"".as_slice(), Vec::as_slice);
-            found.push(format!(
-                "there are no names for {}: {reason}",
-                Escaped::truncated(path, SHOWN)
-            ));
-        }
-        let more = self.unnamed.len().saturating_sub(NAMED);
-        if more > 0 {
-            found.push(format!("there are no names for {more} more modules"));
-        }
+        found.extend(about_names(&self.symbolizer, &self.modules, &self.unnamed));
         if !self.cleanup_complete {
             found.push(repro::LEFT_BEHIND.to_owned());
         }
@@ -181,6 +164,77 @@ impl ShowmapReport {
 /// symbolizer reads the debug information of the target, and is not confined
 /// either.
 pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
+    let Prepared {
+        mut executor,
+        input,
+        program,
+        table,
+        modules,
+        symbolizer,
+        mut lookup,
+        path,
+    } = prepare(options)?;
+    let Shown {
+        verdict,
+        reached,
+        unnamed,
+    } = splicefuzz_engine::showmap(
+        &mut executor,
+        &input,
+        &modules,
+        |position| locate(table.as_ref()?, position),
+        lookup.as_mut(),
+    )?;
+    // An executor with coverage always knows them.
+    let guards = executor.guards().unwrap_or(TargetGuards {
+        guards: 0,
+        late_guards: 0,
+        late_module: false,
+        unplaced: false,
+        has_log: false,
+    });
+    Ok(ShowmapReport {
+        input: path,
+        input_len: input.len(),
+        target: program,
+        verdict,
+        guards,
+        modules,
+        reached,
+        unnamed: explained(unnamed),
+        symbolizer,
+        cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+    })
+}
+
+/// @brief A target that has said where its code is, and has run nothing yet.
+struct Prepared {
+    /// @brief Runs it.
+    executor: ForkExec,
+    /// @brief The input.
+    input: Vec<u8>,
+    /// @brief The file with it.
+    path: PathBuf,
+    /// @brief The program.
+    program: PathBuf,
+    /// @brief Where its guards are.
+    table: Option<AddressTable>,
+    /// @brief The paths of its modules.
+    modules: Vec<Vec<u8>>,
+    /// @brief Who is asked for names.
+    symbolizer: Symbolizer,
+    /// @brief The same, ready to answer.
+    lookup: Option<LlvmSymbolizer>,
+}
+
+/// @brief Reads the input and asks the target about itself.
+///
+/// @param options What to run, and how.
+///
+/// @return The target.
+///
+/// @retval `Err(_)` The errors of [`showmap`].
+fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
     let (input, command) = repro::prepare(&options.run)?;
     let program = command.program.clone();
     let symbolizer = options.choose();
@@ -197,7 +251,7 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
     };
     let mut executor = ForkExec::new(command, settings)?;
     let table = executor.addresses()?;
-    let mut lookup = match &symbolizer {
+    let lookup = match &symbolizer {
         Symbolizer::Program(path) => Some(
             LlvmSymbolizer::new(path.clone(), SYMBOLIZER_BUDGET).map_err(|source| {
                 ExecError::System {
@@ -220,39 +274,64 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
             });
         paths.collect()
     });
-    let Shown {
-        verdict,
-        reached,
-        unnamed,
-    } = splicefuzz_engine::showmap(
-        &mut executor,
-        &input,
-        &modules,
-        |position| locate(table.as_ref()?, position),
-        lookup.as_mut(),
-    )?;
-    // An executor with coverage always knows them.
-    let guards = executor.guards().unwrap_or(TargetGuards {
-        guards: 0,
-        late_guards: 0,
-        late_module: false,
-        unplaced: false,
-    });
-    Ok(ShowmapReport {
-        input: options.run.input,
-        input_len: input.len(),
-        target: program,
-        verdict,
-        guards,
+    Ok(Prepared {
+        executor,
+        input,
+        path: options.run.input,
+        program,
+        table,
         modules,
-        reached,
-        unnamed: unnamed
-            .into_iter()
-            .map(|(module, error)| (module, reasons(&error)))
-            .collect(),
         symbolizer,
-        cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+        lookup,
     })
+}
+
+/// @brief Explains why some places have no names.
+///
+/// @param symbolizer Who was asked.
+///
+/// @param modules The paths of the modules.
+///
+/// @param unnamed The modules without names, and why.
+///
+/// @return One sentence for each problem, in printable ASCII.
+fn about_names(
+    symbolizer: &Symbolizer,
+    modules: &[Vec<u8>],
+    unnamed: &[(usize, String)],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    if *symbolizer == Symbolizer::NotFound {
+        found.push(
+            "no symbolizer was found, so there are no names and lines: install \
+             llvm-symbolizer in PATH, or name one in SPLICEFUZZ_SYMBOLIZER"
+                .to_owned(),
+        );
+    }
+    for (index, reason) in unnamed.iter().take(NAMED) {
+        let path = modules.get(*index).map_or(b"".as_slice(), Vec::as_slice);
+        found.push(format!(
+            "there are no names for {}: {reason}",
+            Escaped::truncated(path, SHOWN)
+        ));
+    }
+    let more = unnamed.len().saturating_sub(NAMED);
+    if more > 0 {
+        found.push(format!("there are no names for {more} more modules"));
+    }
+    found
+}
+
+/// @brief Turns the errors of a symbolizer into sentences.
+///
+/// @param unnamed The modules without names, and why.
+///
+/// @return The same, in printable ASCII.
+fn explained<E: std::error::Error>(unnamed: Vec<(usize, E)>) -> Vec<(usize, String)> {
+    unnamed
+        .into_iter()
+        .map(|(module, error)| (module, reasons(&error)))
+        .collect()
 }
 
 /// @brief Finds a position in the table of addresses.

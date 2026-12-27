@@ -12,6 +12,8 @@
 //! The names of the fields are part of the interface. Text that the target or
 //! the user chose is always a value, escaped, and never a name.
 
+use std::path::Path;
+
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::{Place, Reached};
 use splicefuzz_monitor::json::Ending;
@@ -52,7 +54,7 @@ struct Document {
 
 /// @brief The input.
 #[derive(Serialize)]
-struct Input {
+pub(super) struct Input {
     /// @brief The file.
     path: String,
     /// @brief Its size in bytes.
@@ -61,7 +63,7 @@ struct Input {
 
 /// @brief Who was asked for names.
 #[derive(Serialize)]
-struct Asked {
+pub(super) struct Asked {
     /// @brief `program`, `not_found` or `disabled`.
     status: &'static str,
     /// @brief Path of the program.
@@ -89,6 +91,38 @@ struct Edge {
     line: Option<u32>,
     /// @brief The column.
     column: Option<u32>,
+}
+
+impl Input {
+    /// @brief Describes an input.
+    ///
+    /// @param path The file.
+    ///
+    /// @param size Its size in bytes.
+    ///
+    /// @return Its serialized form.
+    pub(super) fn new(path: &Path, size: usize) -> Self {
+        Self {
+            path: escaped_path(path),
+            size,
+        }
+    }
+}
+
+impl From<&Symbolizer> for Asked {
+    /// @brief Describes who was asked for names.
+    ///
+    /// @param symbolizer Who.
+    ///
+    /// @return Its serialized form.
+    fn from(symbolizer: &Symbolizer) -> Self {
+        let (status, path) = match symbolizer {
+            Symbolizer::Program(path) => ("program", Some(escaped_path(path))),
+            Symbolizer::NotFound => ("not_found", None),
+            Symbolizer::Disabled => ("disabled", None),
+        };
+        Self { status, path }
+    }
 }
 
 impl ShowmapReport {
@@ -123,23 +157,15 @@ impl Serialize for ShowmapReport {
     ///
     /// @return The result of writing.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (status, path) = match &self.symbolizer {
-            Symbolizer::Program(path) => ("program", Some(escaped_path(path))),
-            Symbolizer::NotFound => ("not_found", None),
-            Symbolizer::Disabled => ("disabled", None),
-        };
         Document {
             schema: SCHEMA,
             verdict: self.verdict.into(),
             finding: self.verdict.is_finding(),
-            input: Input {
-                path: escaped_path(&self.input),
-                size: self.input_len,
-            },
+            input: Input::new(&self.input, self.input_len),
             target: escaped_path(&self.target),
             guards: self.guards.into(),
             cleanup_complete: self.cleanup_complete,
-            symbolizer: Asked { status, path },
+            symbolizer: (&self.symbolizer).into(),
             positions: self
                 .reached
                 .iter()

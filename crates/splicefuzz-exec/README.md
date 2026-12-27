@@ -25,6 +25,8 @@ fn main() -> Result<(), ExecError> {
 
 **Coverage.** By default the trace is empty and the target can be any program. With `CoverageMode::Guards` in `Settings::coverage`, the target has to be built with `splicefuzz cc`. `ForkExec::new` then starts it once, before any input, to ask how many edges it has: a target that does not answer, or has more than the maximum, is an `ExecError::Greeting` with the reason. After that, `run` fills the trace with one count for each edge, `ForkExec::guards` says what the target announced, and `ForkExec::addresses` asks it where its edges are. The counts come from memory that the target writes. They are copied when none of its processes is left, and can be false.
 
+**Comparisons.** A target that was built with `splicefuzz cc --cmp` can say what it compares. After `log_comparisons(true)`, each execution of any of the three executors has a `ComparisonLog`, which `comparisons` gives. For the two that keep the target alive, `SessionSettings::has_log` has to be on. The log comes from memory that the target writes, like the counts, and can be false too. The example `comparisons` measures what it costs.
+
 **Sessions.** `Session` talks to a target that stays alive. The target creates a child for each input, or, if it is a harness of libFuzzer with the driver of `splicefuzz cc`, one child that runs many. `Launched::start` starts the target, `greet` waits until it answers, and `forking` or `persistent` chooses what the children do. `run` then says what happened to an input, as far as the target says, or gives a `SessionError` that names what the target did wrong. After a timeout or such an error the target is dead, and the caller can start another session. The example `session` measures the three ways:
 
 ```text

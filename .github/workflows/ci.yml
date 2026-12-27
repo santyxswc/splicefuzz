@@ -228,6 +228,25 @@ jobs:
           test "$code" -eq 1
           grep -q '^verdict    crashed with SIGSEGV' map
           grep -q 'magic-bytes\.c:[0-9]' map
+      # The linker is the one of the distribution, and this clang replaces other
+      # calls than the newest one. The log needs a number, a call and a line.
+      - name: List the comparisons of an input
+        env:
+          SPLICEFUZZ_CLANG: clang-14
+          SPLICEFUZZ_SYMBOLIZER: /usr/bin/llvm-symbolizer-14
+        run: |
+          target/release/splicefuzz cc --cmp -- -std=gnu17 -O2 -Wall -Wextra -Werror \
+            -DALONE -pthread testing/programs/compare.c -o "$RUNNER_TEMP/oldest/compare"
+          cd "$RUNNER_TEMP/oldest"
+          printf b > bytes
+          printf n > numbers
+          "$GITHUB_WORKSPACE/target/release/splicefuzz" showmap --cmp bytes -- ./compare > log
+          cat log
+          grep -q '^text  *-  "Content-Length" "Host"$' log
+          grep -q '^memory  *5  "ab\\x00cd" "ab\\x00cX"$' log
+          grep -q 'compare\.c:[0-9]' log
+          "$GITHUB_WORKSPACE/target/release/splicefuzz" showmap --cmp numbers -- ./compare > log
+          grep -q '^integer  *4  constant 0x42434445 0x55667788$' log
       # Half of the word is in the seed, so that this takes a minute and not
       # several. The whole word is what the job of the roadblocks is for. The
       # edges can have other numbers than with another clang, and then a seed

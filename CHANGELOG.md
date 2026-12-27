@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+A target can say what it compares. **`fuzz` does not use the comparisons yet**: a campaign executes, keeps and saves the same as with 0.5.0.
+
+### Added
+
+- `splicefuzz cc --cmp`, or `SPLICEFUZZ_CMP=1` for `splicefuzz-cc`, builds a target that can record the operands of its comparisons: integers, the cases of each `switch`, and the arguments of `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. Without it, the compiler gets the same arguments as before. It makes a target slower, also when nobody asks ([how much](docs/performance.md#the-comparison-log)).
+- `splicefuzz showmap --cmp` lists the comparisons of one input, with both operands and the place in the source, as text or as JSON (`splicefuzz.comparisons/1`).
+- The protocol has a third region, [the comparison log](docs/protocol.md#the-comparison-log), and a flag with which a target says that it has it. The version is still 2, so targets of 0.5.0 work without being built again. 0.5.0 refuses a target that was built with `--cmp`.
+- [ADR 0013](docs/adr/0013-comparison-log.md) has the reasons and what is not recorded.
+
+The libraries:
+
+- `splicefuzz-core` has `comparison`; `splicefuzz-proto` has `decode_log`, with a fuzz target; and `splicefuzz-engine` has the use case `comparisons` and, in `Executor`, `log_comparisons` and `comparisons`, with defaults for an executor that has none. `SessionSettings` of `splicefuzz-exec` has a new field, `has_log`.
+- The contract of the executors has a point about the comparisons.
+
 ## [0.5.0] - 2026-12-27
 
 `splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and can make new entries shorter. It takes dictionaries, joins entries when the queue gives nothing new, and its random changes are mostly short. `splicefuzz cmin` reduces a corpus.

@@ -1,0 +1,293 @@
+{
+  "schema": "splicefuzz.bench.comparisons/1",
+  "machine": {
+    "date": "2026-12-27T20:17:21Z",
+    "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "logical_cpus": 16,
+    "cpus_used": [
+      0
+    ],
+    "threads_of_the_same_core": "0,8",
+    "governor": "powersave",
+    "kernel": "7.3.9-arch1-1",
+    "load_average": [
+      4.2,
+      5.38,
+      7.6
+    ],
+    "clang": "23.1.9",
+    "aflpp": "5.03c",
+    "load_average_after": [
+      4.71,
+      5.59,
+      7.21
+    ]
+  },
+  "executions_of_the_campaign": 100000,
+  "results": [
+    {
+      "library": "c-ares",
+      "inputs": 29,
+      "records": {
+        "median": 55,
+        "p90": 103,
+        "maximum": 215
+      },
+      "sites": {
+        "median": 15,
+        "p90": 18,
+        "maximum": 18
+      },
+      "comparisons": {
+        "median": 154,
+        "p90": 887,
+        "maximum": 6157
+      },
+      "repeated": {
+        "median": 104,
+        "p90": 804,
+        "maximum": 6142
+      },
+      "dropped": {
+        "full_site": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 274
+        },
+        "full_sites": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "full_log": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "unplaced": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "contended": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "malformed": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        }
+      },
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 2,
+        "maximum": 7
+      },
+      "records_of_a_switch": {
+        "median": 6,
+        "p90": 30,
+        "maximum": 64
+      }
+    },
+    {
+      "library": "md4c",
+      "inputs": 1027,
+      "records": {
+        "median": 528,
+        "p90": 875,
+        "maximum": 1599
+      },
+      "sites": {
+        "median": 148,
+        "p90": 199,
+        "maximum": 274
+      },
+      "comparisons": {
+        "median": 1729,
+        "p90": 17955,
+        "maximum": 431661
+      },
+      "repeated": {
+        "median": 992,
+        "p90": 11133,
+        "maximum": 345849
+      },
+      "dropped": {
+        "full_site": {
+          "median": 142,
+          "p90": 3784,
+          "maximum": 175670
+        },
+        "full_sites": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "full_log": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "unplaced": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "contended": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "malformed": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        }
+      },
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 4,
+        "maximum": 8
+      },
+      "records_of_a_switch": {
+        "median": 6,
+        "p90": 30,
+        "maximum": 64
+      }
+    },
+    {
+      "library": "oniguruma",
+      "inputs": 812,
+      "records": {
+        "median": 383.5,
+        "p90": 784,
+        "maximum": 1268
+      },
+      "sites": {
+        "median": 107.0,
+        "p90": 253,
+        "maximum": 331
+      },
+      "comparisons": {
+        "median": 2116.5,
+        "p90": 14355,
+        "maximum": 37105859
+      },
+      "repeated": {
+        "median": 954.0,
+        "p90": 8865,
+        "maximum": 34725369
+      },
+      "dropped": {
+        "full_site": {
+          "median": 371.0,
+          "p90": 4252,
+          "maximum": 2379597
+        },
+        "full_sites": {
+          "median": 0.0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "full_log": {
+          "median": 0.0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "unplaced": {
+          "median": 0.0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "contended": {
+          "median": 0.0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "malformed": {
+          "median": 0.0,
+          "p90": 0,
+          "maximum": 0
+        }
+      },
+      "records_of_a_place": {
+        "median": 1.0,
+        "p90": 3,
+        "maximum": 8
+      },
+      "records_of_a_switch": {
+        "median": 10,
+        "p90": 44,
+        "maximum": 64
+      }
+    },
+    {
+      "library": "libxml2",
+      "inputs": 819,
+      "records": {
+        "median": 806,
+        "p90": 1132,
+        "maximum": 1657
+      },
+      "sites": {
+        "median": 347,
+        "p90": 425,
+        "maximum": 495
+      },
+      "comparisons": {
+        "median": 2373,
+        "p90": 11840,
+        "maximum": 3416960
+      },
+      "repeated": {
+        "median": 1416,
+        "p90": 9454,
+        "maximum": 2704489
+      },
+      "dropped": {
+        "full_site": {
+          "median": 125,
+          "p90": 1695,
+          "maximum": 711448
+        },
+        "full_sites": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "full_log": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "unplaced": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "contended": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        },
+        "malformed": {
+          "median": 0,
+          "p90": 0,
+          "maximum": 0
+        }
+      },
+      "records_of_a_place": {
+        "median": 1,
+        "p90": 3,
+        "maximum": 8
+      },
+      "records_of_a_switch": {
+        "median": 5.0,
+        "p90": 27,
+        "maximum": 64
+      }
+    }
+  ]
+}

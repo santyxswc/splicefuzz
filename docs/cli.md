@@ -1,12 +1,12 @@
 # The command line
 
-There are eight commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches. `splicefuzz cmin` copies the few files of a corpus that reach what all of them do. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+There are eight commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches, or with `--cmp` what the target compares. `splicefuzz cmin` copies the few files of a corpus that reach what all of them do. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
 
 **A target has to be compiled with `splicefuzz cc`** for `fuzz`, `showmap` and `cmin`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
 
 ```text
-splicefuzz cc [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang...>
-splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
+splicefuzz cc [--asan] [--ubsan] [--driver] [--cmp] -- <ARGUMENTS OF clang...>
+splicefuzz c++ [--asan] [--ubsan] [--driver] [--cmp] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
@@ -18,8 +18,9 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--env NAME=VALUE]...
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
-splicefuzz showmap <INPUT> [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
-                   [--env NAME=VALUE]... [--no-symbolize] [--no-core]
+splicefuzz showmap <INPUT> [--cmp] [--max-edges 1048576] [--timeout 5s]
+                   [--max-len 1MiB] [--env NAME=VALUE]... [--no-symbolize]
+                   [--no-core]
                    [--format text|json]
                    -- <TARGET> [ARGUMENTS... @@]
 splicefuzz cmin -i <CORPUS> -o <REDUCED> [--timeout 5s] [--max-len 1MiB]
@@ -42,7 +43,7 @@ splicefuzz doctor [--format text|json]
 | 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
 | 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete |
 | 2 | The arguments, the input, the seeds or the output directory were refused |
-| 3 | The target is missing or cannot be executed. For `showmap` and `cmin`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 3 | The target is missing or cannot be executed. For `showmap` and `cmin`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
@@ -70,6 +71,7 @@ The program that comes out has the [runtime of splicefuzz](protocol.md) in it. W
 | `--asan` | Adds AddressSanitizer |
 | `--ubsan` | Adds UndefinedBehaviorSanitizer, and ends the program at the first error |
 | `--driver` | Links a `main` that calls `LLVMFuzzerTestOneInput` |
+| `--cmp` | Lets the target say [what it compares](#what-a-target-compares) |
 
 ### A harness for libFuzzer
 
@@ -94,6 +96,24 @@ A program that has a `main` and asks for the driver does not link, because it ha
 
 With such a program, `splicefuzz fuzz` runs many inputs in one process, one after the other, unless [`--executor`](#how-an-input-is-run) says something else. `repro` and `showmap` start a new process, as for any other target.
 
+### What a target compares
+
+With `--cmp` the target can also record the operands of its comparisons, if the fuzzer asks: integers, the cases of each `switch`, and the arguments of `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`.
+
+```sh
+splicefuzz cc --cmp -- -O2 -o parser parser.c
+splicefuzz showmap --cmp input -- ./parser
+```
+
+**`fuzz` does not use it yet.** It runs such a target like any other, never asks for its comparisons, and is slower with it. [`showmap --cmp`](#comparisons) shows them.
+
+- Give it to every file of the program and to its link. A library that was compiled with `--cmp` needs a program that was linked with it: the functions that it calls are there.
+- The six functions are always called, also where clang would have compared in place. So a program that uses them can have other edges than without `--cmp`.
+- What is compared inside a shared library is only recorded if that library was compiled with `--cmp`. The C library and the C++ library are not.
+- A target that was compiled with `--cmp` needs splicefuzz 0.6.0. An earlier one refuses it, and says that the target sets flags that it does not know.
+
+[The protocol](protocol.md#the-comparison-log) says what is recorded and what is left out.
+
 ### In a build system
 
 Under the name `splicefuzz-cc` or `splicefuzz-c++`, the program takes every argument as one of the compiler. So it can be what a build system has in `CC` and `CXX`:
@@ -116,7 +136,7 @@ Any other link with one of the two names works too.
 
 | Variable | Meaning |
 | --- | --- |
-| `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN`, `SPLICEFUZZ_DRIVER` | `1` is the same as `--asan`, `--ubsan` and `--driver`. `0`, empty or absent is off, and any other value is refused. They are only looked at under these two names |
+| `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN`, `SPLICEFUZZ_DRIVER`, `SPLICEFUZZ_CMP` | `1` is the same as `--asan`, `--ubsan`, `--driver` and `--cmp`. `0`, empty or absent is off, and any other value is refused. They are only looked at under these two names |
 | `SPLICEFUZZ_CLANG`, `SPLICEFUZZ_CLANGXX` | The compiler for C and for C++: a path, or a name that is looked up in `PATH`. Without them, `clang` and `clang++`. They also apply to `splicefuzz cc` and `splicefuzz c++` |
 
 The compiler is a program that you trust. It gets your environment, your terminal and no deadline.
@@ -131,6 +151,8 @@ It goes before your arguments, so where two options contradict each other, yours
 | Your arguments choose no level of debug information | `-gline-tables-only` |
 | `--asan` | `-fsanitize=address` |
 | `--ubsan` | `-fsanitize=undefined -fno-sanitize-recover=all` |
+| `--cmp` | `-fsanitize-coverage=trace-cmp`, and `-fno-builtin-` with the name of each of the six functions, so that they are called, and `-Wl,--wrap=` with each name, so that the calls go to the runtime |
+| `--cmp`, and the command links a program | One more file of the runtime, and `-Wl,--export-dynamic-symbol=__wrap_*`, for the libraries that are loaded with `dlopen` |
 | The command links a program | The runtime, and `-Wl,--export-dynamic-symbol=__sanitizer_cov_*`, so that a library that is loaded with `dlopen` finds it |
 | It links a program, and no sanitizer is on | `-fno-sanitize-link-runtime`. Without it, clang links the runtime of UndefinedBehaviorSanitizer because of the coverage. That runtime handles SIGSEGV, and a crash would look like an exit code |
 
@@ -153,7 +175,7 @@ The edges of a shared library are counted by the runtime of the program that loa
 
 | Code | Meaning |
 | --- | --- |
-| 2 | The arguments of `splicefuzz`, or `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN` or `SPLICEFUZZ_DRIVER`, were refused |
+| 2 | The arguments of `splicefuzz`, or `SPLICEFUZZ_ASAN`, `SPLICEFUZZ_UBSAN`, `SPLICEFUZZ_DRIVER` or `SPLICEFUZZ_CMP`, were refused |
 | 3 | There is no compiler, it cannot be executed, or it does not compile the runtime |
 | 4 | The private directory cannot be written |
 
@@ -164,8 +186,9 @@ Any other code, and also these after a message of the compiler, is the one of th
 - **An option inside a response file (`@file`) is not seen.** The file goes to the compiler as it is, and counts as an input. A `-c` or `-shared` in it has to be on the command line, or the runtime is linked where it should not be. The same holds for a `-fsanitize=`, or the link fails because the runtime of that sanitizer is missing; `-fsanitize-link-runtime` in your arguments also solves that.
 - Options in a configuration file of clang are not seen either.
 - A program that is linked with `ld` directly, and not through the compiler, has no runtime.
+- `--cmp` was not tested with link-time optimization (`-flto`). A linker that does not know `--wrap` cannot link such a program.
 - `-nostdlib` and a program without the C library do not work: the runtime needs it.
-- **The oldest supported clang is 14**, and the newest that is tested is 23, both on x86-64. All the tests run with clang 23. With clang 14, CI compiles one target, lists its edges and fuzzes it. The versions between them and other machines are not tested.
+- **The oldest supported clang is 14**, and the newest that is tested is 23, both on x86-64. All the tests run with clang 23. With clang 14, CI compiles one target, lists its edges and fuzzes it, and compiles another one with `--cmp` and lists its comparisons. The versions between them and other machines are not tested.
 
 ## `splicefuzz fuzz`
 
@@ -586,7 +609,7 @@ output     target/reduced
 
 ## `splicefuzz showmap`
 
-It runs a target once on an input, and lists the edges that the input reached. The target has to be compiled with `splicefuzz cc`.
+It runs a target once on an input, and lists the edges that the input reached, or with `--cmp` [what the target compared](#comparisons). The target has to be compiled with `splicefuzz cc`.
 
 `INPUT`, `TARGET`, `@@`, the standard input, the environment, the core dumps and what is printed are as in [`repro`](#splicefuzz-repro), and so are `--timeout`, `--max-len`, `--env`, `--no-core` and `--format`. `--max-edges` is as in [`fuzz`](#splicefuzz-fuzz). `--no-symbolize` leaves out the names.
 
@@ -665,6 +688,110 @@ The same run with `--format json`, with only the last position:
 - `symbolizer.status` is `program`, `not_found` or `disabled`. `path` is `null` without a program.
 - What is not known of a position is `null`. For position 0 that is everything except the count.
 - `function_start` says that the edge is the entry of a function.
+
+### Comparisons
+
+`--cmp` lists what the target compared instead of the edges that it reached. The target has to be compiled with [`splicefuzz cc --cmp`](#what-a-target-compares). Everything else is as above: the input, the names, the other options and the exit codes.
+
+```sh
+./dev.sh cargo run --quiet --package splicefuzz-cli -- cc --cmp -- \
+    -O2 -o target/roadblock/magic-bytes targets/roadblocks/magic-bytes.c
+./dev.sh cargo run --quiet --package splicefuzz-cli -- showmap --cmp target/roadblock/word \
+    -- target/roadblock/magic-bytes
+```
+
+```text
+verdict    completed with exit code 0
+input      target/roadblock/word (4 bytes)
+target     /work/target/roadblock/magic-bytes
+compared   4 at 4 places, and 0 again
+dropped    0
+kind        size  operands, place
+integer        8  constant 0x0 0x4
+                  /work/target/roadblock/magic-bytes+0x2300 main /work/targets/roadblocks/magic-bytes.c:46:47
+integer        1  constant 0x42 0x42
+                  /work/target/roadblock/magic-bytes+0x2319 main /work/targets/roadblocks/magic-bytes.c:50:17
+integer        1  constant 0x4f 0x4f
+                  /work/target/roadblock/magic-bytes+0x233c main /work/targets/roadblocks/magic-bytes.c:54:17
+integer        1  constant 0x4f 0x58
+                  /work/target/roadblock/magic-bytes+0x235f main /work/targets/roadblocks/magic-bytes.c:58:17
+```
+
+The last one is why this input goes no further: the program wants `0x4f`, which is `O`, and got an `X`.
+
+- **Each comparison has two lines**: its kind, its size and its two operands, and then its place. They are in the order in which each one came for the first time. An equal one at the same place is only counted, after `again`.
+- **The kinds** are `integer`; `case`, one for each case of a `switch`; `memory`, for `memcmp` and `bcmp`; `text`, for `strcmp` and `strncmp`; and `text-case`, for the two that ignore upper and lower case.
+- **The size** is the bytes of the numbers or of the memory, or the limit of `strncmp`. `-` is no limit.
+- Numbers are in hexadecimal. `constant` says that the compiler knew the first one. Memory and strings are in quotes, with their bytes escaped. They have at most 32 bytes, and `..` follows one that is longer.
+- `dropped` is how many comparisons are missing, because [there is a maximum](protocol.md#what-is-not-recorded) for each place and for all, or because they are in a library that was loaded later. The JSON has a number for each reason.
+- What the program compares before it reads its input is not in the list.
+- **The same input gives the same output**, if the target has one thread and one process and depends only on its input. A pointer that the program compares as a number is another one in each run. UndefinedBehaviorSanitizer adds comparisons of that kind.
+- The target can write anything in its log. If the log makes no sense, there is a warning, and the list has what could be read or nothing.
+
+As JSON, with only the last comparison:
+
+```json
+{
+  "schema": "splicefuzz.comparisons/1",
+  "verdict": {
+    "kind": "completed",
+    "exit_code": 0
+  },
+  "finding": false,
+  "input": {
+    "path": "target/roadblock/word",
+    "size": 4
+  },
+  "target": "/work/target/roadblock/magic-bytes",
+  "cleanup_complete": true,
+  "symbolizer": {
+    "status": "program",
+    "path": "/usr/lib/llvm-23/bin/llvm-symbolizer"
+  },
+  "refused": null,
+  "sites": 4,
+  "repeated": 0,
+  "dropped": {
+    "full_site": 0,
+    "full_sites": 0,
+    "full_log": 0,
+    "unplaced": 0,
+    "contended": 0,
+    "malformed": 0
+  },
+  "comparisons": [
+    {
+      "kind": "integer",
+      "size": 1,
+      "first_is_constant": true,
+      "ignores_case": false,
+      "first": {
+        "bytes": "O",
+        "number": "0x4f",
+        "cut": false
+      },
+      "second": {
+        "bytes": "X",
+        "number": "0x58",
+        "cut": false
+      },
+      "module": "/work/target/roadblock/magic-bytes",
+      "offset": "0x235f",
+      "function": "main",
+      "file": "/work/targets/roadblocks/magic-bytes.c",
+      "line": 58,
+      "column": 17
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `kind` is `integer`, `case`, `memory` or `text`. `text` with `ignores_case` is `text-case` above. `size` is `null` for strings without a limit.
+- `bytes` are escaped, and those of a number are in the order of the memory. `number` is `null` for memory and strings. `cut` says that the operand was longer.
+- `dropped` has the reasons: the place had enough, there were too many places, the log was full, the code was loaded after the start, another comparison was being recorded, or the record made no sense.
+- `refused` says why the log could not be used, and is `null` if it could. If it is not `null`, the list is empty.
+- `module` is `null` if the target named one that it does not have.
 
 ## `splicefuzz repro`
 

@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use splicefuzz_contract::{Breach, Point, TOLERANCE, check};
 use splicefuzz_core::Verdict;
+use splicefuzz_core::comparison::{Comparison, Comparisons, Kind, Operand, Site, Width};
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_engine::{Clock as _, Execution, Executor};
+use splicefuzz_engine::{Clock as _, ComparisonLog, Execution, Executor};
 use splicefuzz_synthetic::{Injected, ManualClock, SyntheticTarget};
 
 use crate::support::{LIMITS, Synthetic};
@@ -584,4 +585,161 @@ impl Executor for AfterHang {
     fn diagnostics(&self) -> &[u8] {
         self.target.diagnostics()
     }
+}
+
+/// @brief An executor that is right except for its comparisons.
+struct WrongLog<F> {
+    /// @brief The right one.
+    target: SyntheticTarget,
+    /// @brief Whether the comparisons are wanted.
+    wanted: bool,
+    /// @brief What it tells.
+    log: ComparisonLog,
+    /// @brief Gives what is told, from whether that was asked for, the comparisons of
+    /// this execution, and what was told before.
+    tell: F,
+}
+
+impl<F: FnMut(bool, Comparisons, &ComparisonLog) -> ComparisonLog> Executor for WrongLog<F> {
+    type Error = Injected;
+
+    /// @brief Gives what the target says.
+    ///
+    /// @return The number of positions.
+    fn map_len(&self) -> usize {
+        self.target.map_len()
+    }
+
+    /// @brief Runs the target. It compares each of its first bytes with a constant.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace Receives the counts.
+    ///
+    /// @return What the target says.
+    ///
+    /// @retval `Err(_)` It could not be started.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Injected> {
+        let execution = self.target.run(input, trace)?;
+        let list = input.iter().take(3).map(|byte| Comparison {
+            site: Site {
+                module: 0,
+                offset: 16,
+            },
+            kind: Kind::Integer {
+                width: Width::One,
+                is_first_constant: true,
+            },
+            first: Operand::new(b"E", false).unwrap(),
+            second: Operand::new(&[*byte], false).unwrap(),
+        });
+        let own = Comparisons {
+            list: list.collect(),
+            ..Comparisons::default()
+        };
+        self.log = (self.tell)(self.wanted, own, &self.log);
+        Ok(execution)
+    }
+
+    /// @brief Gives the diagnostics of the target.
+    ///
+    /// @return The bytes.
+    fn diagnostics(&self) -> &[u8] {
+        self.target.diagnostics()
+    }
+
+    /// @brief Keeps what is wanted.
+    ///
+    /// @param wanted Whether the comparisons are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.wanted = wanted;
+    }
+
+    /// @brief Gives what the function said.
+    ///
+    /// @return The comparisons.
+    fn comparisons(&self) -> &ComparisonLog {
+        &self.log
+    }
+}
+
+/// @brief Runs the battery on an executor with wrong comparisons.
+///
+/// @param tell Makes the function that gives them, for each executor.
+///
+/// @return The name of each case that failed, and why.
+fn log_failures<F>(tell: impl Fn() -> F) -> Vec<(String, Breach)>
+where
+    F: FnMut(bool, Comparisons, &ComparisonLog) -> ComparisonLog,
+{
+    let report = check(&Synthetic::new(|target, _: &_| WrongLog {
+        target,
+        wanted: false,
+        log: ComparisonLog::NotAsked,
+        tell: tell(),
+    }));
+    println!("{report}");
+    assert!(!report.skipped().contains(&"repeats the comparisons"));
+    let broken = report.broken().into_iter();
+    broken
+        .map(|(point, name, breach)| {
+            assert_eq!(point, Point::Comparisons);
+            (name.to_owned(), breach.clone())
+        })
+        .collect()
+}
+
+/// @brief Tells the right comparisons.
+///
+/// @param wanted Whether they were asked for.
+///
+/// @param own The comparisons.
+///
+/// @return What a right executor says.
+fn told(wanted: bool, own: Comparisons) -> ComparisonLog {
+    if wanted {
+        ComparisonLog::Read(own)
+    } else {
+        ComparisonLog::NotAsked
+    }
+}
+
+#[test]
+fn right_comparisons_break_nothing() {
+    assert_eq!(log_failures(|| |wanted, own, _: &_| told(wanted, own)), []);
+}
+
+#[test]
+fn comparisons_that_nobody_asked_for() {
+    let failures = log_failures(|| |_, own, _: &_| told(true, own));
+    let name = "tells comparisons only if it is asked".to_owned();
+    assert_eq!(failures, [(name, Breach::Unasked)]);
+}
+
+#[test]
+fn comparisons_that_are_kept_from_the_run_before() {
+    let failures = log_failures(|| {
+        |wanted, own: Comparisons, last: &ComparisonLog| {
+            let mut kept = match last {
+                ComparisonLog::Read(last) => last.clone(),
+                _ => Comparisons::default(),
+            };
+            kept.list.extend(own.list);
+            told(wanted, kept)
+        }
+    });
+    let names: Vec<&str> = failures.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["forgets the comparisons", "repeats the comparisons"]
+    );
+    let differ = |(_, breach): &_| matches!(breach, Breach::ComparisonsDiffer { .. });
+    assert!(failures.iter().all(differ), "{failures:?}");
+}
+
+#[test]
+fn comparisons_that_are_promised_and_never_given() {
+    let failures = log_failures(|| |wanted, _, _: &_| told(wanted, Comparisons::default()));
+    let breaches: Vec<_> = failures.into_iter().map(|(_, breach)| breach).collect();
+    assert_eq!(breaches, [Breach::NothingCompared, Breach::NothingCompared]);
 }

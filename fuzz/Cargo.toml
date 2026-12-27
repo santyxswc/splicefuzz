@@ -1,6 +1,6 @@
 # Fuzz targets of the parsers that read hostile input, of the operations that
-# such input asks for, of the map of the coverage that a target writes, and
-# of the set of favored entries. A workspace of its own, because it needs the nightly toolchain and links
+# such input asks for, of the map of the coverage and the comparison log that a
+# target writes, and of the set of favored entries. A workspace of its own, because it needs the nightly toolchain and links
 # libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
@@ -30,6 +30,13 @@ bench = false
 [[bin]]
 name = "channel"
 path = "fuzz_targets/channel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comparison_log"
+path = "fuzz_targets/comparison_log.rs"
 test = false
 doc = false
 bench = false

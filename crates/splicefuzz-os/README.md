@@ -4,7 +4,7 @@ What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any
 
 * `memfd`: an input that the target can read and not change, one that is written again for each execution, and a file of limited size that receives its standard error.
 * `spawn`: starting a target, waiting for it with a deadline, and ending what it left behind.
-* `shared`: memory that the target writes, which is copied out and never seen as a slice, and memory for its input, which only this process can write.
+* `shared`: memory that the target writes, which is copied out and never seen as a slice, and in which this process can leave a word, and memory for its input, which only this process can write.
 * `channel`: messages of a fixed size to a target and back. Reading has a deadline, and writing does not wait.
 * `tool`: running a program that the user trusts, such as a compiler, until it ends or the user stops it.
 * `probe`: what the kernel and the host offer.

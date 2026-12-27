@@ -51,6 +51,10 @@ pub enum Point {
     /// @brief The same input gives the same trace, if the target is
     /// deterministic.
     TraceSame,
+    /// @brief The comparisons are those of the last execution, if they were asked
+    /// for before it. Asking for them changes nothing else, and the same input
+    /// gives the same ones, if the target is deterministic.
+    Comparisons,
 }
 
 impl fmt::Display for Point {
@@ -71,6 +75,7 @@ impl fmt::Display for Point {
             Self::TraceLength => "trace length",
             Self::TraceOwn => "trace own",
             Self::TraceSame => "trace same",
+            Self::Comparisons => "comparisons",
         })
     }
 }
@@ -130,6 +135,18 @@ pub enum Breach {
         /// @brief The first position with another count.
         position: usize,
     },
+    /// @brief It gave comparisons that nobody had asked for, or before the first
+    /// execution.
+    Unasked,
+    /// @brief The target tells what it compares, and here it told nothing.
+    NothingCompared,
+    /// @brief The comparisons are not equal to those that they had to be equal to.
+    ComparisonsDiffer {
+        /// @brief How many there had to be.
+        expected: usize,
+        /// @brief How many there were.
+        found: usize,
+    },
 }
 
 impl fmt::Display for Breach {
@@ -179,6 +196,12 @@ impl fmt::Display for Breach {
             Self::TraceDiffers { position } => {
                 write!(f, "the trace had another count at position {position}")
             }
+            Self::Unasked => f.write_str("it told comparisons that nobody had asked for"),
+            Self::NothingCompared => f.write_str("it told no comparisons"),
+            Self::ComparisonsDiffer { expected, found } => write!(
+                f,
+                "it told {found} comparisons, which are not the {expected} expected"
+            ),
         }
     }
 }

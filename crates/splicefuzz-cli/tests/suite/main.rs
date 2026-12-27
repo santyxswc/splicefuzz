@@ -19,6 +19,7 @@
 mod campaign;
 mod cc;
 mod cmin;
+mod comparisons;
 mod dictionary;
 mod doctor;
 mod endings;

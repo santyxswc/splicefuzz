@@ -118,6 +118,32 @@ This is the session of 0.4.0, and the one of 0.5.0 differs in what [the goal](#t
 
 Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 20) gave about 4 800 with the forkserver and 133 000 in persistent mode on a trivial target on this same machine. The version, the compiler and the load are others.
 
+## The comparison log
+
+A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares. `fuzz` does not ask for it yet, so these numbers are of the executors alone, without a campaign: each one gives the target the same inputs again and again, for 20 seconds. Each cell is the median of three passes in turns, in executions per second. `return` and `parse` run their seed. libxml2 runs the 841 inputs of the queue of a campaign, with AddressSanitizer.
+
+| Target | Executor | Without `--cmp` | With it, never asked | Asked every time |
+| --- | --- | --- | --- | --- |
+| `return` | `forkserver` | 3 790 | 3 710 | 3 250 |
+| `return` | `persistent` | 87 700 | 88 600 | 19 900 |
+| `parse` | `forkserver` | 3 820 | 4 010 | 3 010 |
+| `parse` | `persistent` | 89 200 | 88 500 | 19 300 |
+| libxml2 | `forkserver` | 232 | 214 | 171 |
+| libxml2 | `persistent` | 7 580 | 7 040 | 1 520 |
+
+- **Without `--cmp` nothing changed.** The program that comes out for `return` and for `parse` is byte by byte the one of 0.5.0. Campaigns of both versions, in three turns of 20 seconds, are as fast within what the passes differ: 3 920 and 3 580 with the forkserver on `return`, 77 700 and 74 000 in persistent mode, and on `parse` 3 680 and 3 780, and 64 400 and 66 900, with the number of 0.5.0 first.
+- **With it and never asked**, the two small targets are not measurably slower: they compare little. libxml2 lost 7 % and 8 %, which is about as much as its passes differ. The six functions are called there where clang would have compared in place, and each comparison of integers is a call.
+- **Asked every time**, an input costs about 40 µs more, also if it compares nothing. That is the log: 384 KiB that the fuzzer clears, copies and reads. For the small targets it is most of the time in persistent mode. In libxml2 an input costs 0.5 ms more or longer, and most of that is in the target, which looks at each of its comparisons to see whether it is there already. A campaign should ask for a few inputs and not for all.
+- **The machine was busy.** The load average before the passes was between 5.0 and 33.1, on 16 threads, and the passes of a row differ by up to 56 %. The slowest pass of most rows is one with a high load. The median leaves it out.
+
+Each pass, with the load before it, is in [`2026-12-27-comparisons.json`](../bench/speed/results/2026-12-27-comparisons.json):
+
+```sh
+./dev.sh bench bench/speed/comparisons.py speed --cpu 6 --output bench/speed/results/2026-12-27-comparisons.json
+```
+
+How many comparisons an input makes, and how many the log keeps, is in [ADR 0013](adr/0013-comparison-log.md#the-bounds).
+
 ## What the numbers say
 
 - With a forkserver an execution takes about 220 µs, and almost all of it is making a process and ending it. That is the same for both fuzzers, and why they are close. The work of `parse` does not show.

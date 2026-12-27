@@ -207,6 +207,58 @@ fn the_sanitizers_are_options_or_variables() {
     place.is_clean();
 }
 
+#[test]
+fn the_comparison_log_is_an_option_or_a_variable() {
+    let place = Place::new("cc-comparisons");
+    place.write("hello.c", HELLO);
+    let has_log = |name: &str| {
+        let program = fs::read(place.0.join(name)).unwrap();
+        let variable = b"SPLICEFUZZ_LOG_FD\0";
+        program.windows(variable.len()).any(|word| word == variable)
+    };
+    let cc = place.link("splicefuzz-cc");
+    let cxx = place.link("splicefuzz-c++");
+    for (name, program, variable, words, expected) in [
+        ("option", binary(), "", &["cc", "--cmp", "--"][..], true),
+        ("neither", binary(), "1", &["cc", "--"], false),
+        ("variable", cc.clone(), "1", &[], true),
+        ("off", cc.clone(), "0", &[], false),
+        ("cxx", cxx, "1", &["-x", "c++"], true),
+        (
+            "sanitized",
+            binary(),
+            "",
+            &["cc", "--cmp", "--asan", "--ubsan", "--"],
+            true,
+        ),
+    ] {
+        let output = place
+            .command(&program)
+            .env("SPLICEFUZZ_CMP", variable)
+            .args(words)
+            .args(["hello.c", "-o", name])
+            .output()
+            .unwrap();
+        assert_eq!(stdout(&output, 0), "", "{name}");
+        assert_eq!(has_log(name), expected, "{name}");
+        assert!(
+            output_of(&place.0.join(name)).ends_with("hello\n"),
+            "{name}"
+        );
+    }
+    let output = place
+        .command(&cc)
+        .env("SPLICEFUZZ_CMP", "yes")
+        .arg("hello.c")
+        .output()
+        .unwrap();
+    assert_eq!(
+        complaint(&output, 2),
+        "splicefuzz: SPLICEFUZZ_CMP is yes, and it can be 1 or 0"
+    );
+    place.is_clean();
+}
+
 /// @brief A harness that says what it got.
 const HARNESS: &str = "\
 #include <stddef.h>

@@ -9,6 +9,7 @@
 
 //! @brief Tests of the public interface of the crate.
 
+mod comparison;
 mod coverage;
 mod dictionary;
 mod generate;

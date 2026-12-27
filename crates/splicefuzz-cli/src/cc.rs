@@ -35,6 +35,9 @@ const UBSAN: &str = "SPLICEFUZZ_UBSAN";
 /// @brief The variable that links the `main` of a harness.
 const DRIVER: &str = "SPLICEFUZZ_DRIVER";
 
+/// @brief The variable that adds the comparison log.
+const CMP: &str = "SPLICEFUZZ_CMP";
+
 /// @brief Tells whether this program was started as a compiler.
 ///
 /// @param program The name it was started with, which can be a path.
@@ -62,6 +65,7 @@ pub fn run(language: Language, arguments: CcArguments) -> ExitCode {
             asan: arguments.asan,
             ubsan: arguments.ubsan,
             driver: arguments.driver,
+            cmp: arguments.cmp,
             ..CcOptions::new(language, arguments.arguments)
         },
     )
@@ -80,6 +84,7 @@ pub fn run_as_compiler(language: Language, arguments: Vec<OsString>) -> ExitCode
             asan: switch(ASAN)?,
             ubsan: switch(UBSAN)?,
             driver: switch(DRIVER)?,
+            cmp: switch(CMP)?,
             ..CcOptions::new(language, arguments)
         })
     };

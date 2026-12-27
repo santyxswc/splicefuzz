@@ -56,6 +56,30 @@ pub const DRIVER: File = File {
     text: include_str!("../runtime/splicefuzz-driver.c"),
 };
 
+/// @brief The source with the comparison log. It is linked only if it is asked for,
+/// and then every source is compiled with [`LOG_OPTION`] and the program is linked
+/// with the functions of [`WRAPPED`] sent to it.
+pub const LOG: File = File {
+    name: "splicefuzz-log.c",
+    text: include_str!("../runtime/splicefuzz-log.c"),
+};
+
+/// @brief What tells the other sources that the comparison log is linked too.
+/// Without it they are compiled to the same code as if there were none.
+pub const LOG_OPTION: &str = "-DSPLICEFUZZ_WITH_LOG";
+
+/// @brief The functions of the C library whose calls the comparison log sees. The
+/// option `--wrap` of the linker sends the calls to `X` to `__wrap_X`, which is in
+/// [`LOG`].
+pub const WRAPPED: [&str; 6] = [
+    "memcmp",
+    "bcmp",
+    "strcmp",
+    "strncmp",
+    "strcasecmp",
+    "strncasecmp",
+];
+
 /// @brief What the compiler needs to build the code, besides the options that
 /// choose the machine.
 pub const OPTIONS: &[&str] = &["-x", "c", "-std=c11", "-O2", "-fPIC"];

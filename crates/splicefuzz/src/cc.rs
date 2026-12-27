@@ -59,6 +59,10 @@ impl Language {
 
 /// @brief What to compile, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is an option of its own, and they combine"
+)]
 pub struct CcOptions {
     /// @brief The compiler: a path, or a name that is looked up in `PATH`. It
     /// has to be clang.
@@ -71,13 +75,16 @@ pub struct CcOptions {
     /// `LLVMFuzzerTestOneInput`. `-fsanitize=fuzzer` in the arguments asks for
     /// it too.
     pub driver: bool,
+    /// @brief Whether the program can also tell what it compares, in the comparison
+    /// log. Every file of it has to be compiled with this, and also its link.
+    pub cmp: bool,
     /// @brief The arguments for the compiler.
     pub args: Vec<OsString>,
 }
 
 impl CcOptions {
-    /// @brief The compiler of a language, without sanitizers and without the
-    /// driver.
+    /// @brief The compiler of a language, without sanitizers, without the driver and
+    /// without the comparison log.
     ///
     /// @param language The language.
     ///
@@ -91,6 +98,7 @@ impl CcOptions {
             asan: false,
             ubsan: false,
             driver: false,
+            cmp: false,
             args,
         }
     }
@@ -131,12 +139,15 @@ pub fn cc(options: &CcOptions, stop: &dyn StopSignal) -> Result<u8, Error> {
     for header in runtime::HEADERS {
         scratch.write(header.name, header.text)?;
     }
+    // The forkserver is the last of the sources, and has to stay behind these.
+    let log = options.cmp.then_some(runtime::LOG);
     let driver = plan.driver().then_some(runtime::DRIVER);
     let mut objects = Vec::new();
-    for file in runtime::SOURCES.into_iter().chain(driver) {
+    let files = log.into_iter().chain(runtime::SOURCES).chain(driver);
+    for file in files {
         let source = scratch.write(file.name, file.text)?;
         let object = source.with_extension("o");
-        let arguments = plan::runtime_arguments(machine, &source, &object);
+        let arguments = plan::runtime_arguments(machine, options.cmp, &source, &object);
         let code = run(&compiler, arguments, stop)?;
         if code != 0 {
             // A stop is not a defect of the runtime.

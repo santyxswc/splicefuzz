@@ -12,5 +12,6 @@
 mod c_header;
 mod channel;
 mod greeting;
+mod log;
 mod support;
 mod table;

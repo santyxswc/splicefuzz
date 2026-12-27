@@ -139,16 +139,29 @@ impl Target {
         map: Option<&SharedRegion>,
         table: Option<&SharedRegion>,
     ) -> Started {
+        let regions: Vec<_> = [(MAP_VARIABLE, map), (TABLE_VARIABLE, table)]
+            .into_iter()
+            .filter_map(|(variable, region)| Some((variable, region?)))
+            .collect();
+        self.start_with(input, &regions)
+    }
+
+    /// @brief Starts it with any regions.
+    ///
+    /// @param input Its standard input.
+    ///
+    /// @param regions The variable of each region, and the region.
+    ///
+    /// @return The target, already running.
+    pub fn start_with(&self, input: &[u8], regions: &[(&str, &SharedRegion)]) -> Started {
         let stdout = CappedCapture::new(1 << 16).unwrap();
         let stderr = CappedCapture::new(1 << 16).unwrap();
         let mut env = self.env.clone();
         let mut inherit = Vec::new();
-        for (variable, region) in [(MAP_VARIABLE, map), (TABLE_VARIABLE, table)] {
-            if let Some(region) = region {
-                let descriptor = region.descriptor().unwrap();
-                env.push((variable.into(), descriptor.as_raw_fd().to_string().into()));
-                inherit.push(descriptor);
-            }
+        for (variable, region) in regions {
+            let descriptor = region.descriptor().unwrap();
+            env.push((variable.into(), descriptor.as_raw_fd().to_string().into()));
+            inherit.push(descriptor);
         }
         let launch = Launch {
             program: self.program.clone(),

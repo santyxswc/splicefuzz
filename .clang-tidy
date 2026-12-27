@@ -20,5 +20,6 @@ Checks: >
 WarningsAsErrors: "*"
 HeaderFilterRegex: "splicefuzz-.*"
 CheckOptions:
-  # What the C library asks a program to define, and what clang calls.
-  bugprone-reserved-identifier.AllowedIdentifiers: "_GNU_SOURCE;_FILE_OFFSET_BITS;__sanitizer_cov_.*"
+  # What the C library asks a program to define, what clang calls, and the names
+  # that the linker makes for --wrap.
+  bugprone-reserved-identifier.AllowedIdentifiers: "_GNU_SOURCE;_FILE_OFFSET_BITS;__sanitizer_cov_.*;__wrap_.*;__real_.*"

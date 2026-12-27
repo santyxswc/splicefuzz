@@ -7,8 +7,8 @@
  *          heap and no stdio, has no lock that anybody waits for, and without a
  *          fuzzer it changes nothing. docs/protocol.md describes what it
  *          writes, and docs/adr/0006 why it is C. It is never instrumented.
- *          The forkserver is in splicefuzz-server.c, and the main of a harness
- *          in splicefuzz-driver.c.
+ *          The forkserver is in splicefuzz-server.c, the main of a harness in
+ *          splicefuzz-driver.c, and the comparison log in splicefuzz-log.c.
  * @author Santiago Caicedo
  * @date 2026-12-26
  * @since 0.3.0
@@ -232,7 +232,12 @@ static void splicefuzz_attach(void) {
         state->entries = (size - least) / sizeof(struct splicefuzz_entry);
     }
     map->version = SPLICEFUZZ_VERSION;
+#ifdef SPLICEFUZZ_WITH_LOG
+    map->flags = SPLICEFUZZ_MAP_FLAG_LOG;
+    splicefuzz_open_log();
+#else
     map->flags = 0;
+#endif
     map->guards = 0;
     map->late_guards = 0;
     /* Whoever sees the magic number also sees the rest. */
@@ -410,17 +415,9 @@ void __sanitizer_cov_pcs_init(const uintptr_t *start, const uintptr_t *stop) {
 static int splicefuzz_describe(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size;
     struct splicefuzz_table_header *table = data;
-    uintptr_t start = UINTPTR_MAX;
+    uintptr_t start = 0;
     uintptr_t end = 0;
-    for (size_t i = 0; i < info->dlpi_phnum; i++) {
-        const ElfW(Phdr) *header = &info->dlpi_phdr[i];
-        if (header->p_type == PT_LOAD && header->p_memsz > 0) {
-            uintptr_t first = info->dlpi_addr + header->p_vaddr;
-            start = first < start ? first : start;
-            end = first + header->p_memsz > end ? first + header->p_memsz : end;
-        }
-    }
-    if (start >= end) {
+    if (!splicefuzz_extent(info, &start, &end)) {
         return 0;
     }
     if (table->modules == SPLICEFUZZ_MAX_MODULES) {

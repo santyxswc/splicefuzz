@@ -26,6 +26,22 @@ use super::CcOptions;
 /// @brief What instruments a compilation.
 pub const COVERAGE: &str = "-fsanitize-coverage=trace-pc-guard,pc-table";
 
+/// @brief What makes a compilation tell which numbers it compares. It is an
+/// addition to [`COVERAGE`].
+const COMPARISONS: &str = "-fsanitize-coverage=trace-cmp";
+
+/// @brief How the option starts that keeps the compiler from putting code of its
+/// own in the place of a function. The name of the function follows.
+const NO_BUILTIN: &str = "-fno-builtin-";
+
+/// @brief How the option starts that sends the calls to a function to the
+/// comparison log. The name of the function follows.
+const WRAP: &str = "-Wl,--wrap=";
+
+/// @brief What makes the program serve the calls of the libraries that it loads
+/// later, as [`EXPORT`] does.
+const EXPORT_WRAPPED: &str = "-Wl,--export-dynamic-symbol=__wrap_*";
+
 /// @brief What makes the program serve the libraries that it loads later: they
 /// look for these functions in it. The linker exports them by itself only for
 /// the libraries that it sees.
@@ -403,7 +419,7 @@ fn is_machine(word: &OsStr) -> bool {
 #[derive(Debug)]
 pub struct Plan<'a> {
     /// @brief What is added, without the runtime.
-    added: Vec<&'static str>,
+    added: Vec<OsString>,
     /// @brief The options of the machine, if the runtime is needed.
     runtime: Option<Vec<&'a OsStr>>,
     /// @brief Whether the driver is needed too.
@@ -438,6 +454,9 @@ impl<'a> Plan<'a> {
         }
         let request = Request::read(args);
         let mut added = vec![COVERAGE, "-fno-omit-frame-pointer"];
+        if options.cmp {
+            added.push(COMPARISONS);
+        }
         if !request.has_debug_level {
             added.push("-gline-tables-only");
         }
@@ -453,6 +472,17 @@ impl<'a> Plan<'a> {
             added.push(EXPORT);
             if !(options.asan || options.ubsan || request.has_sanitizer) {
                 added.push(NO_SANITIZER);
+            }
+            if options.cmp {
+                added.push(EXPORT_WRAPPED);
+            }
+        }
+        let mut added: Vec<OsString> = added.into_iter().map(OsString::from).collect();
+        if options.cmp {
+            // Also for a library, whose calls the program serves.
+            for start in [NO_BUILTIN, WRAP] {
+                let names = runtime::WRAPPED.into_iter();
+                added.extend(names.map(|name| format!("{start}{name}").into()));
             }
         }
         Self {
@@ -504,7 +534,7 @@ impl<'a> Plan<'a> {
             .args
             .split_at_checked(self.options)
             .unwrap_or((&self.args, &[]));
-        let mut arguments = quiet(self.added.iter().map(OsString::from).collect());
+        let mut arguments = quiet(self.added.clone());
         arguments.extend_from_slice(options);
         arguments.extend(quiet(
             objects
@@ -521,14 +551,24 @@ impl<'a> Plan<'a> {
 ///
 /// @param machine The options of the user that choose the machine.
 ///
+/// @param cmp Whether the comparison log is linked too.
+///
 /// @param source The source.
 ///
 /// @param object Where the result goes.
 ///
 /// @return The arguments, without the name of the compiler.
-pub fn runtime_arguments(machine: &[&OsStr], source: &Path, object: &Path) -> Vec<OsString> {
+pub fn runtime_arguments(
+    machine: &[&OsStr],
+    cmp: bool,
+    source: &Path,
+    object: &Path,
+) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = machine.iter().map(OsString::from).collect();
     arguments.extend(runtime::OPTIONS.iter().map(OsString::from));
+    if cmp {
+        arguments.push(runtime::LOG_OPTION.into());
+    }
     // A configuration file of the user can turn a sanitizer on.
     arguments.extend(["-fno-sanitize=all", "-c", "-o"].map(OsString::from));
     arguments.push(object.into());

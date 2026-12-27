@@ -110,31 +110,55 @@ pub fn showmap<E: Executor, S: Symbolizer>(
             place: locate(position),
         })
         .collect();
-    let mut unnamed = Vec::new();
-    if let Some(symbolizer) = symbolizer {
-        for (index, module) in modules.iter().enumerate() {
-            let mut places: Vec<&mut Place> = reached
-                .iter_mut()
-                .filter_map(|reached| reached.place.as_mut())
-                .filter(|place| place.module == index)
-                .collect();
-            if places.is_empty() {
-                continue;
-            }
-            let offsets: Vec<u64> = places.iter().map(|place| place.offset).collect();
-            match symbolizer.symbolize(module, &offsets) {
-                Ok(symbols) => {
-                    for (place, symbol) in places.iter_mut().zip(symbols) {
-                        place.symbol = Some(symbol);
-                    }
-                }
-                Err(error) => unnamed.push((index, error)),
-            }
-        }
-    }
+    let mut places: Vec<&mut Place> = reached
+        .iter_mut()
+        .filter_map(|reached| reached.place.as_mut())
+        .collect();
+    let unnamed = name_places(&mut places, modules, symbolizer);
     Ok(Shown {
         verdict,
         reached,
         unnamed,
     })
+}
+
+/// @brief Asks for the names of some places.
+///
+/// @param places The places. Each one gets its symbol, if there is one.
+///
+/// @param modules The paths of their programs and libraries.
+///
+/// @param symbolizer Gives the names, if they are wanted. It is asked once for
+/// each module with a place.
+///
+/// @return The modules without names, and why.
+pub(crate) fn name_places<S: Symbolizer>(
+    places: &mut [&mut Place],
+    modules: &[Vec<u8>],
+    symbolizer: Option<&mut S>,
+) -> Vec<(usize, S::Error)> {
+    let mut unnamed = Vec::new();
+    let Some(symbolizer) = symbolizer else {
+        return unnamed;
+    };
+    for (index, module) in modules.iter().enumerate() {
+        let mut places: Vec<&mut Place> = places
+            .iter_mut()
+            .map(|place| &mut **place)
+            .filter(|place| place.module == index)
+            .collect();
+        if places.is_empty() {
+            continue;
+        }
+        let offsets: Vec<u64> = places.iter().map(|place| place.offset).collect();
+        match symbolizer.symbolize(module, &offsets) {
+            Ok(symbols) => {
+                for (place, symbol) in places.iter_mut().zip(symbols) {
+                    place.symbol = Some(symbol);
+                }
+            }
+            Err(error) => unnamed.push((index, error)),
+        }
+    }
+    unnamed
 }

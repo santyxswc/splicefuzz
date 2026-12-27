@@ -94,6 +94,7 @@ fn different_inputs_reach_different_positions() {
             late_guards: 0,
             late_module: false,
             unplaced: false,
+            has_log: false,
         }
     );
     // The greeting is not an execution.

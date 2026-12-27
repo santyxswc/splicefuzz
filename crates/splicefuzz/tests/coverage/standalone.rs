@@ -10,8 +10,9 @@
 //! @brief Without a fuzzer, an instrumented program is like any other.
 
 use splicefuzz_os::spawn::Exit;
+use splicefuzz_proto::layout::LOG_LEN;
 
-use crate::support::target;
+use crate::support::{target, tool};
 
 #[test]
 fn it_does_the_same_as_the_plain_one() {
@@ -130,4 +131,85 @@ fn a_pipe_that_cannot_be_used_is_ignored_with_a_reason() {
             format!("splicefuzz: ignoring {variable}: {reason}\n")
         );
     }
+}
+
+#[test]
+fn a_target_with_the_comparison_log_does_its_work_without_a_fuzzer() {
+    for name in [
+        "compare",
+        "compare-static",
+        "compare-sanitized",
+        "compare-checked",
+        "compare-cxx",
+    ] {
+        for input in ["", "n", "s", "S", "b", "e", "v", "t", "i", "c"] {
+            // Without a map, nobody looks at this.
+            let program = target(name).env("SPLICEFUZZ_LOG_FD", "x");
+            let ended = program.alone(input.as_bytes());
+            assert_eq!(
+                ended.exit,
+                Exit::Code(0),
+                "{name} {input}: {}",
+                ended.stderr
+            );
+            assert_eq!((ended.stdout.as_str(), ended.stderr.as_str()), ("", ""));
+        }
+    }
+}
+
+#[test]
+fn a_log_that_cannot_be_used_is_said_once_and_ignored() {
+    let map = target("compare").map();
+    let small = splicefuzz_os::shared::SharedRegion::new(4096).unwrap();
+    let started = target("compare").start_with(
+        b"b",
+        &[("SPLICEFUZZ_MAP_FD", &map), ("SPLICEFUZZ_LOG_FD", &small)],
+    );
+    let ended = started.wait(crate::support::LONG);
+    assert_eq!(ended.exit, Exit::Code(0));
+    assert_eq!(
+        ended.stderr,
+        "splicefuzz: ignoring SPLICEFUZZ_LOG_FD: the memory file has a wrong size\n"
+    );
+    assert!(crate::support::bytes(&small).iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn a_target_without_the_log_leaves_it_as_it_was() {
+    let map = target("coverage").map();
+    let log = splicefuzz_os::shared::SharedRegion::new(LOG_LEN).unwrap();
+    let regions = [("SPLICEFUZZ_MAP_FD", &map), ("SPLICEFUZZ_LOG_FD", &log)];
+    let ended = target("coverage")
+        .start_with(b"a", &regions)
+        .wait(crate::support::LONG);
+    assert_eq!((ended.exit, ended.stderr.as_str()), (Exit::Code(1), ""));
+    assert!(crate::support::bytes(&log).iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn the_log_needs_nothing_that_could_come_back_to_it() {
+    let object = splicefuzz_e2e::program("splicefuzz-log.o");
+    let words = [
+        "--undefined-only".into(),
+        "--just-symbol-name".into(),
+        object.into(),
+    ];
+    let mut names: Vec<String> = tool("llvm-nm", &words).lines().map(str::to_owned).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "__errno_location",
+            "__real_bcmp",
+            "__real_memcmp",
+            "__real_strcasecmp",
+            "__real_strcmp",
+            "__real_strncasecmp",
+            "__real_strncmp",
+            "dl_iterate_phdr",
+            "getpid",
+            "splicefuzz_map_region",
+            "syscall",
+        ]
+    );
 }

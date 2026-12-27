@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{Evidence, Execution, Executor, Standing};
+use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
 
 use crate::coverage::TargetGuards;
 use crate::fork_exec::{ExecError, ForkExec};
@@ -273,6 +273,20 @@ impl<E: Mortal> Executor for Retrying<E> {
     fn set_timeout(&mut self, timeout: Duration) {
         self.executor.set_timeout(timeout);
     }
+
+    /// @brief Asks the executor for the comparisons.
+    ///
+    /// @param wanted Whether they are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.executor.log_comparisons(wanted);
+    }
+
+    /// @brief Gives the comparisons of the executor.
+    ///
+    /// @return What it says.
+    fn comparisons(&self) -> &ComparisonLog {
+        self.executor.comparisons()
+    }
 }
 
 impl<E: Mortal> Candidate for Retrying<E> {
@@ -356,8 +370,8 @@ enum Doubt {
 /// | that a process had died before | anything | that, and [`Standing::NotReproduced`] |
 /// | nothing, the target ended | anything | that |
 ///
-/// Whenever the clean one is asked, the trace and the diagnostics are its own. It
-/// has the longer deadline of [`hang_timeout`].
+/// Whenever the clean one is asked, the trace, the diagnostics and the comparisons
+/// are its own. It has the longer deadline of [`hang_timeout`].
 ///
 /// @tparam F The fast one: a [`Candidate`].
 ///
@@ -578,6 +592,25 @@ where
     /// @param timeout The deadline.
     fn set_timeout(&mut self, timeout: Duration) {
         self.set_deadlines(timeout);
+    }
+
+    /// @brief Asks both executors for the comparisons.
+    ///
+    /// @param wanted Whether they are wanted.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.fast.log_comparisons(wanted);
+        self.clean.log_comparisons(wanted);
+    }
+
+    /// @brief Gives what the target compared.
+    ///
+    /// @return The comparisons of the execution that is believed.
+    fn comparisons(&self) -> &ComparisonLog {
+        if self.confirmed {
+            self.clean.comparisons()
+        } else {
+            self.fast.comparisons()
+        }
     }
 }
 

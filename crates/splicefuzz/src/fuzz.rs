@@ -378,6 +378,8 @@ impl FuzzOptions {
             env: self.env.clone(),
             core_dumps: CoreDumps::Suppress,
             sanitizers: SanitizerPolicy::default(),
+            // No stage uses the comparisons yet.
+            has_log: false,
         }
     }
 
