@@ -15,12 +15,13 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - El target se ejecuta de una de tres maneras. Un programa con su propio `main` arranca una vez y hace una copia de sí mismo por cada entrada (un *forkserver*). Un harness de libFuzzer procesa muchas entradas en un solo proceso (modo *persistente*). Con `--executor forkexec`, cada entrada tiene un proceso nuevo.
 - Lo que un target que sigue vivo dice de sí mismo no basta para dar algo por hallazgo: cada fallo y cada tiempo agotado se repite en un proceso nuevo, que tiene la última palabra. Un fallo que ahí no se repite se guarda aparte, con las entradas que lo precedieron.
 - `splicefuzz showmap` lista las aristas a las que llega una entrada, con función, archivo y línea.
+- `splicefuzz cmin`, que aún no está en ninguna versión publicada, copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
 - `splicefuzz lineage` reconstruye una entrada guardada a partir de la semilla de la que viene, y muestra cada operación.
 - `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer que haya dejado.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
 
-Lo que todavía no hace: da la misma probabilidad a todas las entradas de la cola, no recorta ni minimiza las entradas, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez. Todo eso está [previsto](#versiones).
+Lo que todavía no hace: da la misma probabilidad a todas las entradas de la cola, no recorta ni minimiza las entradas, no usa diccionarios ni empalmes (*splicing*), aunque la biblioteca ya los tiene, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez. Todo eso está [previsto](#versiones).
 
 **El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 

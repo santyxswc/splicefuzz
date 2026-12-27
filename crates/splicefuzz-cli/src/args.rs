@@ -80,6 +80,12 @@ pub enum Command {
         after_help = exit::HELP
     )]
     Showmap(ShowmapArguments),
+    /// @brief `splicefuzz cmin`.
+    #[command(
+        about = "Copy a few files of a corpus that together reach what all of them do",
+        after_help = exit::HELP
+    )]
+    Cmin(CminArguments),
     /// @brief `splicefuzz doctor`.
     #[command(
         about = "Say what this host offers, and what splicefuzz does about it today",
@@ -426,6 +432,92 @@ pub struct ShowmapArguments {
         help = "Refuse a target with more edges than this"
     )]
     pub max_edges: u32,
+}
+
+/// @brief The arguments of `splicefuzz cmin`.
+#[derive(Debug, Args)]
+pub struct CminArguments {
+    /// @brief The directory with the corpus.
+    #[arg(
+        short = 'i',
+        long,
+        value_name = "CORPUS",
+        help = "Directory with the corpus. Only the regular files directly in it are used, and \
+                none is changed"
+    )]
+    pub input: PathBuf,
+    /// @brief The directory for the result.
+    #[arg(
+        short = 'o',
+        long,
+        value_name = "REDUCED",
+        help = "Directory for the files that are kept. It must not exist, or be empty"
+    )]
+    pub output: PathBuf,
+    /// @brief How long the target may run with a file.
+    #[arg(
+        long,
+        value_name = "TIME",
+        default_value = "5s",
+        value_parser = value::duration,
+        help = "How long the target may run with one file: 5s, 250ms, or a number of seconds"
+    )]
+    pub timeout: Duration,
+    /// @brief Largest file.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "1MiB",
+        value_parser = value::length,
+        help = "Do not use a larger file: 64KiB, 1MiB, or a number of bytes, up to 256MiB"
+    )]
+    pub max_len: u32,
+    /// @brief Most guards of the target.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = MAX_EDGES,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Refuse a target with more edges than this"
+    )]
+    pub max_edges: u32,
+    /// @brief How the counts of a trace are grouped.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = BucketTable::Classic,
+        help = "Which counts of a position are the same behaviour. Use the table of the campaigns \
+                that the corpus is for"
+    )]
+    pub buckets: BucketTable,
+    /// @brief Whether each file is run only once.
+    #[arg(
+        long,
+        help = "Run each file once and not twice. It takes half the time, and a file that does not \
+                reach the same each time is not noticed"
+    )]
+    pub no_check: bool,
+    /// @brief Variables of the target.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        value_parser = OsStringValueParser::new().try_map(value::variable),
+        help = "Set a variable of the target. It gets no other, apart from the options of the \
+                sanitizers. Can be repeated"
+    )]
+    pub env: Vec<(OsString, OsString)>,
+    /// @brief How to write the result.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
+    pub format: Format,
+    /// @brief The target and its arguments.
+    #[arg(
+        last = true,
+        required = true,
+        value_name = "TARGET",
+        help = "The program and its arguments. The argument @@ is replaced with the path of the \
+                input; without it, the input is the standard input"
+    )]
+    pub target: Vec<OsString>,
 }
 
 /// @brief The arguments of `splicefuzz doctor`.

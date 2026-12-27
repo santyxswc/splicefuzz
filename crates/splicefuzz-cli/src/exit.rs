@@ -11,7 +11,7 @@
 
 use std::process::ExitCode;
 
-use splicefuzz::{ErrorClass, FuzzReport, ReproReport, ShowmapReport};
+use splicefuzz::{CminReport, ErrorClass, FuzzReport, ReproReport, ShowmapReport};
 
 /// @brief How the program ends. The numbers are part of its interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,13 +48,14 @@ Exit codes: the one of the compiler. If it could not do its work:
 /// @brief The same codes, for the help.
 pub const HELP: &str = "\
 Exit codes:
-  0  The command finished. For repro, showmap and fuzz: the target always
-     ended by itself, with any exit code, and that is not a finding
+  0  The command finished. For repro, showmap, fuzz and cmin: the target
+     always ended by itself, with any exit code, and that is not a finding
   1  There is a finding: the target crashed or did not end in time. For fuzz,
-     also if a new process did not do it again
+     also if a new process did not do it again. For cmin, with at least one
+     file, and the others were reduced
   2  The arguments, the input, the seeds or the output directory were refused
-  3  The target is missing or cannot be executed; for showmap, and for fuzz
-     without --blind, it was not built with splicefuzz cc, its coverage
+  3  The target is missing or cannot be executed; for showmap and cmin, and for
+     fuzz without --blind, it was not built with splicefuzz cc, its coverage
      cannot be read or it cannot do what --executor needs
   4  The system failed or a file could not be written; for repro, the verdict
      cannot be trusted: the target completed and left a sanitizer report; for
@@ -116,6 +117,21 @@ impl From<&ShowmapReport> for Exit {
     /// of a target that completed is not noticed.
     fn from(report: &ShowmapReport) -> Self {
         if report.verdict.is_finding() {
+            Self::Finding
+        } else {
+            Self::Clean
+        }
+    }
+}
+
+impl From<&CminReport> for Exit {
+    /// @brief Judges a corpus that was reduced.
+    ///
+    /// @param report What is known about it.
+    ///
+    /// @return The code. The result is complete in both cases.
+    fn from(report: &CminReport) -> Self {
+        if report.has_findings() {
             Self::Finding
         } else {
             Self::Clean

@@ -24,9 +24,11 @@ use splicefuzz::{DoctorReport, Escaped, ReportOutcome, ReproReport, Verdict, sig
 use crate::output::{Style, Tone};
 
 mod campaign;
+mod corpus;
 mod map;
 
 pub use campaign::{fuzz, lineage, progress, started};
+pub use corpus::cmin;
 pub use map::showmap;
 
 /// @brief Most bytes of the standard error that are shown.

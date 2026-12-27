@@ -9,5 +9,6 @@
 
 //! @brief Tests of the use cases with a target that is not a process.
 
+mod cmin;
 mod repro;
 mod showmap;

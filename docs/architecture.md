@@ -6,16 +6,16 @@ This document describes the code that exists and the rules it is checked against
 
 | Crate | Layer | Contents |
 | --- | --- | --- |
-| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. The ports it needs are described [below](#how-a-campaign-runs) |
-| [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations |
+| [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `dictionary`: the parser of dictionaries in the format of AFL. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `cmin`: runs every input of a corpus and [chooses a few](#how-a-corpus-is-reduced). `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. The ports it needs are described [below](#how-a-campaign-runs) |
+| [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations, with the words of a dictionary if it has one. `splice`: the start of one input and the end of another. `walk`: every small change of an input, in order. Campaigns use only `Havoc`, and without a dictionary ([below](#pieces-that-campaigns-do-not-use-yet)) |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | Three executors: `ForkExec` starts a new process for each input, `Forkserver` has a child of a target that stays alive for each one, and `Persistent` runs many in one child. `Retrying` and `Confirming` go around the last two in a [campaign](#the-executors-of-a-campaign). `Session`: the [target that stays alive](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
-| [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
+| [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it, and `load_dictionary` a dictionary. `CorpusDirectory`: writes a directory that has only inputs. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common |
-| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
+| [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `cmin`, `lineage`, `repro` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries |
@@ -26,7 +26,7 @@ The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates
 
 The tests of `campaign` are in [`testing/synthetic`](../testing/synthetic) and not in the engine. They need a mutator, which depends on the engine, and ports that use the standard library, and a pure crate may not have either, in its tests too. `cargo test -p splicefuzz-engine` therefore does not run them.
 
-The program has seven commands, and each one is a function of the facade, which `cc` and `c++` share. They compile a target [with the instrumentation](#how-a-target-reports-its-coverage). `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `showmap` does too, and lists [the edges that it reached](#how-an-edge-gets-a-name). `doctor` looks at the host. `fuzz` is guided by the coverage of the target, unless it is told to be blind. [`roadblocks.md`](roadblocks.md) has measurements of what that buys.
+The program has eight commands, and each one is a function of the facade, which `cc` and `c++` share. They compile a target [with the instrumentation](#how-a-target-reports-its-coverage). `fuzz` runs a [campaign](#how-a-campaign-runs) and leaves an [output directory](#how-a-campaign-is-stored). `lineage` rebuilds one input of that directory. `repro` runs a target once. `showmap` does too, and lists [the edges that it reached](#how-an-edge-gets-a-name). `cmin` [reduces a corpus](#how-a-corpus-is-reduced). `doctor` looks at the host. `fuzz` is guided by the coverage of the target, unless it is told to be blind. [`roadblocks.md`](roadblocks.md) has measurements of what that buys.
 
 ## How a target is run
 
@@ -190,7 +190,7 @@ These parts exist so that a campaign can be run again with the same result, and 
 
 **Mutations.** A `MutationOp` has all its parameters, so performing it needs no random numbers. A mutator draws an operation, performs it with `apply` and records it. Rebuilding an input calls the same `apply` with the recorded list. It is strict: an operation that does not fit the input, or would make it longer than the maximum, is an error and changes nothing.
 
-**Lineage.** `encode` writes where an input comes from as text: a seed, or the number of its parent and one operation on each line. Each lineage has one text, and `decode` refuses any other. A record can come from somebody else's directory, so the decoder has limits and is fuzzed. The grammar is in the documentation of the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs).
+**Lineage.** `encode` writes where an input comes from as text: a seed, or the number of its parent and one operation on each line. An operation that brings its own bytes has them in the record, in hexadecimal, so a parent and the operations are always enough. Each lineage has one text, and `decode` refuses any other. A record can come from somebody else's directory, so the decoder has limits and is fuzzed. The grammar is in the documentation of the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs).
 
 A stored list of operations rebuilds its input in later versions too. Running a campaign again from its seed needs the same version, because the mutator can change.
 
@@ -276,6 +276,26 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 **A path is resolved once.** The output directory is opened once, and everything else is relative to that descriptor, one name at a time and without following links. A link that somebody plants during the campaign is refused.
 
 **What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, which can be many entries away, performs the operations with `apply`, and compares each step with the stored file.
+
+## How a corpus is reduced
+
+`splicefuzz cmin` keeps a few files that reach every pair of a position and a bucket that the whole corpus reaches. The choice is in `splicefuzz-engine`, is pure, and works with any `Executor`:
+
+1. The files are run from the smallest to the largest, and those of the same size in the order of their names. The trace of each is compared with everything before it. A file that adds nothing is not needed, and its trace is forgotten. One that adds a pair is the smallest that reaches it, and is a candidate.
+2. Of the candidates, the one that adds most is taken, until nothing is missing. What a candidate adds can only become less, so a heap finds the best one without counting all of them again.
+3. A file that was taken early can be covered by the ones after it. Those are left out, the largest first.
+
+The idea comes from `afl-cmin` of AFL, and the second step is the usual greedy choice for covering a set. The third one makes every kept file necessary, and that is why reducing the result changes nothing. A test compares the pairs of both directories, measured apart, for the queue of a real campaign (`testing/e2e/tests/suite/cmin.rs`), and another one does it for 300 random corpora.
+
+It uses `ForkExec`, a new process for each file, twice. A persistent child would be much faster, and what it reports can depend on the inputs before. In a campaign the price of that is an entry too many. Here it is a file that is thrown away.
+
+## Pieces that campaigns do not use yet
+
+These are finished and tested as libraries, and `fuzz` has no option for them. The facade gives them too.
+
+- **Dictionaries.** `parse` reads the text that AFL and libFuzzer use, one word in quotes on each line, with limits and an error that names the line. `load_dictionary` opens the file with the rules of a seed. `Havoc::with_dictionary` adds two operations: a word over the input, and a word into it. `Havoc::new` makes the same choices as before, bit by bit.
+- **Splicing.** `splice` takes the start of an input and the end of another, and cuts somewhere between the first and the last byte in which they differ. The result is two operations on the first one: delete its end, and insert the other end. So it has one parent, like any other input.
+- **Walks.** `walk` gives every flip, sum, boundary value and word at every place, one change at a time, without memory for each. `Stage::count` says how many a stage has for a length. It leaves out the changes that an earlier stage already made, if the bytes show it. The documentation of the module says which ones.
 
 ## What a campaign costs
 

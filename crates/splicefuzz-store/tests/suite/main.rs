@@ -9,7 +9,9 @@
 
 //! @brief Tests of the seeds and of the output directory on a real file system.
 
+mod corpus;
 mod create;
+mod dictionary;
 mod findings;
 mod links;
 mod ports;

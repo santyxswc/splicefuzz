@@ -254,3 +254,50 @@ fn the_rebuilt_bytes_never_replace_a_file() {
         fs::read(input).unwrap()
     );
 }
+
+#[test]
+fn bytes_that_an_operation_carries_are_safe_and_cut_and_rebuild_the_input() {
+    let place = campaign("lineage-carried", "");
+    let long = "ff".repeat(40);
+    let record = format!(
+        "splicefuzz-lineage 1\nparent 0\n\
+         insert-bytes 1 1b5b33316d\noverwrite-bytes 0 22\ninsert-bytes 10 {long}\n"
+    );
+    // The first seed is "name" and a line feed.
+    let mut bytes = b"\"\x1b[31mame\n".to_vec();
+    bytes.extend([0xff; 40]);
+    let name = "id:000099,sig:06";
+    let path = place.out.join("crashes").join(name);
+    fs::write(&path, &bytes).unwrap();
+    let place_of_record = place.out.join("splicefuzz/lineage/crashes/000099");
+    fs::write(&place_of_record, record).unwrap();
+
+    let start = r"\xff".repeat(32);
+    let shown = [
+        r"insert-bytes 1 (5 bytes) \x1b[31m".to_owned(),
+        "overwrite-bytes 0 (1 byte) \"".to_owned(),
+        format!("insert-bytes 10 (40 bytes) {start}"),
+    ];
+    let output = lineage(&path, &[]);
+    let text = stdout(&output, 0);
+    for line in &shown {
+        assert!(text.contains(&format!("\n  {line}")), "{text}");
+    }
+    assert!(!text.contains(&r"\xff".repeat(33)), "{text}");
+    assert!(
+        text.bytes()
+            .all(|byte| byte == b'\n' || (b' '..=b'~').contains(&byte))
+    );
+
+    let json = parse(&stdout(&lineage(&path, &["--format", "json"]), 0));
+    let operations = json["steps"][1]["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 3);
+    for (operation, line) in operations.iter().zip(&shown) {
+        assert!(operation.as_str().unwrap().starts_with(line), "{operation}");
+    }
+
+    // Capital digits are another text for the same bytes, so they are refused.
+    let record = fs::read_to_string(&place_of_record).unwrap();
+    fs::write(&place_of_record, record.replace("1b5b", "1B5B")).unwrap();
+    assert!(complaint(&lineage(&path, &[]), 4).contains("line 3"));
+}

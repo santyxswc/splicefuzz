@@ -113,19 +113,19 @@ pub fn corpus<C: Corpus>(mut create: impl FnMut(&[&[u8]]) -> C) {
 /// @param entries What it has.
 fn grows(corpus: &mut impl Corpus, entries: &[&[u8]]) {
     let mut expected: Vec<Vec<u8>> = entries.iter().map(|entry| entry.to_vec()).collect();
-    let flip = MutationOp::FlipBit {
+    let flip = || MutationOp::FlipBit {
         offset: 0,
         bit: Bit::new(0).expect("a byte has the bit"),
     };
     // The same input twice, an empty one, a large one, and one that comes from
     // an entry that was added.
     for (parent, ops) in [
-        (0, vec![flip]),
-        (0, vec![flip]),
+        (0, vec![flip()]),
+        (0, vec![flip()]),
         (1, vec![]),
-        (4, vec![flip]),
-        (5, vec![flip]),
-        (9, vec![flip]),
+        (4, vec![flip()]),
+        (5, vec![flip()]),
+        (9, vec![flip()]),
     ] {
         let mut input = expected[parent].clone();
         apply_all(&mut input, &ops, u32::MAX).expect("the operations fit");
@@ -171,7 +171,7 @@ fn samples() -> Vec<Seen> {
         parent: EntryId::new(parent),
         ops,
     };
-    let flip = MutationOp::FlipBit {
+    let flip = || MutationOp::FlipBit {
         offset: 0,
         bit: Bit::new(7).expect("a byte has the bit"),
     };
@@ -189,16 +189,26 @@ fn samples() -> Vec<Seen> {
                 signal: Signal::new(number).expect("the signal exists"),
             },
             input,
-            derived(0, vec![flip]),
+            derived(0, vec![flip()]),
             b"what the process wrote",
         )
     };
     vec![
         // An entry that is a finding itself.
         sample(crash(11), b"", derived(1, vec![]), b"\x1b[31mreport\n\0"),
-        sample(FindingKind::TimedOut, b"\xe1", derived(0, vec![flip]), b""),
-        sample(crash(6), b"\xe1", derived(0, vec![flip]), b"\xff"),
-        sample(crash(11), &[0; 5000], derived(1, vec![flip, flip]), b"x"),
+        sample(
+            FindingKind::TimedOut,
+            b"\xe1",
+            derived(0, vec![flip()]),
+            b"",
+        ),
+        sample(crash(6), b"\xe1", derived(0, vec![flip()]), b"\xff"),
+        sample(
+            crash(11),
+            &[0; 5000],
+            derived(1, vec![flip(), flip()]),
+            b"x",
+        ),
         sample(FindingKind::TimedOut, b"a", derived(0, vec![]), b"slow"),
         // The same input as a crash, with inputs before it: one that is empty,
         // two that are equal, and a long one.

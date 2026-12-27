@@ -21,7 +21,7 @@ use splicefuzz_exec::{ExecError, SessionError, SpawnError};
 use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
 use splicefuzz_os::random::RandomError;
-use splicefuzz_store::{LoadError, SavedInput, Skipped, StoreError};
+use splicefuzz_store::{CorpusError, LoadError, SavedInput, Skipped, StoreError};
 use thiserror::Error;
 
 use crate::fuzz::ExecutorKind;
@@ -173,6 +173,10 @@ pub enum Error {
         /// @brief The reason.
         source: DirectoryError,
     },
+    /// @brief The files of a reduced corpus were not written. What is there is not all
+    /// of it.
+    #[error("the reduced corpus is not complete")]
+    Reduced(#[from] CorpusError),
     /// @brief The compiler has a name without a slash, and no directory of
     /// `PATH` has a program with that name.
     #[error("there is no compiler {} in PATH", Escaped::truncated(.0.as_bytes(), SHOWN))]
@@ -315,6 +319,7 @@ impl Error {
             | Self::Random(_)
             | Self::Signals(_)
             | Self::Rebuild { .. }
+            | Self::Reduced(_)
             | Self::Scratch { .. }
             | Self::NewFile { .. } => ErrorClass::Infrastructure,
         }
@@ -490,6 +495,14 @@ mod tests {
                     input,
                     source: read(missing()),
                 },
+                ErrorClass::Infrastructure,
+            ),
+            (
+                Error::Reduced(CorpusError::Write {
+                    path: "a".into(),
+                    name: FileName::new(b"b").unwrap(),
+                    source: DirectoryError::Exists,
+                }),
                 ErrorClass::Infrastructure,
             ),
             (new_file(DirectoryError::Exists), ErrorClass::Rejected),

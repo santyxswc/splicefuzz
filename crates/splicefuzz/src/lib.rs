@@ -22,11 +22,31 @@
 //!   the report of AddressSanitizer.
 //! * [`showmap()`]: runs a target once on an input, and lists the edges of the
 //!   program that it reached.
+//! * [`cmin()`]: finds a few files of a corpus that together reach what all of them
+//!   do.
 //! * [`doctor()`]: says what this host offers.
 //!
-//! The target is hostile (ADR 0009)
-//! and this version does not confine it: run only what you would run without
-//! splicefuzz, or do it in a disposable machine.
+//! The pieces of a mutator that no use case has yet are here too, for the program
+//! that wants them: [`load_dictionary`], [`Havoc::with_dictionary`], [`splice()`] and
+//! [`walk`]. [`fuzz()`] uses none of them.
+//!
+//! ```
+//! use splicefuzz::walk::{Stage, WalkConfig};
+//! use splicefuzz::{DictionaryLimits, parse_dictionary};
+//!
+//! # fn main() -> Result<(), splicefuzz::DictionaryError> {
+//! let text = b"magic=\"BOOM\"\nhuge@2=\"no\"\n";
+//! let dictionary = parse_dictionary(text, 0, &DictionaryLimits::default())?;
+//! assert_eq!((dictionary.tokens().len(), dictionary.above_level()), (1, 1));
+//! // It fits at five places of eight bytes.
+//! let count = Stage::OverwriteTokens.count(8, &dictionary, WalkConfig::default());
+//! assert_eq!(count, 5);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The target is hostile (ADR 0009) and this version does not confine it: run only
+//! what you would run without splicefuzz, or do it in a disposable machine.
 //!
 //! The results can be serialized. In that form everything that the target or
 //! another program chose is printable ASCII. In the fields of the types it is
@@ -55,6 +75,7 @@
 )]
 
 pub mod cc;
+pub mod cmin;
 pub mod doctor;
 mod error;
 pub mod fuzz;
@@ -64,6 +85,7 @@ pub mod showmap;
 mod target;
 
 pub use cc::{CcOptions, Language, cc};
+pub use cmin::{CminOptions, CminReport, cmin};
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
 pub use fuzz::{ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher, fuzz};
@@ -72,6 +94,9 @@ pub use repro::{ReproOptions, ReproReport, repro};
 pub use showmap::{ShowmapOptions, ShowmapReport, showmap};
 
 pub use splicefuzz_core::coverage::Buckets;
+pub use splicefuzz_core::dictionary::{
+    Dictionary, DictionaryError, DictionaryLimits, EntryError, parse as parse_dictionary,
+};
 pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{
     Budget, Coverage, Event, EventSink, FindingCounts, FindingKind, ReportOutcome, Reproducibility,
@@ -80,9 +105,13 @@ pub use splicefuzz_engine::{
 pub use splicefuzz_exec::{
     CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,
 };
+pub use splicefuzz_mutators::{Havoc, HavocConfig, splice, walk};
 pub use splicefuzz_os::file::ReadError;
 pub use splicefuzz_os::probe::signal_name;
-pub use splicefuzz_store::{SavedInput, SkipReason, Skipped, Step, StoreError};
+pub use splicefuzz_store::{
+    CorpusError, DictionaryLoadError, FileName, SavedInput, SkipReason, Skipped, Step, StoreError,
+    load_dictionary,
+};
 pub use splicefuzz_triage as triage;
 
 /// @brief Compiles the examples of the README with the other examples.

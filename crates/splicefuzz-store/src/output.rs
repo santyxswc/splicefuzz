@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use splicefuzz_core::lineage::{self, EntryId, Lineage};
 use splicefuzz_core::mutation::{MutationOp, apply_all};
-use splicefuzz_os::directory::Directory;
+use splicefuzz_os::directory::{Directory, DirectoryError};
 
 use crate::error::StoreError;
 use crate::layout::{FORMAT, FORMAT_START, MAX_EARLIER, SavedInput, StoredFile, own_name};
@@ -41,8 +41,20 @@ pub struct StoreLimits {
     /// @brief Bytes that are kept of what the target wrote in one execution. 1
     /// MiB by default. The rest is cut when it is stored.
     pub max_diagnostics_len: usize,
-    /// @brief Limits of a lineage record.
+    /// @brief Limits of a lineage record, apart from the bytes that its operations
+    /// carry. For those there is always room for one more input of the maximum
+    /// length, which is what joining two inputs can take.
     pub lineage: lineage::Limits,
+}
+
+impl StoreLimits {
+    /// @brief Gives the limits that a lineage record is written and read with.
+    ///
+    /// @return [`StoreLimits::lineage`] with room for
+    /// [`StoreLimits::max_input_len`] carried bytes.
+    pub(crate) fn record(&self) -> lineage::Limits {
+        self.lineage.carrying(self.max_input_len)
+    }
 }
 
 impl Default for StoreLimits {
@@ -231,11 +243,11 @@ impl OutputDirectory {
     ///
     /// @retval `Err(_)` The same as [`OutputDirectory::input`].
     pub fn lineage(&self, input: SavedInput) -> Result<Lineage, StoreError> {
-        let maximum = u64::try_from(self.limits.lineage.max_record_len).unwrap_or(u64::MAX);
+        let limits = self.limits.record();
+        let maximum = u64::try_from(limits.max_record_len).unwrap_or(u64::MAX);
         let mut record = Vec::new();
         self.read(StoredFile::Lineage(input), maximum, &mut record)?;
-        lineage::decode(&record, &self.limits.lineage)
-            .map_err(|source| StoreError::Lineage { input, source })
+        lineage::decode(&record, &limits).map_err(|source| StoreError::Lineage { input, source })
     }
 
     /// @brief Makes an input again from its seed.
@@ -475,4 +487,31 @@ fn missing_parent(error: StoreError, input: SavedInput, parent: EntryId) -> Stor
     } else {
         error
     }
+}
+
+/// @brief Creates a directory, or opens one that is empty.
+///
+/// @param path The directory.
+///
+/// @return The directory.
+///
+/// @retval `Err(StoreError::NotEmpty { .. })` It has something in it.
+///
+/// @retval `Err(StoreError::Directory { .. })` It cannot be used.
+pub(crate) fn create_empty(path: &Path) -> Result<Directory, StoreError> {
+    let directory = match Directory::create(path, PRIVATE) {
+        Err(DirectoryError::Exists) => Directory::open(path),
+        result => result,
+    };
+    directory
+        .and_then(|directory| directory.names(0).map(|_| directory))
+        .map_err(|error| match error {
+            DirectoryError::TooManyNames { .. } => StoreError::NotEmpty {
+                path: path.to_owned(),
+            },
+            source => StoreError::Directory {
+                path: path.to_owned(),
+                source,
+            },
+        })
 }

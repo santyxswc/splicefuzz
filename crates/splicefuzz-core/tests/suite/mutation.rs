@@ -9,11 +9,13 @@
 
 //! @brief What each operation does to an input, and every refusal.
 
+use std::borrow::Borrow;
 use std::error::Error as _;
 use std::num::{NonZeroI8, NonZeroU8, NonZeroU32};
 
 use splicefuzz_core::mutation::{
-    ApplyAllError, ApplyError, Bit, IntegerLayout, IntegerValue, MutationOp, apply, apply_all,
+    ApplyAllError, ApplyError, Bit, CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply,
+    apply_all,
 };
 
 /// @brief Makes a length.
@@ -25,6 +27,15 @@ fn len(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).unwrap()
 }
 
+/// @brief Makes the bytes that an operation carries.
+///
+/// @param bytes The bytes, at least one.
+///
+/// @return The value.
+fn carried(bytes: &[u8]) -> CarriedBytes {
+    CarriedBytes::new(bytes).unwrap()
+}
+
 /// @brief Applies an operation that must be accepted.
 ///
 /// @param input The input.
@@ -32,9 +43,9 @@ fn len(value: u32) -> NonZeroU32 {
 /// @param op The operation.
 ///
 /// @return The result.
-fn applied(input: &[u8], op: MutationOp) -> Vec<u8> {
+fn applied(input: &[u8], op: impl Borrow<MutationOp>) -> Vec<u8> {
     let mut bytes = input.to_vec();
-    apply(&mut bytes, &op, 16).unwrap();
+    apply(&mut bytes, op.borrow(), 16).unwrap();
     bytes
 }
 
@@ -48,9 +59,10 @@ fn applied(input: &[u8], op: MutationOp) -> Vec<u8> {
 /// @param max_len The maximum length.
 ///
 /// @return The error.
-fn refusal(input: &[u8], op: MutationOp, max_len: u32) -> ApplyError {
+fn refusal(input: &[u8], op: impl Borrow<MutationOp>, max_len: u32) -> ApplyError {
     let mut bytes = input.to_vec();
-    let error = apply(&mut bytes, &op, max_len).unwrap_err();
+    let op = op.borrow();
+    let error = apply(&mut bytes, op, max_len).unwrap_err();
     assert_eq!(bytes, input, "{op:?}");
     error
 }
@@ -112,7 +124,7 @@ fn additions_wrap_at_their_width() {
             delta,
         };
         assert_eq!(
-            applied(&[&[7], before].concat(), op),
+            applied(&[&[7], before].concat(), &op),
             [&[7], after].concat(),
             "{op:?}"
         );
@@ -193,14 +205,76 @@ fn blocks() {
 ///
 /// @param cases Each operation, and the range that the error has to name.
 fn assert_outside(cases: &[(MutationOp, u32, u32)]) {
-    for &(op, offset, len) in cases {
+    for (op, offset, len) in cases {
         let expected = ApplyError::OutOfBounds {
-            offset,
-            len,
+            offset: *offset,
+            len: *len,
             input_len: 5,
         };
         assert_eq!(refusal(b"abcde", op, 16), expected, "{op:?}");
     }
+}
+
+#[test]
+fn carried_bytes_are_inserted_and_written_over() {
+    let insert = |offset, bytes| MutationOp::InsertBytes {
+        offset,
+        bytes: carried(bytes),
+    };
+    assert_eq!(applied(b"abc", insert(1, b"XY")), b"aXYbc");
+    assert_eq!(applied(b"abc", insert(0, b"XY")), b"XYabc");
+    assert_eq!(applied(b"abc", insert(3, b"XYZW")), b"abcXYZW");
+    assert_eq!(applied(b"", insert(0, &[7; 16])), [7; 16]);
+
+    let overwrite = |offset, bytes| MutationOp::OverwriteBytes {
+        offset,
+        bytes: carried(bytes),
+    };
+    assert_eq!(applied(b"abcd", overwrite(1, b"XY")), b"aXYd");
+    assert_eq!(applied(b"abcd", overwrite(0, b"WXYZ")), b"WXYZ");
+
+    assert_outside(&[
+        (insert(6, b"X"), 6, 0),
+        (overwrite(4, b"XY"), 4, 2),
+        (overwrite(0, b"UVWXYZ"), 0, 6),
+        (overwrite(u32::MAX, b"X"), u32::MAX, 1),
+    ]);
+    let too_long = ApplyError::TooLong {
+        inserted: 2,
+        input_len: 5,
+        max_len: 6,
+    };
+    assert_eq!(refusal(b"abcde", insert(5, b"XY"), 6), too_long);
+    // Writing over a range is not growing.
+    let mut long = b"abcde".to_vec();
+    apply(&mut long, &overwrite(3, b"XY"), 2).unwrap();
+    assert_eq!(long, b"abcXY");
+}
+
+#[test]
+fn the_end_of_an_input_is_replaced_by_a_removal_and_an_insertion() {
+    let mut input = b"head-tail".to_vec();
+    let ops = [
+        MutationOp::Delete {
+            offset: 4,
+            len: len(5),
+        },
+        MutationOp::InsertBytes {
+            offset: 4,
+            bytes: carried(b"+other"),
+        },
+    ];
+    apply_all(&mut input, &ops, 10).unwrap();
+    assert_eq!(input, b"head+other");
+}
+
+#[test]
+fn there_are_no_carried_bytes_without_a_byte() {
+    assert_eq!(CarriedBytes::new(Vec::new()), None);
+    let one = CarriedBytes::new(vec![9]).unwrap();
+    assert_eq!((one.len(), one.as_slice()), (NonZeroU32::MIN, &[9][..]));
+    // A clone is the same memory.
+    assert!(std::ptr::eq(one.clone().as_slice(), one.as_slice()));
 }
 
 #[test]
@@ -280,7 +354,7 @@ fn insertions_over_the_maximum() {
         max_len,
     };
     assert_eq!(refusal(b"abc", run(len(3)), 5), too_long(3, 5));
-    assert_eq!(refusal(b"abc", copy, 5), too_long(3, 5));
+    assert_eq!(refusal(b"abc", &copy, 5), too_long(3, 5));
     assert_eq!(
         refusal(b"abc", run(NonZeroU32::MAX), u32::MAX),
         too_long(u32::MAX, u32::MAX)

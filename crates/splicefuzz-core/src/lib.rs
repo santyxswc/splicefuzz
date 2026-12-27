@@ -17,6 +17,7 @@
 //! * [`Escaped`]: bytes that the target controls, made safe to print.
 //! * [`rng`]: a random generator that repeats, with a stream for each consumer.
 //! * [`mutation`]: changes to an input as data, and how they are applied.
+//! * [`dictionary`]: words of a file format, read from a file in the form of AFL.
 //! * [`lineage`]: where an input comes from, and the record that says it.
 //! * [`coverage`]: what an execution reached, and whether it is new.
 
@@ -36,6 +37,7 @@
 extern crate alloc;
 
 pub mod coverage;
+pub mod dictionary;
 pub mod lineage;
 pub mod mutation;
 pub mod rng;

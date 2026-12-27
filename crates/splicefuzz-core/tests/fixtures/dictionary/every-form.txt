@@ -1,0 +1,13 @@
+# Every form that a line of a dictionary can have.
+
+header="\x89PNG\x0d\x0a\x1a\x0a"
+chunk_1 = "IHDR"
+	chunk_2@1	=	"IEND"  
+"a=b"
+="\\\""
+level@20="two words"
+    # A comment with blanks before it: "no token"
+upper="\xFF\xaB\x00"
+"IHDR"
+a-b.c:d#e/f@0="#"
+"no blank after it"

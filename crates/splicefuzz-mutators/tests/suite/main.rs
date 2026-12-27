@@ -10,3 +10,5 @@
 //! @brief Tests of the public interface of the crate.
 
 mod havoc;
+mod splice;
+mod walk;

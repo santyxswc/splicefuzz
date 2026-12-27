@@ -19,6 +19,7 @@
 //! * [`campaign()`]: fuzzes a target in a way that can be repeated. It keeps the
 //!   inputs that reach something new, if the executor says what they reach.
 //! * [`showmap()`]: runs a target once and lists what the input reached.
+//! * [`cmin()`]: finds a few inputs that together reach what all of them do.
 //!
 //! The ports:
 //!
@@ -49,6 +50,7 @@
 extern crate alloc;
 
 mod campaign;
+mod cmin;
 mod control;
 mod corpus;
 mod event;
@@ -65,6 +67,7 @@ pub use campaign::{
     Budget, CampaignConfig, CampaignError, Coverage, Deadline, DeadlineRule, Ports, PortsError,
     ProgressInterval, Reproducibility, StopReason, Summary, campaign,
 };
+pub use cmin::{CminConfig, Fate, Reduced, cmin};
 pub use control::{Clock, StopSignal};
 pub use corpus::Corpus;
 pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin};

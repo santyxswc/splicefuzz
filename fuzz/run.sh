@@ -40,7 +40,8 @@ esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
 [ $# -gt 0 ] ||
-    set -- asan_report channel coverage_map lineage_record mutation_replay protocol symbols
+    set -- asan_report channel coverage_map dictionary lineage_record mutation_replay protocol \
+        symbols
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -72,6 +73,17 @@ for target in "$@"; do
             # several traces of it.
             seeds=
             dictionary=
+            max_len=2000
+            ;;
+        dictionary)
+            # The first byte is the level.
+            seeds=
+            dictionary=$fuzz/dictionaries/dictionary.dict
+            mkdir -p "$fuzz/corpus/$target"
+            for fixture in "$fuzz"/../crates/splicefuzz-core/tests/fixtures/dictionary/*.txt; do
+                { printf '\1' && cat "$fixture"; } \
+                    >"$fuzz/corpus/$target/$(basename "$fixture" .txt)"
+            done
             max_len=2000
             ;;
         lineage_record)
