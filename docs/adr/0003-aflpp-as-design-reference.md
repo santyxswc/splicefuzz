@@ -92,3 +92,7 @@ What these records say about the inside of AFL++ comes from reading its source. 
 * AFL++: <https://github.com/AFLplusplus/AFLplusplus>
 * A. Fioraldi, D. Maier, H. Eißfeldt, M. Heuse, "AFL++: Combining Incremental Steps of Fuzzing Research", USENIX WOOT, 2020.
 * M. Zalewski, "Technical 'whitepaper' for afl-fuzz", the origin of the base design.
+
+## Notes
+
+**Note of 0.5.0 (2026-12-27).** The deterministic stages are `--walk`, off by default, and the [ablation](../ablation.md) has their value on seven targets. The two tables of buckets exist since 0.3.0, and have not been compared: that row is still a plan.

@@ -20,7 +20,7 @@
 <text x="563.2" y="322" text-anchor="middle">80 000</text>
 <text x="690.0" y="322" text-anchor="middle">100 000</text>
 <text x="690" y="342" text-anchor="end">executions</text>
-<path d="M194.4 64V304" stroke="#d03b3b" stroke-dasharray="4 3"/>
-<text x="194.4" y="294" dx="6" text-anchor="start" fill="#0b0b0b">first finding, execution 21 842</text>
-<path d="M56.0 244.0H56.1V214.0H75.1V184.0H76.6V154.0H690" fill="none" stroke="#2a78d6" stroke-width="2"/>
+<path d="M313.3 64V304" stroke="#d03b3b" stroke-dasharray="4 3"/>
+<text x="313.3" y="294" dx="6" text-anchor="start" fill="#0b0b0b">first finding, execution 40 591</text>
+<path d="M56.0 244.0H56.3V214.0H258.5V184.0H259.8V154.0H690" fill="none" stroke="#2a78d6" stroke-width="2"/>
 </svg>

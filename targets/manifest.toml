@@ -30,7 +30,7 @@ seed = "AAAAAAAA"
 # The words that a campaign with a dictionary gets.
 dictionary = "roadblocks/whole-word.dict"
 max-len = 48
-# The slowest of 50 campaigns with the dictionary needs 1295. The ones without it
+# The slowest of 50 campaigns with the dictionary needs 652. The ones without it
 # spend all of this and find nothing.
 budget = 100000
 blind-budget = 50000
@@ -44,6 +44,6 @@ signal = 11
 seed = "<record>........................"
 second-seed = "------------------------</record"
 max-len = 48
-# The slowest of 50 campaigns needs 2173.
+# The slowest of 50 campaigns needs 2145.
 budget = 100000
 blind-budget = 50000

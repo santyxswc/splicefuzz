@@ -102,3 +102,7 @@ A table of roadblocks will hold one small target for each obstacle, and will pub
 
 * [Threat model](../threat-model.md), "What is not promised".
 * C. Aschermann et al., "REDQUEEN: Fuzzing with Input-to-State Correspondence", NDSS, 2019. The comparison mutator of 1.0 uses its basic idea without the transformations.
+
+## Notes
+
+**Note of 0.5.0 (2026-12-27).** The [roadblocks](../roadblocks.md) are three, without the columns of AFL++ and libFuzzer, which come with the evaluation. Each mechanism of the queue and of the mutations has a switch, and the [ablation](../ablation.md) uses them, on the roadblocks and on four libraries.

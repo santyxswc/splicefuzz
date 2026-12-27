@@ -258,8 +258,8 @@ fn choices(report: &FuzzReport) -> String {
         if cycles && !report.config.favored {
             text.push_str(" --no-favored");
         }
-        if report.config.trim.is_none() {
-            text.push_str(" --no-trim");
+        if report.config.trim.is_some() {
+            text.push_str(" --trim");
         }
         if cycles && report.config.cost == Cost::Work && !report.deterministic {
             text.push_str(" --cost work");

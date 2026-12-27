@@ -28,7 +28,7 @@ const SEEDS: std::ops::RangeInclusive<u64> = 1..=10;
 const DEADLINE: Duration = Duration::from_secs(3600);
 
 /// @brief The one of them that finds the bug of the magic bytes first.
-const QUICKEST: u64 = 7;
+const QUICKEST: u64 = 9;
 
 /// @brief The first crash of 0.4.0 with some of the seeds: the seed and the
 /// execution.

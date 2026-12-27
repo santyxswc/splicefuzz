@@ -1,0 +1,449 @@
+{
+  "schema": "splicefuzz.bench.speed/1",
+  "machine": {
+    "date": "2026-12-27T16:43:03Z",
+    "processor": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "logical_cpus": 16,
+    "cpus_used": [
+      6
+    ],
+    "threads_of_the_same_core": "6,14",
+    "governor": "powersave",
+    "kernel": "7.3.9-arch1-1",
+    "load_average": [
+      4.83,
+      7.15,
+      8.54
+    ],
+    "clang": "23.1.9",
+    "aflpp": "5.03c",
+    "load_average_after": [
+      3.1,
+      3.48,
+      4.06
+    ]
+  },
+  "seconds_per_pass": 50,
+  "flags": [
+    "-O2",
+    "-g"
+  ],
+  "results": [
+    {
+      "engine": "splicefuzz-forkserver",
+      "harness": "return",
+      "median_execs_per_sec": 4454.4,
+      "passes": [
+        {
+          "execs_per_sec": 4381.95,
+          "execs": 219098,
+          "load_before": [
+            4.52,
+            7.05,
+            8.5
+          ]
+        },
+        {
+          "execs_per_sec": 4489.69,
+          "execs": 224485,
+          "load_before": [
+            3.57,
+            4.39,
+            6.71
+          ]
+        },
+        {
+          "execs_per_sec": 4454.4,
+          "execs": 222720,
+          "load_before": [
+            2.8,
+            3.54,
+            5.52
+          ]
+        },
+        {
+          "execs_per_sec": 4381.74,
+          "execs": 219089,
+          "load_before": [
+            3.25,
+            3.68,
+            4.89
+          ]
+        },
+        {
+          "execs_per_sec": 4574.11,
+          "execs": 228706,
+          "load_before": [
+            3.73,
+            3.57,
+            4.38
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "splicefuzz-forkserver",
+      "harness": "parse",
+      "median_execs_per_sec": 4305.05,
+      "passes": [
+        {
+          "execs_per_sec": 4337.27,
+          "execs": 216864,
+          "load_before": [
+            3.64,
+            6.42,
+            8.21
+          ]
+        },
+        {
+          "execs_per_sec": 4302.57,
+          "execs": 215129,
+          "load_before": [
+            3.46,
+            4.25,
+            6.54
+          ]
+        },
+        {
+          "execs_per_sec": 4305.05,
+          "execs": 215253,
+          "load_before": [
+            3.35,
+            3.57,
+            5.42
+          ]
+        },
+        {
+          "execs_per_sec": 4284.15,
+          "execs": 214208,
+          "load_before": [
+            3.21,
+            3.61,
+            4.8
+          ]
+        },
+        {
+          "execs_per_sec": 4336.36,
+          "execs": 216819,
+          "load_before": [
+            3.66,
+            3.57,
+            4.34
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-forkserver",
+      "harness": "return",
+      "median_execs_per_sec": 5010.82,
+      "passes": [
+        {
+          "execs_per_sec": 5010.82,
+          "execs": 250561,
+          "load_before": [
+            3.43,
+            5.92,
+            7.95
+          ]
+        },
+        {
+          "execs_per_sec": 5002.84,
+          "execs": 250162,
+          "load_before": [
+            3.97,
+            4.27,
+            6.43
+          ]
+        },
+        {
+          "execs_per_sec": 5087.48,
+          "execs": 254445,
+          "load_before": [
+            3.37,
+            3.54,
+            5.32
+          ]
+        },
+        {
+          "execs_per_sec": 5041.85,
+          "execs": 252158,
+          "load_before": [
+            2.82,
+            3.43,
+            4.68
+          ]
+        },
+        {
+          "execs_per_sec": 4902.48,
+          "execs": 245173,
+          "load_before": [
+            3.43,
+            3.53,
+            4.28
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-forkserver",
+      "harness": "parse",
+      "median_execs_per_sec": 4859.53,
+      "passes": [
+        {
+          "execs_per_sec": 4859.53,
+          "execs": 243069,
+          "load_before": [
+            3.94,
+            5.66,
+            7.75
+          ]
+        },
+        {
+          "execs_per_sec": 4854.8,
+          "execs": 242813,
+          "load_before": [
+            3.39,
+            4.08,
+            6.25
+          ]
+        },
+        {
+          "execs_per_sec": 4892.72,
+          "execs": 244675,
+          "load_before": [
+            3.29,
+            3.52,
+            5.21
+          ]
+        },
+        {
+          "execs_per_sec": 4894.13,
+          "execs": 244736,
+          "load_before": [
+            3.17,
+            3.45,
+            4.62
+          ]
+        },
+        {
+          "execs_per_sec": 4491.25,
+          "execs": 224576,
+          "load_before": [
+            3.5,
+            3.55,
+            4.25
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "splicefuzz-persistent",
+      "harness": "return",
+      "median_execs_per_sec": 84972.07,
+      "passes": [
+        {
+          "execs_per_sec": 84659.68,
+          "execs": 4233001,
+          "load_before": [
+            4.43,
+            5.5,
+            7.58
+          ]
+        },
+        {
+          "execs_per_sec": 85210.09,
+          "execs": 4260505,
+          "load_before": [
+            3.51,
+            4.0,
+            6.11
+          ]
+        },
+        {
+          "execs_per_sec": 84822.1,
+          "execs": 4241106,
+          "load_before": [
+            3.56,
+            3.53,
+            5.13
+          ]
+        },
+        {
+          "execs_per_sec": 84972.07,
+          "execs": 4248604,
+          "load_before": [
+            2.87,
+            3.33,
+            4.52
+          ]
+        },
+        {
+          "execs_per_sec": 85179.74,
+          "execs": 4258987,
+          "load_before": [
+            3.39,
+            3.49,
+            4.19
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "splicefuzz-persistent",
+      "harness": "parse",
+      "median_execs_per_sec": 73675.19,
+      "passes": [
+        {
+          "execs_per_sec": 71531.98,
+          "execs": 3576600,
+          "load_before": [
+            3.33,
+            5.02,
+            7.31
+          ]
+        },
+        {
+          "execs_per_sec": 73675.19,
+          "execs": 3683760,
+          "load_before": [
+            3.76,
+            4.0,
+            5.99
+          ]
+        },
+        {
+          "execs_per_sec": 76528.01,
+          "execs": 3826401,
+          "load_before": [
+            4.36,
+            3.75,
+            5.11
+          ]
+        },
+        {
+          "execs_per_sec": 77080.35,
+          "execs": 3854018,
+          "load_before": [
+            3.78,
+            3.53,
+            4.52
+          ]
+        },
+        {
+          "execs_per_sec": 70480.06,
+          "execs": 3524003,
+          "load_before": [
+            3.65,
+            3.55,
+            4.17
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-persistent",
+      "harness": "return",
+      "median_execs_per_sec": 140645.07,
+      "passes": [
+        {
+          "execs_per_sec": 140645.07,
+          "execs": 7032816,
+          "load_before": [
+            2.98,
+            4.65,
+            7.06
+          ]
+        },
+        {
+          "execs_per_sec": 140815.79,
+          "execs": 7041212,
+          "load_before": [
+            3.45,
+            3.87,
+            5.84
+          ]
+        },
+        {
+          "execs_per_sec": 140120.17,
+          "execs": 7006569,
+          "load_before": [
+            4.82,
+            3.95,
+            5.11
+          ]
+        },
+        {
+          "execs_per_sec": 139638.15,
+          "execs": 6982047,
+          "load_before": [
+            3.33,
+            3.46,
+            4.45
+          ]
+        },
+        {
+          "execs_per_sec": 140840.75,
+          "execs": 7042319,
+          "load_before": [
+            3.94,
+            3.64,
+            4.17
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "aflpp-persistent",
+      "harness": "parse",
+      "median_execs_per_sec": 135835.71,
+      "passes": [
+        {
+          "execs_per_sec": 135835.71,
+          "execs": 6792193,
+          "load_before": [
+            3.54,
+            4.52,
+            6.88
+          ]
+        },
+        {
+          "execs_per_sec": 136021.14,
+          "execs": 6801193,
+          "load_before": [
+            3.23,
+            3.75,
+            5.7
+          ]
+        },
+        {
+          "execs_per_sec": 135098.86,
+          "execs": 6755078,
+          "load_before": [
+            3.89,
+            3.84,
+            5.01
+          ]
+        },
+        {
+          "execs_per_sec": 134170.86,
+          "execs": 6708677,
+          "load_before": [
+            3.56,
+            3.5,
+            4.41
+          ]
+        },
+        {
+          "execs_per_sec": 136313.25,
+          "execs": 6815799,
+          "load_before": [
+            3.62,
+            3.6,
+            4.13
+          ]
+        }
+      ]
+    }
+  ]
+}

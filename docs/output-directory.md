@@ -45,7 +45,7 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 **Inputs** are the bytes that the target received, and nothing else. An earlier input of a crash that was not reproduced has no lineage and no diagnostics.
 
-**A trimmed entry** is saved once, in its short form. The last operations of its lineage are then the blocks that were removed. A seed keeps its bytes. If it could be made shorter, the short form is another entry, whose parent is the seed and whose operations are only `delete`. The campaign goes on from that one, and the seed is only there because the short form comes from it.
+**A trimmed entry**, with [`--trim`](cli.md#which-entry-is-changed-next), is saved once, in its short form. The last operations of its lineage are then the blocks that were removed. A seed keeps its bytes. If it could be made shorter, the short form is another entry, whose parent is the seed and whose operations are only `delete`. The campaign goes on from that one, and the seed is only there because the short form comes from it.
 
 **`splicefuzz/format`** is the line `splicefuzz-output 1`. It is the last file that is written when a campaign is created, after everything else is on the disk. A directory without it is not opened: the campaign was killed or failed before it started, and no file in it means anything. The number changes when a reader of version 1 could no longer read the directory correctly.
 
@@ -107,7 +107,7 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 | `finding_saved` | A finding is in the output directory | `verdict`, `execution`, `parent` (an entry of the queue), `operations` (how many were done to it; 0 if the finding is the entry itself) |
 | `entry_added` | An input is in the queue, because it reached something new or because it is the short form of a seed. Only with coverage | `entry`, `parent`, `operations`, `execution`, `novelty`, `positions` |
 | `entry_calibrated` | A seed that completed, or a new entry, was run several times. Only with coverage | `entry`, `execution` (of its last run), `runs`, `reached`, `unstable`, `outcome`, `verdict`, `positions` |
-| `entry_trimmed` | It was tried to make an entry shorter. Only with coverage, and not for an entry of less than 8 bytes | `entry`, `execution` (of the last attempt), `executions` (attempts), `before` and `after` (its length in bytes) |
+| `entry_trimmed` | It was tried to make an entry shorter. Only with coverage and `--trim`, and not for an entry of less than 8 bytes | `entry`, `execution` (of the last attempt), `executions` (attempts), `before` and `after` (its length in bytes) |
 | `cycle_started` | The queue is gone through once more. Only the cycles 1, 2, 4, 8 and so on have a line. Not with `uniform` | `cycle`, `executions` (before it), `entries` (those that have turns), `favored` |
 | `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `slow`, `coverage`, `queue`, `elapsed_us` |
 | `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `slow`, `stop`, `first_timeout`, `coverage`, `queue`, `elapsed_us` |

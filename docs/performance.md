@@ -1,6 +1,40 @@
 # Performance
 
-How many inputs per second a fuzzer gives to a target. The table has the three [executors](architecture.md#the-executors-of-a-campaign) of splicefuzz next to AFL++ and libFuzzer, on two small targets. All of it was measured in one session, on the machine where splicefuzz is developed.
+How many inputs per second a fuzzer gives to a target. The table has the forkserver and the persistent mode of splicefuzz 0.5.0 next to the ones of AFL++, on two small targets. They were measured in one session, on the machine where splicefuzz is developed.
+
+| How the target runs | `return` | `parse` |
+| --- | --- | --- |
+| AFL++ 5.03c, forkserver | 5 010 | 4 860 |
+| splicefuzz, `forkserver` | 4 450 | 4 310 |
+| AFL++ 5.03c, persistent | 141 000 | 136 000 |
+| splicefuzz, `persistent` | 85 000 | 73 700 |
+
+Executions per second of whole fuzzers: each one also chooses, changes, judges and stores inputs. Each number is the median of five passes of 50 seconds. `return` is a harness that returns at once, so what is measured is the fuzzer. `parse` reads lines of the form `key=number` and adds them up. Both are in [`bench/speed/`](../bench/speed), without a sanitizer, compiled with `-O2`. For the forkserver they are linked with a `main` that reads the standard input. In the persistent rows, one process runs many inputs, which it reads from shared memory. [The session of 0.4.0](#the-session-of-040) also has libFuzzer, and splicefuzz with a new process for each input.
+
+## The goal
+
+Before splicefuzz was built, it got [two goals of speed](../README.md#how-it-differs-from-other-fuzzers): at least 80 % of the executions per second of AFL++ with the forkserver, and at least 50 % in persistent mode. The second one is low on purpose. AFL++ counts an edge with instructions inside the target, and the runtime of splicefuzz is called at each edge ([ADR 0004](adr/0004-instrumentation-with-stock-clang.md)).
+
+| Mode | Target | Goal | Ratio of the medians | Ratio in each of the five rounds | Slowest of splicefuzz by fastest of AFL++ | Met |
+| --- | --- | --- | --- | --- | --- | --- |
+| Forkserver | `return` | 80 % | 89 % | 87 %, 90 %, 88 %, 87 %, 93 % | 86 % | yes |
+| Forkserver | `parse` | 80 % | 89 % | 89 %, 89 %, 88 %, 88 %, 97 % | 88 % | yes |
+| Persistent | `return` | 50 % | 60 % | 60 %, 61 %, 61 %, 61 %, 60 % | 60 % | yes |
+| Persistent | `parse` | 50 % | 54 % | 53 %, 54 %, 57 %, 57 %, 52 % | 52 % | yes |
+
+**Both goals are met on both targets, in every round.** On `parse` in persistent mode it is by little. These are two targets that do almost nothing, and [what the numbers do not say](#what-they-do-not-say) is true of the goal too.
+
+This session was made with the final defaults of 0.5.0, in the way that is described [below](#how-it-was-measured), with five passes and on CPU 6. **The machine was quiet**: the load average before the passes was between 2.8 and 4.8, on 16 threads. The passes of one row differ by 9 % at most for AFL++ with the forkserver on `parse` and for splicefuzz in persistent mode on `parse`, by 4 % for the forkservers on `return`, and by less than 2 % for the others. Each pass is in [`2026-12-27-defaults.json`](../bench/speed/results/2026-12-27-defaults.json).
+
+```sh
+./dev.sh bench bench/speed/measure.py splicefuzz-forkserver aflpp-forkserver \
+    splicefuzz-persistent aflpp-persistent --cpu 6 --passes 5 \
+    --output bench/speed/results/2026-12-27-defaults.json
+```
+
+## The session of 0.4.0
+
+This is the first session with all the executors, before 0.4.0 was released. The numbers are the medians of three passes:
 
 | How the target runs | `return` | `parse` |
 | --- | --- | --- |
@@ -11,11 +45,7 @@ How many inputs per second a fuzzer gives to a target. The table has the three [
 | splicefuzz, `persistent` | 80 100 | 50 600 |
 | libFuzzer of clang 23.1.9, in the same process | 3 670 000 | 1 240 000 |
 
-Executions per second of whole fuzzers: each one also chooses, changes, judges and stores inputs. Each number is the median of three passes of 50 seconds. `return` is a harness that returns at once, so what is measured is the fuzzer. `parse` reads lines of the form `key=number` and adds them up. Both are in [`bench/speed/`](../bench/speed), without a sanitizer, compiled with `-O2`. For the first three rows they are linked with a `main` that reads the standard input. In the persistent rows, one process runs many inputs, which it reads from shared memory.
-
-## The goal
-
-Before splicefuzz was built, it got [two goals of speed](../README.md#how-it-differs-from-other-fuzzers): at least 80 % of the executions per second of AFL++ with the forkserver, and at least 50 % in persistent mode. The second one is low on purpose. AFL++ counts an edge with instructions inside the target, and the runtime of splicefuzz is called at each edge ([ADR 0004](adr/0004-instrumentation-with-stock-clang.md)).
+The goals then:
 
 | Mode | Target | Goal | Ratio of the medians | Ratio in each of the three rounds | Met |
 | --- | --- | --- | --- | --- | --- |
@@ -41,13 +71,13 @@ With a limit for the length the difference between the two targets goes away. Th
 | `128` | 82 300, 83 300 and 82 000 |
 | `32` | 80 600, 82 300 and 83 800 |
 
-**This does not meet the goal.** The goal is about the fuzzers as they come, and `--max-len 128` was tried after the result was known. It says where the time goes. What should change it is trimming, and a scheduler that prefers short entries, which are planned for v0.5.0. Whether they are enough will be measured then.
+**This does not meet the goal.** The goal is about the fuzzers as they come, and `--max-len 128` was tried after the result was known. It says where the time goes. In 0.5.0 it is met: the scheduler prefers short entries, and [the blocks that are inserted are shorter](architecture.md#what-a-turn-does).
 
 The rest of the distance is there on `return` too, and is about 5 µs for each input. [The executor alone](#the-executor-alone) takes more than a whole execution of AFL++ does. An input costs a command and an answer through two [pipes](adr/0012-two-pipes-to-a-forkserver.md), and AFL++ uses a futex ([ADR 0003](adr/0003-aflpp-as-design-reference.md)). That this is the reason was not proved. The call at each edge has little weight here, because `return` has one edge. How much it costs on a target with many edges was not measured.
 
 ## The executor alone
 
-This is another measurement, and its numbers are not to be compared with the ones of AFL++ in the first table. There is no fuzzer: the example `session` of `splicefuzz-exec` gives the same input of one byte to the target again and again, and takes the counts. For a child of a target that stays alive it does not read the standard error. It prints the best of five rounds:
+This is another measurement, and its numbers are not to be compared with the ones of AFL++ in the tables above. There is no fuzzer: the example `session` of `splicefuzz-exec` gives the same input of one byte to the target again and again, and takes the counts. For a child of a target that stays alive it does not read the standard error. It prints the best of five rounds:
 
 | How the target runs | `return` | `parse` |
 | --- | --- | --- |
@@ -66,7 +96,7 @@ With a process for each input, almost all the time of a campaign is the one of t
 
 ## How it was measured
 
-On 2026-12-27, with every process of a pass on CPU 6 of a Ryzen 7 5700G, in the container of the bench:
+This is the session of 0.4.0, and the one of 0.5.0 differs in what [the goal](#the-goal) says. On 2026-12-27, with every process of a pass on CPU 6 of a Ryzen 7 5700G, in the container of the bench:
 
 ```sh
 ./dev.sh images stable bench
@@ -84,7 +114,7 @@ On 2026-12-27, with every process of a pass on CPU 6 of a Ryzen 7 5700G, in the 
 - Each fuzzer has its default options, apart from the time, the seed of the random decisions and the ones that turn the screen off. So splicefuzz starts another process after 1000 inputs in persistent mode, and accepts inputs of up to 1 MiB.
 - What the fuzzers write goes to memory and not to a disk.
 
-[`bench/speed/results/2026-12-27-executors.json`](../bench/speed/results/2026-12-27-executors.json) has each pass with the load before it. [`2026-12-27.json`](../bench/speed/results/2026-12-27.json) is an earlier session, with AFL++ and libFuzzer only. Its medians are the same within the spread, except that AFL++ with the forkserver had 4 790 on `parse`, 13 % more than now.
+[`bench/speed/results/2026-12-27-executors.json`](../bench/speed/results/2026-12-27-executors.json) has each pass with the load before it. [`2026-12-27.json`](../bench/speed/results/2026-12-27.json) is an earlier session, with AFL++ and libFuzzer only. Its medians are the same within the spread, except that AFL++ with the forkserver had 4 790 on `parse`, 13 % more than here.
 
 Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 20) gave about 4 800 with the forkserver and 133 000 in persistent mode on a trivial target on this same machine. The version, the compiler and the load are others.
 
@@ -92,20 +122,20 @@ Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 2
 
 - With a forkserver an execution takes about 220 µs, and almost all of it is making a process and ending it. That is the same for both fuzzers, and why they are close. The work of `parse` does not show.
 - A new process for each input takes about 600 µs. So the forkserver of splicefuzz gives 2.5 times as many executions, on a dynamic program without a sanitizer. With AddressSanitizer the factor is [similar](architecture.md#the-executors-of-a-campaign), and everything is slower.
-- In persistent mode an execution takes 7 µs with AFL++, and 12 to 20 µs with splicefuzz. Most of it is the fuzzer itself: choosing and changing the input, waking the target up and reading the map.
+- In persistent mode an execution takes 7 µs with AFL++, and 12 to 14 µs with splicefuzz 0.5.0. Most of it is the fuzzer itself: choosing and changing the input, waking the target up and reading the map.
 - libFuzzer has no second process to wake up, and gets below 1 µs. The price is that a crash ends the fuzzer too, and that the target can damage its memory.
 
 ## What they do not say
 
-- **They are not a comparison of fuzzers.** Executions per second are what an executor costs. How many of them a fuzzer needs to find something is another question, and the [bug bench](../bench/cves/README.md) is about that. splicefuzz has not been run on it yet.
+- **They are not a comparison of fuzzers.** Executions per second are what an executor costs. How many of them a fuzzer needs to find something is another question, and the [bug bench](../bench/cves/README.md) is about that. splicefuzz has not been compared with the others there yet.
 - **They are an upper limit.** The targets do almost nothing. On a real library with AddressSanitizer the target takes most of the time: in the pilot of the bug bench, AFL++ made about 17 000 executions per second on libxml2 in persistent mode, and libFuzzer about 3 000 with longer inputs.
 - The fuzzers did not run the same inputs. Each one makes its own, and [their lengths differ](#why-not-on-parse), which matters for `parse`.
 - No input crashed. A campaign that finds crashes also runs each one in a new process.
 - Nothing was measured with more than one CPU, or on another machine.
 
-## 2026-12-27, with the scheduler and trimming of 0.5.0
+## Between 0.4.0 and 0.5.0
 
-Everything above is about 0.4.0. This is the persistent mode after `fuzz` got [another scheduler](architecture.md#which-entry-has-a-turn) and [trimming](architecture.md#trimming), measured in the same way and on the same CPU as [above](#how-it-was-measured), with AFL++ again in turns:
+This is the persistent mode during the development of 0.5.0, after `fuzz` got [another scheduler](architecture.md#which-entry-has-a-turn) and [trimming](architecture.md#trimming), measured in the same way and on the same CPU as [above](#how-it-was-measured), with AFL++ again in turns:
 
 | | `return` | `parse` |
 | --- | --- | --- |
@@ -116,7 +146,7 @@ Everything above is about 0.4.0. This is the persistent mode after `fuzz` got [a
 | Ratio of the medians | 52 % | 61 % |
 | Ratio in each of the three rounds | 52 %, 52 %, 63 % | 56 %, 77 %, 53 % |
 
-**The goal of 50 % is met on both targets, by little and on a busy machine.** The load average before the passes was between 6.4 and 24.8, and other programs were being compiled. The passes of one row differ by up to 42 %, far more than before, so this measurement has to be repeated on a quiet machine before anybody relies on it. Each pass is in [`2026-12-27-scheduling.json`](../bench/speed/results/2026-12-27-scheduling.json).
+**The goal of 50 % is met on both targets, by little and on a busy machine.** The load average before the passes was between 6.4 and 24.8, and other programs were being compiled. The passes of one row differ by up to 42 %, far more than before, so [the session above](#the-goal) took its place. Each pass is in [`2026-12-27-scheduling.json`](../bench/speed/results/2026-12-27-scheduling.json).
 
 ```sh
 ./dev.sh bench bench/speed/measure.py splicefuzz-persistent aflpp-persistent \
@@ -130,8 +160,8 @@ Everything above is about 0.4.0. This is the persistent mode after `fuzz` got [a
 | 0.4.0 | 79 400 | 37 800 | |
 | `--schedule uniform --no-trim`, which makes the same inputs | 77 600 | 38 400 | 4 182 bytes |
 | `--schedule uniform` | 83 700 | 65 600 | 735 bytes |
-| `--no-trim` | 76 700 | 63 100 | 767 bytes |
-| The default | 80 100 | 68 900 | 646 bytes |
+| `--no-trim`, which is the default now | 76 700 | 63 100 | 767 bytes |
+| The default of that day, with trimming | 80 100 | 68 900 | 646 bytes |
 | `--schedule fast` | 76 000 | 67 100 | 649 bytes |
 
 - On `return`, nothing in this table is different from 0.4.0: the runs of one kind differ by up to 30 %. That its ratio is lower than in the first session is within what the load does.

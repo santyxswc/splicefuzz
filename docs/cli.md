@@ -10,7 +10,7 @@ splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
-                [--schedule explore|fast|uniform] [--no-favored] [--no-trim]
+                [--schedule explore|fast|uniform] [--no-favored] [--trim]
                 [--cost time|work] [-x <DICTIONARY>]... [--no-splice] [--walk]
                 [--block-sizes small|even]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
@@ -188,7 +188,8 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It changes nothing with `--blind` |
 | `--schedule SCHEDULE` | `explore` | [Which entry is changed next](#which-entry-is-changed-next), and how often: `explore`, `fast` or `uniform`. With `--blind` it is always `uniform` |
 | `--no-favored` | off | Gives every entry one turn in each cycle, and not first the cheapest one for each edge. It changes nothing with `uniform` |
-| `--no-trim` | off | Keeps a new entry as it is, and does not look for a shorter one that reaches the same |
+| `--trim` | off | [Looks for a shorter form](#which-entry-is-changed-next) of each new entry that reaches the same. It changes nothing with `--blind` |
+| `--no-trim` | on | Keeps a new entry as it is, which is what happens without either of the two. The last one that is given counts |
 | `--cost COST` | `time`, or `work` with `--deterministic` | What makes an entry cheap, besides being short: how long the target takes with it, or how many edges it passes. With `time` the campaign cannot be repeated, so `--deterministic` refuses it. It changes nothing with `uniform` |
 | `-x FILE`, `--dictionary FILE` | none | [A dictionary](#dictionaries): words that the target may compare its input with. Can be repeated |
 | `--no-splice` | off | Does not [join an entry with others](#how-an-entry-is-changed). It changes nothing with `uniform`, which never does |
@@ -203,7 +204,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 
 **The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input, no execution reaches its deadline, and the campaign has `--deterministic`, `--cost work`, `--schedule uniform` or `--blind`. Without any of them, how long an entry takes decides how often it is changed. The line `repeat` of the summary has the options for it, with the executor that ran, or says why the campaign does not repeat. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
 
-**Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs, and then up to 512 times more to make it shorter. The [protocol](protocol.md) says what the target and the fuzzer share.
+**Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs, and with `--trim` up to 512 times more to make it shorter. The [protocol](protocol.md) says what the target and the fuzzer share.
 
 There is one warning if the target loaded an instrumented library after its start, with `dlopen`, because its edges are not told apart, and one if it has more instrumented modules than the runtime has room for.
 
@@ -225,9 +226,9 @@ There is one warning if the target loaded an instrumented library after its star
 | --- | --- |
 | `explore` | Goes through the queue in cycles. The cheapest entry for each edge has a turn in every cycle, and the others in some. A turn is from 16 to 4096 inputs: more for an entry that is quick, reaches much, is new or is far from a seed |
 | `fast` | The same, with more inputs for the entries whose path few inputs take, and more each time. A new entry gets its first turns one after another |
-| `uniform` | Takes any entry with the same probability, and makes one input from it. With `--no-trim --block-sizes even`, this is what 0.4.0 did |
+| `uniform` | Takes any entry with the same probability, and makes one input from it. With `--block-sizes even` and without `--trim`, this is what 0.4.0 did |
 
-A new entry is **trimmed**: blocks are removed from it as long as the target reaches exactly the same edges, with the same ranges of counts. A shorter form of a seed is a new entry, and the seed is not changed any more. How both work, and where the ideas come from, is in [`architecture.md`](architecture.md#which-entry-has-a-turn). [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has a measurement of the three on one small target. It does not say which one is the best for yours.
+With `--trim`, a new entry is **trimmed**: blocks are removed from it as long as the target reaches exactly the same edges, with the same ranges of counts. A shorter form of a seed is a new entry, and the seed is not changed any more. It is off because the executions that it takes were not worth it in [the ablation](ablation.md#trimming). How both work, and where the ideas come from, is in [`architecture.md`](architecture.md#which-entry-has-a-turn). The [ablation](ablation.md) compares the three schedules on seven targets. It does not say which one is the best for yours.
 
 ### How an entry is changed
 
@@ -323,17 +324,16 @@ output     target/campaign
 
 "Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
 
-**With coverage** there are four lines more, and each way of ending also says how many findings had nothing new:
+**With coverage** there are three lines more, four with `--trim`, and each way of ending also says how many findings had nothing new:
 
 ```text
-  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 11 with nothing new
+  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 2 with nothing new
 guards     8 in the target
-coverage   5 entries, 5 of 9 positions seen, 100.0% stable
-queue      explore, in cycle 142, 4 favored
-trimming   16 bytes removed from 2 entries, in 7 executions
+coverage   4 entries, 5 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 129, 4 favored
 ```
 
-This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and trimming says what it removed. The lines of progress have the same, without the trimming. With a dictionary there is a line `dictionary` with the number of its words, also in a blind campaign.
+This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and with `--trim` a line says what trimming removed. The lines of progress have the same, without the trimming. With a dictionary there is a line `dictionary` with the number of its words, also in a blind campaign.
 
 ### Summary as JSON
 
@@ -488,10 +488,10 @@ This is the queue of the campaign on a harness of libFuzzer in the [README](../R
 ```
 
 ```text
-kept       23 of 28 files (195574 of 235987 bytes)
-reached    8 positions with 39 buckets, the same as the whole corpus
+kept       16 of 27 files (15148 of 19456 bytes)
+reached    8 positions with 35 buckets, the same as the whole corpus
 findings   0 files: 0 crashed and 0 timed out
-ran        56 executions
+ran        54 executions
 target     /work/target/echo-records
 output     target/reduced
 ```

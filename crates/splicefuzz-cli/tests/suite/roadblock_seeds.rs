@@ -24,7 +24,7 @@ use crate::roadblocks::{GUIDED, Kind, Roadblock};
 const LAST: u64 = 50;
 
 /// @brief Campaigns at the same time.
-const TOGETHER: usize = 6;
+const TOGETHER: usize = 4;
 
 /// @brief Runs the campaigns of a roadblock and prints what they needed.
 ///
@@ -76,7 +76,7 @@ const SWITCHES: [Kind; 6] = [
     Kind::Guided("--no-splice"),
     Kind::Guided("--block-sizes even --no-splice"),
     Kind::Guided("--walk"),
-    Kind::Guided("--no-trim"),
+    Kind::Guided("--trim"),
     Kind::Guided("--schedule uniform --no-trim --block-sizes even"),
 ];
 

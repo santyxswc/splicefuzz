@@ -300,10 +300,19 @@ pub struct QueueArguments {
                 changes nothing with --schedule uniform"
     )]
     pub no_favored: bool,
+    /// @brief Whether a new entry is made shorter.
+    #[arg(
+        long,
+        help = "Look for a shorter form of each new entry that reaches the same, with up to 512 \
+                executions. A blind campaign never does it"
+    )]
+    pub trim: bool,
     /// @brief Whether no entry is made shorter.
     #[arg(
         long,
-        help = "Keep a new entry as it is, and do not look for a shorter one that reaches the same"
+        overrides_with = "trim",
+        help = "Keep a new entry as it is, which is the default. Of this and --trim, the last one \
+                counts"
     )]
     pub no_trim: bool,
     /// @brief What an entry costs.

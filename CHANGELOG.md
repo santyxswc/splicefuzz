@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### For 0.5.0: a queue in cycles, dictionaries, splicing and smaller corpora
 
-`splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and makes new entries shorter. It takes dictionaries, joins entries when the queue gives nothing new, and its random changes are mostly short. `splicefuzz cmin` reduces a corpus.
+`splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and can make new entries shorter. It takes dictionaries, joins entries when the queue gives nothing new, and its random changes are mostly short. `splicefuzz cmin` reduces a corpus.
 
 **What to do:** add `--deterministic` to a campaign with coverage that has to be repeated, because by default the time of an entry decides how often it is changed. `--schedule uniform --no-trim --block-sizes even` saves the same inputs as 0.4.0.
 
@@ -20,8 +20,8 @@ Commands and options:
 - Entries are joined with others, the start of one and the end of another, after a cycle that added nothing. `--no-splice` turns it off.
 - `--walk` makes every small change of a new entry once, up to 65536 inputs for an entry of at most 1024 bytes. AFL calls these the deterministic stages. It is off by default, and is not `--deterministic`.
 - `--block-sizes` with `small`, the default, and `even`, which is what 0.4.0 did.
-- `--schedule` with `explore`, the default, `fast`, after AFLFast, and `uniform`; `--no-favored`, which treats every entry the same; `--no-trim`; and `--cost`, which is `time` or `work`. `--cost work` without `--deterministic` also gives a campaign that can be repeated. `--cost time` with it is refused.
-- New entries are trimmed, with at most 512 executions for each one. A seed is not changed: its short form is a new entry.
+- `--schedule` with `explore`, the default, `fast`, after AFLFast, and `uniform`; `--no-favored`, which treats every entry the same; and `--cost`, which is `time` or `work`. `--cost work` without `--deterministic` also gives a campaign that can be repeated. `--cost time` with it is refused.
+- `--trim` makes new entries shorter, with at most 512 executions for each one. A seed is not changed: its short form is a new entry. It is off by default, because [the ablation](docs/ablation.md#trimming) found the campaigns without it better. `--no-trim` says the default.
 - `splicefuzz cmin -i <corpus> -o <reduced> -- <target>` copies to a new directory a few files that together reach exactly the pairs of an edge and a bucket of the whole corpus. Doing it again removes nothing. Files that crash the target or time out are listed and not kept, and give the exit code 1. Files that do not reach the same in two runs are reported.
 
 What is written:
@@ -31,6 +31,8 @@ What is written:
 
 Targets:
 
+- An [ablation](docs/ablation.md): splicefuzz against itself with one thing changed at a time, on the three roadblocks and on four libraries with known bugs, with ten campaigns for each cell. It decided the defaults of this version. The favored entries and the short blocks are worth the most, and trimming was worth less than nothing, so it is off.
+- `docs/performance.md` has the forkserver and the persistent mode next to AFL++ again, with the defaults of this version: 89 % of its executions per second with the forkserver on both targets, and 60 % and 54 % in persistent mode, where 0.4.0 had 59 % and 38 %.
 - Two more [roadblocks](docs/roadblocks.md): `whole-word`, which needs a dictionary, and `two-halves`, which needs splicing. Each one has a gate in the CI, with the configurations that do not get through it too.
 
 The libraries:
@@ -44,7 +46,7 @@ The libraries:
 
 - **A campaign with coverage and without `--deterministic` does not repeat any more**, unless it has `--schedule uniform` or `--cost work`. The line `repeat` says so.
 - The same seed gives other inputs than in 0.4.0, also with `--deterministic` and also with `--blind`, because the blocks are shorter.
-- A new entry is saved after it was calibrated and trimmed, and not before. If the fuzzer is killed with SIGKILL in between, it is lost.
+- A new entry is saved after it was calibrated, and trimmed with `--trim`, and not before. If the fuzzer is killed with SIGKILL in between, it is lost.
 - The line `repeat` has the schedule, `--deterministic` if the campaign had it, and every switch that is not at its default.
 - **`MutationOp` is no longer `Copy`.** In `splicefuzz-engine`, `Scheduler` has other methods and gives a `Choice`, `Ports` has `stages` in place of `mutator`, and `CampaignConfig`, `Event` and `Summary` have more. `HavocConfig` has `blocks`. In `splicefuzz`, `FuzzOptions`, `FuzzReport` and `Error` have more.
 
