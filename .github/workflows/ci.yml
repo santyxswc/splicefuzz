@@ -179,10 +179,11 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      - name: Install clang 14 and its symbolizer
+      # The runtimes of the sanitizers are a package of their own.
+      - name: Install clang 14, its sanitizers and its symbolizer
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang-14 llvm-14
+          sudo apt-get install --yes --no-install-recommends clang-14 libclang-rt-14-dev llvm-14
           clang-14 --version
       - name: Build splicefuzz
         run: cargo build --release --locked --package splicefuzz-cli
