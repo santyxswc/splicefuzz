@@ -150,7 +150,7 @@ fn a_file_that_is_no_dictionary_is_refused_and_nothing_starts() {
     // Larger than any dictionary, and what is not a file. Nothing waits for them.
     let large = write(&place, "large", "");
     let file = fs::OpenOptions::new().write(true).open(&large).unwrap();
-    file.set_len(1 << 40).unwrap();
+    file.set_len(10_000_000_000).unwrap();
     let link = large.with_file_name("link");
     symlink(write(&place, "words", WORDS), &link).unwrap();
     let fifo = large.with_file_name("fifo");
@@ -173,6 +173,8 @@ fn a_file_that_is_no_dictionary_is_refused_and_nothing_starts() {
         let reason = refused(path);
         assert!(reason.contains("cannot read the dictionary /"), "{reason}");
     }
+    // It takes no room on the disk, but whoever measures the directory sees its size.
+    file.set_len(0).unwrap();
 }
 
 #[test]
