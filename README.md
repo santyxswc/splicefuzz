@@ -289,7 +289,9 @@ The archive also has `splicefuzz-cc` and `splicefuzz-c++`, two links to `splicef
 CC=splicefuzz-cc CXX=splicefuzz-c++ ./configure
 ```
 
-An absolute path works too. `cargo install` gives only `splicefuzz`; [`docs/cli.md`](docs/cli.md#in-a-build-system) says how to make the two names.
+An absolute path works too.
+
+The crates are on [crates.io](https://crates.io/crates/splicefuzz-cli) from 0.5.0 on, and `cargo install --locked splicefuzz-cli` builds the program from them. They have no signed provenance, which the archive has ([`docs/supply-chain.md`](docs/supply-chain.md#what-is-not-covered)). `cargo install` gives only `splicefuzz`; [`docs/cli.md`](docs/cli.md#in-a-build-system) says how to make the two names.
 
 ## How it is designed
 
