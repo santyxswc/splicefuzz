@@ -19,7 +19,7 @@ use splicefuzz_engine::{
 };
 
 use crate::json::{
-    self, Amount, Coverage, Ending, Findings, Queue, Scheduling, escaped, microseconds,
+    self, Amount, Coverage, Ending, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
 };
 
 /// @brief Name and version of the format of a line.
@@ -54,6 +54,8 @@ enum Body {
         max_findings: usize,
         /// @brief Whether no decision looks at the clock.
         deterministic: bool,
+        /// @brief What is done to an entry.
+        mutations: Mutating,
         /// @brief The coverage. Left out if the executor reports none.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Announced>,
@@ -303,6 +305,7 @@ impl From<&Event> for Body {
                 progress: config.progress.into(),
                 max_findings: config.max_findings_per_kind.get(),
                 deterministic: config.is_deterministic(),
+                mutations: config.into(),
                 coverage: (*map_len > 0).then(|| Announced {
                     map_len: *map_len,
                     buckets: json::buckets(config.buckets),

@@ -11,7 +11,7 @@
 
 use splicefuzz::{
     CoverageMode, Error, Event, EventSink, ExecError, ExecutorKind, FuzzOptions, GreetingError,
-    SessionError, StopOnSignal, Watcher,
+    Mutations, SessionError, StopOnSignal, Watcher,
 };
 
 use crate::args::{Format, FuzzArguments};
@@ -138,6 +138,14 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         schedule: arguments.queue.schedule.into(),
         favored: !arguments.queue.no_favored,
         trim: !arguments.queue.no_trim,
+        cost: arguments.queue.cost.map(Into::into),
+        dictionaries: arguments.mutation.dictionaries,
+        mutations: Mutations {
+            blocks: arguments.mutation.block_sizes.into(),
+            splice: !arguments.mutation.no_splice,
+            walk: arguments.mutation.walk.then_some(Mutations::WALK_INPUTS),
+            ..Mutations::new()
+        },
         ..FuzzOptions::new(arguments.input, arguments.output, target)
     };
     // From here on a first Ctrl-C ends the campaign and not the program, also

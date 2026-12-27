@@ -20,7 +20,7 @@
 //! * [`MemoryCorpus`], [`MemoryFindings`] and [`Recorder`]: keep what they are
 //!   given.
 //! * [`ManualClock`] and [`StopFlag`]: handles that the test keeps a copy of.
-//! * [`ports`] and [`scheduled`]: put them together.
+//! * [`ports`], [`scheduled`] and [`with_stages`]: put them together.
 //!
 //! @example
 //!
@@ -53,18 +53,21 @@ pub use memory::{
 pub use target::SyntheticTarget;
 
 /// @brief The ports of a campaign in memory, with the feedback and the schedulers
-/// that ship, and one random stage.
-pub type MemoryPorts<X, M> = Ports<
+/// that ship, and any stages.
+pub type StagedPorts<X, G> = Ports<
     X,
     MemoryCorpus,
     MemoryFindings,
     CoverageFeedback,
     Configured,
-    Random<M>,
+    G,
     Recorder,
     ManualClock,
     StopFlag,
 >;
+
+/// @brief The same with one random stage.
+pub type MemoryPorts<X, M> = StagedPorts<X, Random<M>>;
 
 /// @brief Puts the ports of a campaign together.
 ///
@@ -102,10 +105,32 @@ pub fn ports<X: Executor, M: Mutator>(
 ///
 /// @return The same ports with the other scheduler.
 #[must_use]
-pub fn scheduled<X, M>(ports: MemoryPorts<X, M>, config: &CampaignConfig) -> MemoryPorts<X, M> {
+pub fn scheduled<X, G>(ports: StagedPorts<X, G>, config: &CampaignConfig) -> StagedPorts<X, G> {
     Ports {
         scheduler: Configured::new(config),
         ..ports
+    }
+}
+
+/// @brief Gives the ports other stages.
+///
+/// @param ports The ports.
+///
+/// @param stages The stages.
+///
+/// @return The same ports with them.
+pub fn with_stages<X, G, H>(ports: StagedPorts<X, G>, stages: H) -> StagedPorts<X, H> {
+    // The syntax for a changed field does not change a type.
+    Ports {
+        executor: ports.executor,
+        corpus: ports.corpus,
+        findings: ports.findings,
+        feedback: ports.feedback,
+        scheduler: ports.scheduler,
+        stages,
+        events: ports.events,
+        clock: ports.clock,
+        stop: ports.stop,
     }
 }
 

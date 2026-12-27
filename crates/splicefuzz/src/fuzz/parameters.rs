@@ -17,9 +17,10 @@ use std::fmt::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 
 use splicefuzz_core::Escaped;
+use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
 use splicefuzz_exec::CoverageMode;
-use splicefuzz_monitor::json::{self, Scheduling, microseconds};
+use splicefuzz_monitor::json::{self, Mutating, Scheduling, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
 use super::{ExecutorKind, FuzzOptions};
@@ -32,14 +33,18 @@ use super::{ExecutorKind, FuzzOptions};
 ///
 /// @param havoc The bounds of the mutator.
 ///
+/// @param words The words of the dictionaries.
+///
 /// @param executor The executor that was chosen.
 ///
 /// @return One line for each fact: a word, a space, and the value up to the end
-/// of the line. What the user gave is escaped.
+/// of the line. What the user gave is escaped. The words come last, each one as a
+/// line of a dictionary without its name.
 pub fn describe(
     options: &FuzzOptions,
     config: &CampaignConfig,
     havoc: &HavocConfig,
+    words: &Dictionary,
     executor: ExecutorKind,
 ) -> String {
     let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
@@ -52,6 +57,9 @@ pub fn describe(
         CoverageMode::Guards { maximum } => ("edges", maximum.to_string()),
     };
     let scheduling = Scheduling::from(config);
+    let mutating = Mutating::from(config);
+    let switch = |on: bool| if on { "on" } else { "off" }.to_owned();
+    let or_none = |number: Option<u32>| number.map_or_else(|| "none".to_owned(), |n| n.to_string());
     let mut text = String::from("splicefuzz-parameters 1\n");
     let mut line = |name: &str, value: String| {
         // Writing to a string does not fail.
@@ -68,25 +76,17 @@ pub fn describe(
     line("buckets", json::buckets(config.buckets).to_owned());
     line("calibration-runs", config.calibration_runs.to_string());
     line("schedule", scheduling.schedule.to_owned());
-    line(
-        "favored",
-        if scheduling.favored { "on" } else { "off" }.to_owned(),
-    );
+    line("favored", switch(scheduling.favored));
     line("cost", scheduling.cost.unwrap_or("none").to_owned());
-    line(
-        "trim-executions",
-        scheduling
-            .trim_executions
-            .map_or_else(|| "none".to_owned(), |most| most.to_string()),
-    );
+    line("trim-executions", or_none(scheduling.trim_executions));
+    line("block-sizes", mutating.block_sizes.to_owned());
+    line("splice", switch(mutating.splice));
+    line("walk-inputs", or_none(mutating.walk_inputs));
+    line("dictionary-tokens", words.tokens().len().to_string());
     line("budget-executions", executions);
     line("executor", executor.name().to_owned());
-    line(
-        "iterations",
-        options
-            .iterations_of(executor)
-            .map_or_else(|| "none".to_owned(), |most| most.to_string()),
-    );
+    let iterations = options.iterations_of(executor);
+    line("iterations", or_none(iterations.map(Into::into)));
     // The deadline that the seeds give is another one each time. The log has it.
     line(
         "timeout-us",
@@ -109,6 +109,11 @@ pub fn describe(
     for (name, value) in &options.env {
         line("env", format!("{}={}", escaped(name), escaped(value)));
     }
+    for word in words.tokens() {
+        // A quote is the only other thing that a dictionary has to escape.
+        let word = Escaped::new(word.as_slice()).to_string();
+        line("token", format!("\"{}\"", word.replace('"', "\\\"")));
+    }
     text
 }
 
@@ -117,7 +122,9 @@ mod tests {
     use std::time::Duration;
 
     use splicefuzz_core::coverage::Buckets;
-    use splicefuzz_engine::Schedule;
+    use splicefuzz_core::dictionary::{DictionaryLimits, parse};
+    use splicefuzz_core::mutation::CarriedBytes;
+    use splicefuzz_engine::{BlockSizes, Mutations, Schedule};
 
     use super::*;
 
@@ -136,7 +143,9 @@ mod tests {
             ..HavocConfig::default()
         };
         let describe = |options: &FuzzOptions, executor| {
-            super::describe(options, &options.config(7).unwrap(), &havoc, executor)
+            let nothing = Dictionary::new(Vec::new());
+            let config = options.config(7).unwrap();
+            super::describe(options, &config, &havoc, &nothing, executor)
         };
         let text = describe(&options, ExecutorKind::Persistent);
         let version = env!("CARGO_PKG_VERSION");
@@ -147,6 +156,7 @@ mod tests {
                  max-stack 64\nmax-findings 8\n\
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
                  schedule explore\nfavored on\ncost time\ntrim-executions 512\n\
+                 block-sizes small\nsplice on\nwalk-inputs none\ndictionary-tokens 0\n\
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
                  timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
@@ -179,14 +189,47 @@ mod tests {
             "{text}"
         );
         // Without coverage there is nothing to choose by.
-        let uniform = "\nschedule uniform\nfavored off\ncost none\ntrim-executions none\n";
+        let uniform = "\nschedule uniform\nfavored off\ncost none\ntrim-executions none\n\
+                       block-sizes small\nsplice off\nwalk-inputs none\n";
         assert!(text.contains(uniform), "{text}");
         options.coverage = CoverageMode::Guards { maximum: 1 };
         options.schedule = Schedule::Fast;
         options.favored = false;
         options.trim = false;
+        options.mutations = Mutations {
+            blocks: BlockSizes::Even,
+            splice: false,
+            walk: Some(Mutations::WALK_INPUTS),
+            tokens: 9,
+        };
         let text = describe(&options, ExecutorKind::ForkExec);
-        let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions none\n";
+        let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions none\n\
+                    block-sizes even\nsplice off\nwalk-inputs 65536\n";
         assert!(text.contains(fast), "{text}");
+    }
+
+    #[test]
+    fn the_words_can_be_read_back_as_a_dictionary() {
+        let options = FuzzOptions::new("seeds", "out", "a");
+        let all: Vec<u8> = (0..=255).collect();
+        let words = [&b"a\nseed 9"[..], b"\"", b"\\", b"\\\"\\x41", b" ", &all];
+        let words = Dictionary::new(words.into_iter().filter_map(CarriedBytes::new).collect());
+        let text = super::describe(
+            &options,
+            &options.config(7).unwrap(),
+            &HavocConfig::default(),
+            &words,
+            ExecutorKind::ForkExec,
+        );
+        assert!(text.contains("\ndictionary-tokens 6\n"), "{text}");
+        let lines = text.lines().filter_map(|line| line.strip_prefix("token "));
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), 6);
+        let limits = DictionaryLimits {
+            max_token_len: 256,
+            ..DictionaryLimits::default()
+        };
+        let again = parse(lines.join("\n").as_bytes(), 0, &limits).unwrap();
+        assert_eq!(again, words);
     }
 }

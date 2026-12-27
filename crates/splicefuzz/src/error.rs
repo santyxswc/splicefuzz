@@ -21,7 +21,9 @@ use splicefuzz_exec::{ExecError, SessionError, SpawnError};
 use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
 use splicefuzz_os::random::RandomError;
-use splicefuzz_store::{CorpusError, LoadError, SavedInput, Skipped, StoreError};
+use splicefuzz_store::{
+    CorpusError, DictionaryLoadError, LoadError, SavedInput, Skipped, StoreError,
+};
 use thiserror::Error;
 
 use crate::fuzz::ExecutorKind;
@@ -135,6 +137,13 @@ pub enum Error {
         "a deterministic campaign needs a budget in executions, such as 1000000x, and not a time"
     )]
     TimeBudget,
+    /// @brief The options ask for a campaign that no clock decides, in which an entry
+    /// costs the time that it takes.
+    #[error("a deterministic campaign cannot have the time of an entry as its cost")]
+    TimeCost,
+    /// @brief A dictionary was not read, or is none.
+    #[error(transparent)]
+    Dictionary(#[from] DictionaryLoadError),
     /// @brief The maximum length of an input is more than splicefuzz reads back.
     #[error("an input cannot have more than {maximum} bytes")]
     MaxLen {
@@ -307,6 +316,8 @@ impl Error {
             | Self::NoSeeds { .. }
             | Self::NoUsableSeed { .. }
             | Self::TimeBudget
+            | Self::TimeCost
+            | Self::Dictionary(_)
             | Self::BlindExecutor(_)
             | Self::HangTimeout { .. }
             | Self::MaxLen { .. }
@@ -474,6 +485,14 @@ mod tests {
         };
         let cases = [
             (Error::TimeBudget, ErrorClass::Rejected),
+            (Error::TimeCost, ErrorClass::Rejected),
+            (
+                Error::Dictionary(DictionaryLoadError::Read {
+                    path: "a".into(),
+                    source: ReadError::Link,
+                }),
+                ErrorClass::Rejected,
+            ),
             (Error::MaxLen { maximum: 1 }, ErrorClass::Rejected),
             (
                 Error::NoUsableSeed {

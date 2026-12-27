@@ -324,6 +324,16 @@ impl Change {
     }
 }
 
+/// @brief Where a walk is, for whoever cannot keep the [`Walk`] because it borrows
+/// the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Cursor {
+    /// @brief Where the next change starts.
+    place: u64,
+    /// @brief The number of the next change among those of its place.
+    choice: u64,
+}
+
 /// @brief Gives every change of a stage to an input, from its start to its end.
 ///
 /// Each change is for the input as it was given, and not for what the one before it
@@ -340,10 +350,8 @@ pub struct Walk<'a> {
     dictionary: &'a Dictionary,
     /// @brief The bounds.
     config: WalkConfig,
-    /// @brief Where the next change starts.
-    place: u64,
-    /// @brief The number of the next change among those of its place.
-    choice: u64,
+    /// @brief The next change.
+    at: Cursor,
     /// @brief How many changes were left out.
     skipped: u64,
 }
@@ -373,10 +381,25 @@ impl<'a> Walk<'a> {
             len: u32::try_from(input.len()).unwrap_or(u32::MAX),
             dictionary,
             config,
-            place: 0,
-            choice: 0,
+            at: Cursor::default(),
             skipped: 0,
         }
+    }
+
+    /// @brief Goes to where another walk was, with the same input and parameters.
+    ///
+    /// @param cursor What [`Walk::cursor`] gave there.
+    ///
+    /// @return The walk. What it left out is counted from here on.
+    pub(crate) const fn resumed_at(self, cursor: Cursor) -> Self {
+        Self { at: cursor, ..self }
+    }
+
+    /// @brief Says where the walk is.
+    ///
+    /// @return The place, for [`Walk::resumed_at`].
+    pub(crate) const fn cursor(&self) -> Cursor {
+        self.at
     }
 
     /// @brief Counts the changes that were left out so far.
@@ -391,22 +414,22 @@ impl<'a> Walk<'a> {
     ///
     /// @return Its place and its number there, or `None` after the last one.
     fn step(&mut self) -> Option<(u64, u64)> {
-        while self.place < self.stage.places(self.len) {
+        while self.at.place < self.stage.places(self.len) {
             let choices = self
                 .stage
-                .choices(self.place, self.len, self.dictionary, self.config);
-            if self.choice < choices {
-                let step = (self.place, self.choice);
-                self.choice = self.choice.saturating_add(1);
+                .choices(self.at.place, self.len, self.dictionary, self.config);
+            if self.at.choice < choices {
+                let step = (self.at.place, self.at.choice);
+                self.at.choice = self.at.choice.saturating_add(1);
                 return Some(step);
             }
             if choices == 0 {
                 // A later place has no more room, so there is none there either.
-                self.place = u64::MAX;
+                self.at.place = u64::MAX;
                 return None;
             }
-            self.place = self.place.saturating_add(1);
-            self.choice = 0;
+            self.at.place = self.at.place.saturating_add(1);
+            self.at.choice = 0;
         }
         None
     }

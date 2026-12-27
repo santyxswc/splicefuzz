@@ -6,33 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### For 0.5.0: smaller corpora, and pieces for better mutations
+### For 0.5.0: a queue in cycles, dictionaries, splicing and smaller corpora
 
-`splicefuzz cmin` reduces a corpus. The rest is in the library: **`splicefuzz fuzz` does not use dictionaries, splicing or walks yet**, and its campaigns are the same as before.
+`splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and makes new entries shorter. It takes dictionaries, joins entries when the queue gives nothing new, and its random changes are mostly short. `splicefuzz cmin` reduces a corpus.
 
-- `splicefuzz cmin -i <corpus> -o <reduced> -- <target>` copies to a new directory a few files that together reach exactly the pairs of an edge and a bucket of the whole corpus. Doing it again removes nothing. Files that crash the target or time out are listed and not kept, and give the exit code 1. Files that do not reach the same in two runs are reported.
-- The lineage record has the operations `insert-bytes` and `overwrite-bytes`, which carry their own bytes. `splicefuzz lineage` shows how many they are and the first 32, escaped. The number in `splicefuzz/format` is still 1: 0.4.0 refuses a record with one of them, names the line, and reads all the others.
-- `splicefuzz-core` has `dictionary`, a parser of dictionaries in the format of AFL with limits and a fuzz target, and `CarriedBytes`. **`MutationOp` is no longer `Copy`.** `Limits::carrying` makes room in a record for the bytes of an operation.
-- `splicefuzz-mutators` has `Havoc::with_dictionary`, `splice` and `walk`. `Havoc::new` makes the same choices as before.
-- `splicefuzz-store` has `load_dictionary` and `CorpusDirectory`, and reads lineage records of up to 256 KiB and two bytes more for each byte of the maximum length of an input.
-- `splicefuzz-engine` has `cmin`.
-
-`splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and makes new entries shorter. **What to do:** add `--deterministic` to a campaign with coverage that has to be repeated, because by default the time of an entry decides how often it is changed. `--schedule uniform --no-trim` saves the same inputs as 0.4.0.
+**What to do:** add `--deterministic` to a campaign with coverage that has to be repeated, because by default the time of an entry decides how often it is changed. `--schedule uniform --no-trim --block-sizes even` saves the same inputs as 0.4.0.
 
 #### Added in 0.5.0
 
-- `splicefuzz fuzz --schedule` with `explore`, the default, `fast`, after AFLFast, and `uniform`; `--no-favored`, which treats every entry the same; and `--no-trim`.
+Commands and options:
+
+- `splicefuzz fuzz -x <file>`, or `--dictionary`, takes the words of a dictionary in the format of AFL. It can be repeated. The words are written in `splicefuzz/parameters`, so the file is not needed to repeat the campaign. A directory with a file for each word is not taken, and words of a level above 0 are left out with a warning.
+- Entries are joined with others, the start of one and the end of another, after a cycle that added nothing. `--no-splice` turns it off.
+- `--walk` makes every small change of a new entry once, up to 65536 inputs for an entry of at most 1024 bytes. AFL calls these the deterministic stages. It is off by default, and is not `--deterministic`.
+- `--block-sizes` with `small`, the default, and `even`, which is what 0.4.0 did.
+- `--schedule` with `explore`, the default, `fast`, after AFLFast, and `uniform`; `--no-favored`, which treats every entry the same; `--no-trim`; and `--cost`, which is `time` or `work`. `--cost work` without `--deterministic` also gives a campaign that can be repeated. `--cost time` with it is refused.
 - New entries are trimmed, with at most 512 executions for each one. A seed is not changed: its short form is a new entry.
-- The log has the events `entry_trimmed` and `cycle_started`. `started` and the parameters have the schedule, the cost and the trimming, and the progress and the summary have the cycle, the favored entries and what trimming removed.
-- In `splicefuzz-engine`, the port `Stage`, the schedulers `Cycles` and `Configured`, and the set `Favored`. In `splicefuzz-core`, `PathId`, `Work`, and the functions of a `Trace` without its unstable positions. A fuzz target compares the set with one that is computed from nothing.
+- `splicefuzz cmin -i <corpus> -o <reduced> -- <target>` copies to a new directory a few files that together reach exactly the pairs of an edge and a bucket of the whole corpus. Doing it again removes nothing. Files that crash the target or time out are listed and not kept, and give the exit code 1. Files that do not reach the same in two runs are reported.
+
+What is written:
+
+- The log has the events `entry_trimmed` and `cycle_started`. `started`, the summary as JSON and the parameters have the schedule, the cost, the trimming and, in an object `mutations`, the blocks, the splicing, the walks and the number of words. The progress and the summary have the cycle, the favored entries and what trimming removed.
+- The lineage record has the operations `insert-bytes` and `overwrite-bytes`, which carry their own bytes, for words and for the end of another entry. `splicefuzz lineage` shows how many they are and the first 32, escaped. The number in `splicefuzz/format` is still 1: 0.4.0 refuses a record with one of them, names the line, and reads all the others.
+
+Targets:
+
+- Two more [roadblocks](docs/roadblocks.md): `whole-word`, which needs a dictionary, and `two-halves`, which needs splicing. Each one has a gate in the CI, with the configurations that do not get through it too.
+
+The libraries:
+
+- `splicefuzz-core` has `dictionary`, a parser of dictionaries with limits and a fuzz target, `CarriedBytes`, `PathId`, `Work`, and the functions of a `Trace` without its unstable positions. `Limits::carrying` makes room in a record for the bytes of an operation.
+- `splicefuzz-engine` has `cmin`, the port `Stage`, the schedulers `Cycles` and `Configured`, the set `Favored`, and `Mutations` and `BlockSizes`. A fuzz target compares the set with one that is computed from nothing.
+- `splicefuzz-mutators` has `Havoc::with_dictionary`, `splice`, `walk`, and `stages`, which puts them together for a campaign.
+- `splicefuzz-store` has `load_dictionary` and `CorpusDirectory`, and reads lineage records of up to 256 KiB and two bytes more for each byte of the maximum length of an input.
 
 #### Changed in 0.5.0
 
-- **A campaign with coverage and without `--deterministic` does not repeat any more**, unless it has `--schedule uniform`. The line `repeat` says so.
-- The same seed gives other inputs than in 0.4.0, also with `--deterministic`.
+- **A campaign with coverage and without `--deterministic` does not repeat any more**, unless it has `--schedule uniform` or `--cost work`. The line `repeat` says so.
+- The same seed gives other inputs than in 0.4.0, also with `--deterministic` and also with `--blind`, because the blocks are shorter.
 - A new entry is saved after it was calibrated and trimmed, and not before. If the fuzzer is killed with SIGKILL in between, it is lost.
-- The line `repeat` has the schedule, and `--deterministic` if the campaign had it.
-- In `splicefuzz-engine`, `Scheduler` has other methods and gives a `Choice`, `Ports` has `stages` in place of `mutator`, and `CampaignConfig`, `Event` and `Summary` have more. In `splicefuzz`, `FuzzOptions` and `FuzzReport` have more.
+- The line `repeat` has the schedule, `--deterministic` if the campaign had it, and every switch that is not at its default.
+- **`MutationOp` is no longer `Copy`.** In `splicefuzz-engine`, `Scheduler` has other methods and gives a `Choice`, `Ports` has `stages` in place of `mutator`, and `CampaignConfig`, `Event` and `Summary` have more. `HavocConfig` has `blocks`. In `splicefuzz`, `FuzzOptions`, `FuzzReport` and `Error` have more.
 
 ## [0.4.0] - 2026-12-27
 

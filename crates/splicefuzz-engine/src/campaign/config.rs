@@ -179,6 +179,88 @@ impl Cost {
     }
 }
 
+/// @brief How long the blocks are that a random mutation inserts, removes or
+/// writes over.
+///
+/// @see `Havoc` in `splicefuzz-mutators`, which draws them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum BlockSizes {
+    /// @brief Short ones most of the time, and now and then one of any length.
+    #[default]
+    Small,
+    /// @brief Every number of bits with the same probability, up to the largest
+    /// block. It is what version 0.4.0 did.
+    Even,
+}
+
+impl BlockSizes {
+    /// @brief Gives the name.
+    ///
+    /// @return `small` or `even`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Even => "even",
+        }
+    }
+}
+
+/// @brief What the stages of a campaign do to an entry.
+///
+/// The campaign works through the stages in its ports and does not look at this.
+/// It is here so that one value says all that decides a campaign, like
+/// [`CampaignConfig::schedule`]. `stages` in `splicefuzz-mutators` makes the
+/// stages of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Mutations {
+    /// @brief How long the blocks of the random mutations are.
+    pub blocks: BlockSizes,
+    /// @brief Whether an entry is joined with another one in a cycle that comes
+    /// after one without a new entry. It needs a schedule that has cycles, so it
+    /// decides nothing with [`Schedule::Uniform`].
+    pub splice: bool,
+    /// @brief Most inputs of the walks that an entry gets in its first turn. With
+    /// `None` it gets none.
+    pub walk: Option<NonZeroU32>,
+    /// @brief How many words of a dictionary there are.
+    pub tokens: usize,
+}
+
+impl Mutations {
+    /// @brief Most inputs of the walks of an entry, if there are walks and nothing
+    /// else is said.
+    ///
+    /// All the walks take about 440 inputs for each byte, without the words of a
+    /// dictionary. So this is enough for all of them on an entry of 140 bytes.
+    pub const WALK_INPUTS: NonZeroU32 = match NonZeroU32::new(1 << 16) {
+        Some(inputs) => inputs,
+        None => NonZeroU32::MIN,
+    };
+
+    /// @brief Gives what a campaign does if nothing else is said.
+    ///
+    /// @return Small blocks, splicing, no walks and no words.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            blocks: BlockSizes::Small,
+            splice: true,
+            walk: None,
+            tokens: 0,
+        }
+    }
+}
+
+impl Default for Mutations {
+    /// @brief The same as [`Mutations::new`].
+    ///
+    /// @return The values.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// @brief What decides how a campaign runs, apart from its ports.
 ///
 /// @example
@@ -235,6 +317,8 @@ pub struct CampaignConfig {
     /// @note Each execution can add one operation to the lineage of the entry. The
     /// limits of whoever reads the record have to allow for them.
     pub trim: Option<NonZeroU32>,
+    /// @brief What the stages do. It is for whoever makes them, like `schedule`.
+    pub mutations: Mutations,
 }
 
 impl CampaignConfig {
@@ -279,7 +363,8 @@ impl CampaignConfig {
     /// @return The configuration: progress every 1000 executions, at most 8
     /// findings of each kind, the classic buckets, 5 runs of each entry, the
     /// deadline of the executor, the schedule [`Schedule::Explore`] with favored
-    /// entries and without the clock, and up to 512 executions to trim an entry.
+    /// entries and without the clock, up to 512 executions to trim an entry, and
+    /// the stages of [`Mutations::new`].
     #[must_use]
     pub const fn new(seed: u64, budget: Budget) -> Self {
         Self {
@@ -294,19 +379,27 @@ impl CampaignConfig {
             favored: true,
             cost: Cost::Work,
             trim: Some(Self::TRIM_EXECUTIONS),
+            mutations: Mutations::new(),
         }
     }
 
     /// @brief Turns off what came after version 0.4.0.
     ///
-    /// @return The same configuration with [`Schedule::Uniform`] and without
-    /// trimming. With the scheduler of it, a campaign saves the same inputs as one
-    /// of 0.4.0.
+    /// @return The same configuration with [`Schedule::Uniform`], without trimming,
+    /// and with [`BlockSizes::Even`] and nothing else in its mutations. With the
+    /// scheduler and the stages of it, a campaign saves the same inputs as one of
+    /// 0.4.0.
     #[must_use]
     pub const fn uniform(self) -> Self {
         Self {
             schedule: Schedule::Uniform,
             trim: None,
+            mutations: Mutations {
+                blocks: BlockSizes::Even,
+                splice: false,
+                walk: None,
+                tokens: 0,
+            },
             ..self
         }
     }
@@ -327,6 +420,14 @@ impl CampaignConfig {
                     Deadline::Fixed
                 )
             )
+    }
+
+    /// @brief Tells whether entries are joined with others.
+    ///
+    /// @return Whether that is asked for and the schedule has cycles.
+    #[must_use]
+    pub const fn splices(&self) -> bool {
+        self.mutations.splice && !matches!(self.schedule, Schedule::Uniform)
     }
 
     /// @brief Tells whether the choice of the entries looks at the clock.

@@ -21,7 +21,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
 
-Lo que todavía no hace: `fuzz` no une dos entradas ni usa diccionarios, aunque la biblioteca ya tiene las dos cosas, no minimiza un fallo, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez. Todo eso está [previsto](#versiones).
+Lo que todavía no hace: `fuzz` no minimiza un fallo, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez, salvo que esté en un diccionario (`-x`). Todo eso está [previsto](#versiones).
 
 **El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 
@@ -143,7 +143,7 @@ target     /work/target/magic-bytes
 output     target/blind
 ```
 
-En [`docs/roadblocks.md`](docs/roadblocks.md) hay diez campañas de cada tipo, con un presupuesto mayor: todas las que usan cobertura encuentran el error, y ninguna de las ciegas lo hace.
+En [`docs/roadblocks.md`](docs/roadblocks.md) hay cincuenta campañas de cada tipo sobre este programa, con un presupuesto mayor: todas las que usan cobertura encuentran el error, y ninguna de las ciegas lo hace.
 
 Una campaña que se repite en otro directorio deja los mismos archivos. De la comparación solo quedan fuera el registro, que tiene tiempos, y lo que escribió el target, que puede tener direcciones de memoria. Primero sale el resumen, y después `diff` no encuentra diferencias:
 

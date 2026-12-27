@@ -20,7 +20,7 @@ use std::time::Duration;
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
-use splicefuzz::{Buckets, Budget, ExecutorKind, ITERATIONS, Schedule};
+use splicefuzz::{BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, Schedule};
 
 use crate::{exit, value};
 
@@ -206,6 +206,9 @@ pub struct FuzzArguments {
     /// @brief How the queue is gone through.
     #[command(flatten)]
     pub queue: QueueArguments,
+    /// @brief What is done to an entry.
+    #[command(flatten)]
+    pub mutation: MutationArguments,
     /// @brief Whether the progress is not shown.
     #[arg(long, help = "Do not write the progress on the standard error")]
     pub quiet: bool,
@@ -303,6 +306,101 @@ pub struct QueueArguments {
         help = "Keep a new entry as it is, and do not look for a shorter one that reaches the same"
     )]
     pub no_trim: bool,
+    /// @brief What an entry costs.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "COST",
+        help = "What makes an entry cheap, besides being short. By default it is time, and work \
+                with --deterministic. It changes nothing with --schedule uniform"
+    )]
+    pub cost: Option<Effort>,
+}
+
+/// @brief The arguments of `splicefuzz fuzz` about how an entry is changed.
+#[derive(Debug, Args)]
+pub struct MutationArguments {
+    /// @brief The dictionaries.
+    #[arg(
+        short = 'x',
+        long = "dictionary",
+        value_name = "FILE",
+        help = "Use the words of this file, a dictionary in the form of AFL. Can be repeated"
+    )]
+    pub dictionaries: Vec<PathBuf>,
+    /// @brief Whether entries are not joined.
+    #[arg(
+        long,
+        help = "Do not join an entry with others when a whole cycle found nothing. It changes \
+                nothing with --schedule uniform"
+    )]
+    pub no_splice: bool,
+    /// @brief Whether an entry gets every small change.
+    #[arg(
+        long,
+        help = "Make every small change of a new entry once, in order, before the random ones. \
+                AFL calls these the deterministic stages; --deterministic is something else"
+    )]
+    pub walk: bool,
+    /// @brief How long the blocks are.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = Blocks::Small,
+        value_name = "SIZES",
+        help = "How long the blocks are that a random change inserts, removes or overwrites"
+    )]
+    pub block_sizes: Blocks,
+}
+
+/// @brief The values of `--cost`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Effort {
+    /// @brief How long it takes.
+    #[value(help = "How long the target takes. The campaign cannot be repeated then")]
+    Time,
+    /// @brief What the trace says.
+    #[value(help = "How many edges the target passes, which is the same in each run")]
+    Work,
+}
+
+impl From<Effort> for Cost {
+    /// @brief Gives the cost of a name.
+    ///
+    /// @param effort The value of the option.
+    ///
+    /// @return The cost.
+    fn from(effort: Effort) -> Self {
+        match effort {
+            Effort::Time => Self::Time,
+            Effort::Work => Self::Work,
+        }
+    }
+}
+
+/// @brief The values of `--block-sizes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Blocks {
+    /// @brief Most of them are short.
+    #[value(help = "Up to 31 bytes in 3 of 4 blocks, and up to 4096 in 1 of 16")]
+    Small,
+    /// @brief Short and long ones are as frequent.
+    #[value(help = "Every power of two up to 4096 as often, as version 0.4.0 did")]
+    Even,
+}
+
+impl From<Blocks> for BlockSizes {
+    /// @brief Gives the sizes of a name.
+    ///
+    /// @param blocks The value of the option.
+    ///
+    /// @return The sizes.
+    fn from(blocks: Blocks) -> Self {
+        match blocks {
+            Blocks::Small => Self::Small,
+            Blocks::Even => Self::Even,
+        }
+    }
 }
 
 /// @brief The values of `--executor`.

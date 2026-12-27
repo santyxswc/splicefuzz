@@ -16,7 +16,9 @@ use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::mutation::MutationOp;
 use splicefuzz_core::rng::Rng;
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{Budget, CampaignConfig, Execution, Executor, FindingKind, Mutator};
+use splicefuzz_engine::{
+    BlockSizes, Budget, CampaignConfig, Execution, Executor, FindingKind, Mutator,
+};
 use splicefuzz_mutators::{Havoc, HavocConfig};
 use splicefuzz_synthetic::{MemoryPorts, SyntheticTarget, ports};
 
@@ -26,12 +28,13 @@ pub const MAX_LEN: u32 = 64;
 /// @brief Seeds that satisfy none of the conditions of [`target`].
 pub const SEEDS: [&str; 3] = ["GET /", "PUT / x", "key=value"];
 
-/// @brief A mutator with small bounds.
+/// @brief A mutator with small bounds and the blocks of 0.4.0.
 ///
 /// @return The mutator.
 pub fn havoc() -> Havoc {
     Havoc::new(HavocConfig {
         max_len: MAX_LEN,
+        blocks: BlockSizes::Even,
         ..HavocConfig::default()
     })
 }

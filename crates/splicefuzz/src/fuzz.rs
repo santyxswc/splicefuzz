@@ -16,9 +16,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::Buckets;
+use splicefuzz_core::dictionary::{Dictionary, DictionaryLimits};
 use splicefuzz_engine::{
     Budget, CampaignConfig, CampaignError, Configured, Cost, CoverageFeedback, Deadline,
-    DeadlineRule, Executor as _, Ports, ProgressInterval, Random, Schedule, StopSignal, Summary,
+    DeadlineRule, Executor as _, Mutations, Ports, ProgressInterval, Schedule, StopSignal, Summary,
     campaign,
 };
 use splicefuzz_exec::{
@@ -27,9 +28,9 @@ use splicefuzz_exec::{
     Tally, TargetCommand, TargetGuards,
 };
 use splicefuzz_monitor::JsonLines;
-use splicefuzz_mutators::{Havoc, HavocConfig};
+use splicefuzz_mutators::{HavocConfig, stages};
 use splicefuzz_os::{file, random};
-use splicefuzz_store::{Campaign, SeedLimits, Seeds, StoreLimits, load_seeds};
+use splicefuzz_store::{Campaign, SeedLimits, Seeds, StoreLimits, load_dictionary, load_seeds};
 
 use crate::{Error, target};
 
@@ -160,6 +161,18 @@ pub struct FuzzOptions {
     /// @brief Whether a new entry is made shorter, as long as it reaches the same.
     /// `true` by default. A blind campaign never does it.
     pub trim: bool,
+    /// @brief What the effort of an entry is measured in. By default it is
+    /// [`Cost::Work`] in a deterministic campaign and [`Cost::Time`] in any other.
+    /// It changes nothing with [`Schedule::Uniform`].
+    pub cost: Option<Cost>,
+    /// @brief Files with words that the target may compare its input with, in the
+    /// form of AFL. None by default. All of them together have the limits of
+    /// [`DictionaryLimits`], except for the size of the text, which is for each.
+    pub dictionaries: Vec<PathBuf>,
+    /// @brief What is done to an entry in its turn. [`Mutations::new`] by default.
+    /// Its `tokens` is not looked at, because the dictionaries say how many words
+    /// there are. Its `splice` changes nothing with [`Schedule::Uniform`].
+    pub mutations: Mutations,
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
     pub capture_capacity: u64,
@@ -202,6 +215,9 @@ impl FuzzOptions {
             schedule: engine.schedule,
             favored: engine.favored,
             trim: true,
+            cost: None,
+            dictionaries: Vec::new(),
+            mutations: engine.mutations,
             capture_capacity: 1 << 20,
         }
     }
@@ -211,24 +227,32 @@ impl FuzzOptions {
     /// @param seed The seed.
     ///
     /// @return The configuration. Without a budget it has the largest number of
-    /// executions, which no campaign reaches.
+    /// executions, which no campaign reaches. It has no words yet: the
+    /// dictionaries were not read.
     ///
     /// @retval `Err(_)` The options contradict each other.
     fn config(&self, seed: u64) -> Result<CampaignConfig, Error> {
         let budget = self.budget.unwrap_or(Budget::Executions(u64::MAX));
         let blind = self.coverage == CoverageMode::Off;
         let default = CampaignConfig::new(seed, budget);
+        let schedule = if blind {
+            Schedule::Uniform
+        } else {
+            self.schedule
+        };
         let config = CampaignConfig {
-            schedule: if blind {
-                Schedule::Uniform
-            } else {
-                self.schedule
-            },
+            schedule,
             favored: self.favored,
-            cost: if self.deterministic {
-                Cost::Work
-            } else {
-                Cost::Time
+            cost: match self.cost {
+                Some(Cost::Time) if self.deterministic => return Err(Error::TimeCost),
+                Some(cost) => cost,
+                None if self.deterministic => Cost::Work,
+                None => Cost::Time,
+            },
+            mutations: Mutations {
+                splice: self.mutations.splice && schedule != Schedule::Uniform,
+                tokens: 0,
+                ..self.mutations
             },
             trim: default.trim.filter(|_| self.trim && !blind),
             progress: if self.deterministic {
@@ -258,6 +282,31 @@ impl FuzzOptions {
             return Err(Error::BlindExecutor(executor));
         }
         Ok(config)
+    }
+
+    /// @brief Reads the dictionaries.
+    ///
+    /// @return The words of all of them, each one once, and those that were left
+    /// out because of their level.
+    ///
+    /// @retval `Err(Error::Dictionary(_))` One of them cannot be read or is none, or
+    /// they have too many words together.
+    fn words(&self) -> Result<(Dictionary, usize), Error> {
+        let mut limits = DictionaryLimits::default();
+        let mut tokens = Vec::new();
+        let mut above_level: usize = 0;
+        for path in &self.dictionaries {
+            let words = load_dictionary(path, 0, &limits)?;
+            let entries = words
+                .tokens()
+                .len()
+                .saturating_add(words.repeated())
+                .saturating_add(words.above_level());
+            limits.max_tokens = limits.max_tokens.saturating_sub(entries);
+            above_level = above_level.saturating_add(words.above_level());
+            tokens.extend_from_slice(words.tokens());
+        }
+        Ok((Dictionary::new(tokens), above_level))
     }
 
     /// @brief Gives the deadline of the first execution.
@@ -382,8 +431,9 @@ impl FuzzOptions {
 /// same number of executions save the same inputs under the same names, if what
 /// the target does depends only on its input, nothing times out, and
 /// [`CampaignConfig::schedule_has_clock`] is `false`. That is so with
-/// [`FuzzOptions::deterministic`], with [`Schedule::Uniform`] and in a blind
-/// campaign.
+/// [`FuzzOptions::deterministic`], with [`Cost::Work`], with [`Schedule::Uniform`]
+/// and in a blind campaign. The words of a dictionary count as an option: they are
+/// written in the output directory, so the file is not needed again.
 ///
 /// @param options What to fuzz, and how.
 ///
@@ -418,6 +468,12 @@ impl FuzzOptions {
 ///
 /// @retval `Err(Error::TimeBudget)` A deterministic campaign has a budget that
 /// is a time.
+///
+/// @retval `Err(Error::TimeCost)` A deterministic campaign has the time of an entry
+/// as its cost.
+///
+/// @retval `Err(Error::Dictionary(_))` A dictionary cannot be read, or a line of it
+/// is wrong. Nothing was run.
 ///
 /// @retval `Err(Error::MaxLen { .. })` The maximum length is over [`MAX_LEN`].
 ///
@@ -486,7 +542,9 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         Some(seed) => seed,
         None => random::number()?,
     };
-    let config = options.config(seed)?;
+    let mut config = options.config(seed)?;
+    let (words, words_above_level) = options.words()?;
+    config.mutations.tokens = words.tokens().len();
     let command = options.command()?;
     let clean = options.fork_exec(&command)?;
     let executor = options.choose(&command, clean.guards())?;
@@ -505,6 +563,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let seeds_used = seeds.len();
     let havoc = HavocConfig {
         max_len: options.max_len,
+        blocks: options.mutations.blocks,
         ..HavocConfig::default()
     };
     let limits = StoreLimits {
@@ -512,7 +571,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         max_diagnostics_len: usize::try_from(options.capture_capacity).unwrap_or(usize::MAX),
         ..StoreLimits::default()
     };
-    let parameters = parameters::describe(&options, &config, &havoc, executor);
+    let parameters = parameters::describe(&options, &config, &havoc, &words, executor);
     let store = Campaign::create_with_parameters(&options.output, seeds, limits, &parameters)
         .map_err(Error::Output)?;
     let iterations = options.iterations_of(executor);
@@ -528,6 +587,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         options: &options,
         config,
         havoc,
+        words,
         clean,
         store,
         log,
@@ -566,6 +626,8 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         guards: done.guards,
         target: program,
         output: options.output,
+        dictionaries: options.dictionaries,
+        words_above_level,
         seeds_used,
         skipped: done.log.skipped,
         incomplete_sweeps: tally.incomplete_sweeps,
@@ -582,6 +644,8 @@ struct Around<'a, T, V> {
     config: CampaignConfig,
     /// @brief The one of the mutator.
     havoc: HavocConfig,
+    /// @brief The words of the dictionaries.
+    words: Dictionary,
     /// @brief The executor whose word is the last one.
     clean: ForkExec,
     /// @brief The output directory.
@@ -631,7 +695,7 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             corpus: self.store.queue(),
             findings: self.store,
             scheduler: Configured::new(&self.config),
-            stages: Random::new(Havoc::new(self.havoc)),
+            stages: stages(&self.config.mutations, self.havoc, &self.words),
             events: (self.log, self.watcher),
             clock: Stopwatch::start(),
             stop: self.stop,

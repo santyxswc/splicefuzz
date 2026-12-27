@@ -431,6 +431,67 @@ fn the_rare_path_gets_more_than_the_common_one() {
 }
 
 #[test]
+fn with_fast_a_late_entry_catches_up_until_it_gets_the_maximum() {
+    let stable = Positions::new(MAP);
+    for (power, favored) in POWERS
+        .into_iter()
+        .flat_map(|power| [(power, true), (power, false)])
+    {
+        let mut cycles = Cycles::new(power, favored);
+        cycles.begin(MAP);
+        let mut rng = Streams::from_seed(1).selection;
+        // An entry with 20 turns, and then one that is as good, for something else.
+        cycles.add(&candidate(1), &trace([1]), &stable).unwrap();
+        for _ in 0..20 {
+            assert_eq!(cycles.choose(NonZeroUsize::MIN, &mut rng).position, 0);
+        }
+        cycles.add(&candidate(1), &trace([2]), &stable).unwrap();
+        let two = NonZeroUsize::new(2).unwrap();
+        let mut order = Vec::new();
+        for _ in 0..40 {
+            let choice = cycles.choose(two, &mut rng);
+            order.push((cycles.state().cycle, choice.position, choice.energy.get()));
+        }
+        let first = order.iter().filter(|(cycle, ..)| *cycle == 20);
+        let energies: Vec<u32> = first.map(|(.., energy)| *energy).collect();
+        if power == Power::Fast {
+            // No input was counted for any path, so only the turns decide.
+            assert_eq!(energies, [256, 256, 512, 1024, 2048, 4096]);
+            // From then on both get the same.
+            assert!(order[6..].iter().all(|(.., energy)| *energy == 4096));
+        } else {
+            assert_eq!(energies, [256]);
+        }
+        let later = &order[energies.len()..];
+        assert!(
+            later
+                .iter()
+                .map(|(_, entry, _)| *entry)
+                .eq((0..later.len()).map(|n| n % 2))
+        );
+    }
+}
+
+#[test]
+fn with_fast_an_entry_that_is_not_the_best_any_more_does_not_catch_up() {
+    let stable = Positions::new(MAP);
+    let mut cycles = Cycles::new(Power::Fast, true);
+    cycles.begin(MAP);
+    let mut rng = Streams::from_seed(1).selection;
+    cycles.add(&candidate(1), &trace([1]), &stable).unwrap();
+    for _ in 0..20 {
+        cycles.choose(NonZeroUsize::MIN, &mut rng);
+    }
+    cycles.add(&candidate(100), &trace([2]), &stable).unwrap();
+    let two = NonZeroUsize::new(2).unwrap();
+    assert_eq!(cycles.choose(two, &mut rng).position, 1);
+    // A cheaper one for the same comes while it catches up.
+    cycles.add(&candidate(1), &trace([2]), &stable).unwrap();
+    let three = NonZeroUsize::new(3).unwrap();
+    assert_eq!(cycles.choose(three, &mut rng).position, 2);
+}
+
+#[test]
 fn a_path_is_counted_up_to_the_end() {
     let stable = Positions::new(MAP);
     let path = |position| trace([position]).path(&stable).unwrap();

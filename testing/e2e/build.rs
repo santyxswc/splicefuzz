@@ -178,7 +178,7 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
 /// @brief The roadblocks of `targets/`. They are built with the optimizer, as a
 /// program that somebody fuzzes is, and without a sanitizer. A static program
 /// starts sooner, and a gate starts them more than a million times.
-const ROADBLOCKS: [&str; 1] = ["magic-bytes"];
+const ROADBLOCKS: [&str; 3] = ["magic-bytes", "two-halves", "whole-word"];
 
 /// @brief The harness of `targets/`, and whether it has AddressSanitizer: its
 /// bug is only seen with it.

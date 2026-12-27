@@ -16,7 +16,7 @@ use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::lineage::{EntryId, Lineage, encode};
 use splicefuzz_core::mutation::{CarriedBytes, IntegerLayout, IntegerValue, MutationOp, apply_all};
 use splicefuzz_core::rng::Rng;
-use splicefuzz_engine::Mutator as _;
+use splicefuzz_engine::{BlockSizes, Mutator as _};
 use splicefuzz_mutators::{Havoc, HavocConfig};
 
 /// @brief Mutates an input without a dictionary, and checks everything that holds
@@ -77,7 +77,7 @@ fn check(
     (input, applied)
 }
 
-/// @brief Makes the bounds of a test.
+/// @brief Makes the bounds of a test, with small blocks.
 ///
 /// @param max_len The longest input.
 ///
@@ -91,6 +91,7 @@ fn config(max_len: u32, max_block: u32, max_stack: u32) -> HavocConfig {
         max_len,
         max_block: NonZeroU32::new(max_block).unwrap(),
         max_stack: NonZeroU32::new(max_stack).unwrap(),
+        blocks: BlockSizes::Small,
     }
 }
 
@@ -236,6 +237,58 @@ fn every_operation_appears_as_often_as_it_weighs() {
         let expected = calls * weight / 20;
         assert!(counts[kind].abs_diff(expected) < 400, "{kind}: {counts:?}");
     }
+}
+
+/// @brief Draws the lengths of many removed blocks, which are what one operation
+/// draws and nothing cuts.
+///
+/// @param blocks Their distribution.
+///
+/// @param len The length of the input.
+///
+/// @return The lengths.
+fn removed(blocks: BlockSizes, len: usize) -> Vec<u32> {
+    let config = HavocConfig {
+        blocks,
+        ..config(1 << 20, 4096, 1)
+    };
+    let input = vec![b'x'; len];
+    let length = |seed| match mutate(config, seed, &input).1[0] {
+        MutationOp::Delete { len, .. } => Some(len.get()),
+        _ => None,
+    };
+    (0..60_000).filter_map(length).collect()
+}
+
+#[test]
+fn most_small_blocks_are_short_and_some_are_not() {
+    let small = removed(BlockSizes::Small, 9000);
+    let even = removed(BlockSizes::Even, 9000);
+    let part = |lengths: &[u32], range: std::ops::RangeInclusive<u32>| {
+        let found = lengths.iter().filter(|len| range.contains(len)).count();
+        found * 1000 / lengths.len()
+    };
+    // The first tier has 750 of 1000. The other two also have short blocks: 5 of
+    // 7 numbers of bits, and 5 of 13. The deviation of these is under 6.
+    assert!((880..935).contains(&part(&small, 1..=31)), "{small:?}");
+    assert!((355..415).contains(&part(&even, 1..=31)));
+    // One tier of 16, and one number of bits of 13.
+    assert!((1..12).contains(&part(&small, 4096..=4096)));
+    assert!((60..95).contains(&part(&even, 4096..=4096)));
+    let mean = |lengths: &[u32]| {
+        let sum: u64 = lengths.iter().copied().map(u64::from).sum();
+        sum / u64::try_from(lengths.len()).unwrap()
+    };
+    assert!((45..80).contains(&mean(&small)), "{}", mean(&small));
+    assert!((720..860).contains(&mean(&even)), "{}", mean(&even));
+}
+
+#[test]
+fn both_sizes_are_the_same_if_every_block_has_to_be_short() {
+    let small = |len| removed(BlockSizes::Small, len);
+    let even = |len| removed(BlockSizes::Even, len);
+    assert_eq!(small(32), even(32));
+    assert_ne!(small(33), even(33));
 }
 
 #[test]

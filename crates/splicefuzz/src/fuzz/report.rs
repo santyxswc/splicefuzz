@@ -19,7 +19,7 @@ use serde::{Serialize, Serializer};
 use splicefuzz_engine::{CampaignConfig, Summary};
 use splicefuzz_exec::{SessionError, TargetGuards};
 use splicefuzz_monitor::json::{
-    self, Coverage, Findings, Queue, Scheduling, escaped, microseconds,
+    self, Coverage, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
 };
 use splicefuzz_store::{Skipped, StoredFile};
 
@@ -71,6 +71,14 @@ pub struct FuzzReport {
     ///
     /// @warning Its name can hold anything. Escape it before it is shown.
     pub output: PathBuf,
+    /// @brief The dictionaries, as they were given. How many words they have
+    /// together is in `config`.
+    ///
+    /// @warning Their names can hold anything. Escape them before they are shown.
+    pub dictionaries: Vec<PathBuf>,
+    /// @brief Words that are not used because the dictionary gives them a level
+    /// above 0.
+    pub words_above_level: usize,
     /// @brief How many seeds the queue has.
     pub seeds_used: usize,
     /// @brief The entries of the directory of seeds that are not used.
@@ -123,6 +131,12 @@ impl FuzzReport {
         if more > 0 {
             found.push(format!(
                 "{more} more seeds are not used, and the log names them"
+            ));
+        }
+        if self.words_above_level > 0 {
+            found.push(format!(
+                "{} words of the dictionaries are not used, because their level is above 0",
+                self.words_above_level
             ));
         }
         if let Some(guards) = self.guards {
@@ -196,6 +210,8 @@ struct Document {
     /// @brief How the queue was gone through, and whether entries were trimmed.
     #[serde(flatten)]
     scheduling: Scheduling,
+    /// @brief What was done to an entry.
+    mutations: Mutating,
     /// @brief How the inputs were run.
     executor: &'static str,
     /// @brief Most inputs of one process.
@@ -301,6 +317,7 @@ impl Serialize for FuzzReport {
             seed: self.seed.to_string(),
             deterministic: self.deterministic,
             scheduling: (&self.config).into(),
+            mutations: (&self.config).into(),
             executor: self.executor.name(),
             iterations: self.iterations,
             timeout_us: microseconds(self.timeout),
@@ -366,6 +383,8 @@ mod tests {
             guards: None,
             target: "/target".into(),
             output: "out".into(),
+            dictionaries: Vec::new(),
+            words_above_level: 0,
             seeds_used: 1,
             skipped: Vec::new(),
             incomplete_sweeps: 0,
@@ -458,6 +477,27 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn words_that_are_not_used_are_a_warning() {
+        let mut report = report();
+        report.words_above_level = 3;
+        report.config.mutations.tokens = 12;
+        assert_eq!(
+            report.warnings(),
+            ["3 words of the dictionaries are not used, because their level is above 0"]
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["mutations"],
+            serde_json::json!({
+                "block_sizes": "small",
+                "splice": true,
+                "walk_inputs": null,
+                "dictionary_tokens": 12,
+            })
+        );
     }
 
     #[test]

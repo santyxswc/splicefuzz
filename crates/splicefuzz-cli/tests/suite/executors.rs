@@ -200,6 +200,13 @@ fn every_executor_gives_the_same_campaign() {
             1,
             &ALIVE,
         ),
+        // Nor do the stages.
+        (
+            "planted-harness",
+            "--budget 1500x --max-len 48 --walk --no-splice --block-sizes even",
+            1,
+            &ALIVE,
+        ),
     ] {
         let campaign = |executor: &str, round: u32| {
             let place = Place::new(&format!("same-{program}-{executor}-{round}"), &SEEDS);
@@ -320,7 +327,7 @@ fn an_input_that_is_only_slow_is_counted_and_not_saved() {
         let seeds: [(&str, &[u8]); 2] = [("a", b"g"), ("b", b"b")];
         let place = Place::new(&format!("slow-{executor}"), &seeds);
         let options = format!(
-            "--seed 1 --budget 7x --timeout 250ms --hang-timeout 120s --env STATE=slow \
+            "--seed 2 --budget 7x --timeout 250ms --hang-timeout 120s --env STATE=slow \
              --format json --quiet --executor {executor}"
         );
         let output = run(&place, &options, &["planted-harness"]);
@@ -538,7 +545,10 @@ fn a_target_that_cannot_be_started_again_ends_the_campaign() {
         }
         let line = complaint(&finish(child), 4);
         assert!(line.contains("after 3 attempts in a row"), "{line}");
-        assert!(line.ends_with("ended by itself (exit code 9)"), "{line}");
+        // The last attempt ends because of the flag, or because this test killed
+        // it before it saw the flag.
+        let ends = ["(exit code 9)", "(signal 9)"].map(|end| format!("ended by itself {end}"));
+        assert!(ends.iter().any(|end| line.ends_with(end)), "{line}");
         assert_eq!(marked(&mark), [0; 0]);
         all_rebuild(&place);
     }

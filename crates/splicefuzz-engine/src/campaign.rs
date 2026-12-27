@@ -33,8 +33,8 @@ use crate::{
 };
 
 pub use config::{
-    Budget, CampaignConfig, Cost, Coverage, Deadline, DeadlineRule, ProgressInterval, QueueWork,
-    Reproducibility, Schedule, StopReason, Summary, Trimmed,
+    BlockSizes, Budget, CampaignConfig, Cost, Coverage, Deadline, DeadlineRule, Mutations,
+    ProgressInterval, QueueWork, Reproducibility, Schedule, StopReason, Summary, Trimmed,
 };
 pub use error::CampaignError;
 
@@ -193,6 +193,8 @@ where
         parents: Vec::new(),
         lives: Vec::new(),
         cycle: 0,
+        cycle_parents: 0,
+        stale: false,
         trimmed: Trimmed::default(),
         base: Vec::new(),
         input: Vec::new(),
@@ -249,6 +251,10 @@ struct Run<'a, X, C, F, B, S, G, V, K, T> {
     lives: Vec<Life>,
     /// @brief The last cycle that the scheduler was seen in.
     cycle: u64,
+    /// @brief How many entries could be mutated when that cycle began.
+    cycle_parents: usize,
+    /// @brief Whether the cycle before it added none.
+    stale: bool,
     /// @brief What trimming did.
     trimmed: Trimmed,
     /// @brief The bytes of the entry that has its turn.
@@ -392,16 +398,15 @@ where
         else {
             return Err(CampaignError::Scheduler { chosen, parents });
         };
-        let turn = Turn {
-            entry: *entry,
-            earlier: life.turns,
-            energy: choice.energy,
-        };
+        let (entry, earlier) = (*entry, life.turns);
         life.turns = life.turns.saturating_add(1);
         let depth = life.depth.saturating_add(1);
 
         let state = self.ports.scheduler.state();
         if state.cycle != self.cycle {
+            // Nothing comes before the first cycle.
+            self.stale = self.cycle != 0 && self.cycle_parents == parents;
+            self.cycle_parents = parents;
             self.cycle = state.cycle;
             if state.cycle.is_power_of_two() {
                 self.ports.events.emit(&Event::CycleStarted {
@@ -412,6 +417,12 @@ where
                 });
             }
         }
+        let turn = Turn {
+            entry,
+            earlier,
+            energy: choice.energy,
+            stale: self.stale,
+        };
         Ok((turn, depth))
     }
 

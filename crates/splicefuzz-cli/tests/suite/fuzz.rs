@@ -182,6 +182,12 @@ fn the_summary_has_the_fields_of_the_document() {
             "schedule": "uniform",
             "favored": false,
             "trim_executions": null,
+            "mutations": {
+                "block_sizes": "small",
+                "splice": false,
+                "walk_inputs": null,
+                "dictionary_tokens": 0,
+            },
             "executor": "forkexec",
             "iterations": null,
             "timeout_us": 120_000_000,

@@ -19,6 +19,7 @@
 mod campaign;
 mod cc;
 mod cmin;
+mod dictionary;
 mod doctor;
 mod endings;
 mod executors;
@@ -33,6 +34,7 @@ mod lineage;
 mod network;
 mod output;
 mod refusals;
+mod roadblock_seeds;
 mod roadblocks;
 mod showmap;
 mod support;
