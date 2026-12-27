@@ -17,8 +17,9 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::Buckets;
 use splicefuzz_engine::{
-    Budget, CampaignConfig, CampaignError, CoverageFeedback, Deadline, DeadlineRule, Executor as _,
-    Ports, ProgressInterval, StopSignal, Summary, Uniform, campaign,
+    Budget, CampaignConfig, CampaignError, Configured, Cost, CoverageFeedback, Deadline,
+    DeadlineRule, Executor as _, Ports, ProgressInterval, Random, Schedule, StopSignal, Summary,
+    campaign,
 };
 use splicefuzz_exec::{
     Candidate, Confirming, CoreDumps, CoverageMode, ExecError, ForkExec, Forkserver, Launched,
@@ -137,7 +138,8 @@ pub struct FuzzOptions {
     /// @brief When the campaign ends by itself. By default it never does.
     pub budget: Option<Budget>,
     /// @brief Whether nothing may depend on the clock. A budget that is a time
-    /// is then refused, and the progress is reported by executions.
+    /// is then refused, the progress is reported by executions, and an entry costs
+    /// what its trace says and not the time that it takes.
     pub deterministic: bool,
     /// @brief Most findings that are saved for each way of ending. 8 by default.
     pub max_findings: NonZeroUsize,
@@ -148,6 +150,16 @@ pub struct FuzzOptions {
     /// @brief How the counts of a trace are grouped. [`Buckets::Classic`] by
     /// default. It changes nothing in a blind campaign.
     pub buckets: Buckets,
+    /// @brief Which entry is changed next, and how often. [`Schedule::Explore`] by
+    /// default. A blind campaign has nothing to choose by, and it is always
+    /// [`Schedule::Uniform`].
+    pub schedule: Schedule,
+    /// @brief Whether the cheapest entry for each edge comes before the others.
+    /// `true` by default. It changes nothing with [`Schedule::Uniform`].
+    pub favored: bool,
+    /// @brief Whether a new entry is made shorter, as long as it reaches the same.
+    /// `true` by default. A blind campaign never does it.
+    pub trim: bool,
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
     pub capture_capacity: u64,
@@ -187,6 +199,9 @@ impl FuzzOptions {
             max_findings: engine.max_findings_per_kind,
             coverage: CoverageMode::Guards { maximum: MAX_EDGES },
             buckets: engine.buckets,
+            schedule: engine.schedule,
+            favored: engine.favored,
+            trim: true,
             capture_capacity: 1 << 20,
         }
     }
@@ -201,7 +216,21 @@ impl FuzzOptions {
     /// @retval `Err(_)` The options contradict each other.
     fn config(&self, seed: u64) -> Result<CampaignConfig, Error> {
         let budget = self.budget.unwrap_or(Budget::Executions(u64::MAX));
+        let blind = self.coverage == CoverageMode::Off;
+        let default = CampaignConfig::new(seed, budget);
         let config = CampaignConfig {
+            schedule: if blind {
+                Schedule::Uniform
+            } else {
+                self.schedule
+            },
+            favored: self.favored,
+            cost: if self.deterministic {
+                Cost::Work
+            } else {
+                Cost::Time
+            },
+            trim: default.trim.filter(|_| self.trim && !blind),
             progress: if self.deterministic {
                 ProgressInterval::Executions(PROGRESS_EXECUTIONS)
             } else {
@@ -214,7 +243,7 @@ impl FuzzOptions {
             } else {
                 Deadline::Calibrated(DeadlineRule::default())
             },
-            ..CampaignConfig::new(seed, budget)
+            ..default
         };
         if self.deterministic && !config.is_deterministic() {
             return Err(Error::TimeBudget);
@@ -351,7 +380,10 @@ impl FuzzOptions {
 ///
 /// With the same seed, seeds, options and target, two campaigns that run the
 /// same number of executions save the same inputs under the same names, if what
-/// the target does depends only on its input and nothing times out.
+/// the target does depends only on its input, nothing times out, and
+/// [`CampaignConfig::schedule_has_clock`] is `false`. That is so with
+/// [`FuzzOptions::deterministic`], with [`Schedule::Uniform`] and in a blind
+/// campaign.
 ///
 /// @param options What to fuzz, and how.
 ///
@@ -523,6 +555,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     Ok(FuzzReport {
         seed,
         deterministic: options.deterministic,
+        config,
         executor,
         iterations,
         timeout: done.timeout,
@@ -597,8 +630,8 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             executor,
             corpus: self.store.queue(),
             findings: self.store,
-            scheduler: Uniform,
-            mutator: Havoc::new(self.havoc),
+            scheduler: Configured::new(&self.config),
+            stages: Random::new(Havoc::new(self.havoc)),
             events: (self.log, self.watcher),
             clock: Stopwatch::start(),
             stop: self.stop,

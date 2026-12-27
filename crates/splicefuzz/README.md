@@ -2,7 +2,7 @@
 
 The library behind the [`splicefuzz`](https://github.com/santyxswc/splicefuzz) command, a coverage-guided fuzzer for C and C++ programs. It works on Linux only.
 
-The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled. Such a target stays alive between inputs, and each crash is repeated in a new process before it is saved as one. `FuzzOptions::executor` chooses another way. With `CoverageMode::Off` it is blind: it takes any program, and only finds the bugs that are close to the seeds. A campaign can be repeated from its seed, and each input it saves can be rebuilt.
+The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled. Such a target stays alive between inputs, and each crash is repeated in a new process before it is saved as one. `FuzzOptions::executor` chooses another way. With `CoverageMode::Off` it is blind: it takes any program, and only finds the bugs that are close to the seeds. `FuzzOptions::schedule`, `favored` and `trim` choose how the queue is gone through. A campaign with `FuzzOptions::deterministic` can be repeated from its seed, and each input it saves can be rebuilt.
 
 | Function | What it does |
 | --- | --- |

@@ -16,13 +16,15 @@ use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::EntryId;
 
-use crate::{CampaignConfig, Coverage, FindingCounts, FindingKind, Summary};
+use crate::{CampaignConfig, Coverage, FindingCounts, FindingKind, QueueWork, Summary};
 
 /// @brief Something that happened in a campaign.
 ///
 /// The order is fixed. [`Event::Started`] is the first and [`Event::Finished`]
 /// the last. What comes from one execution is announced in the order of the
-/// variants below. A campaign that ends with an error emits no
+/// variants below. An entry that is trimmed is added after its calibration and its
+/// trimming, so the three events come together then, and the findings and the
+/// progress of those executions come before them. A campaign that ends with an error emits no
 /// [`Event::Finished`], and one without entries emits nothing.
 ///
 /// @note No event has bytes that the target chose. What it has of an execution
@@ -68,25 +70,44 @@ pub enum Event {
         /// @brief Where the input comes from.
         origin: Origin,
     },
-    /// @brief An input reached something new and is an entry now. Without coverage
-    /// there is none. The seeds have no such event.
+    /// @brief An input is an entry now, because it reached something new, or because
+    /// it is what trimming left of a seed. Without coverage there is none. The
+    /// seeds have no such event.
     EntryAdded {
         /// @brief The new entry.
         entry: EntryId,
         /// @brief The one that it was made from.
         parent: EntryId,
-        /// @brief How many operations were performed on it.
+        /// @brief How many operations were performed on it, with the removals of the
+        /// trimming.
         operations: usize,
-        /// @brief The number of the execution.
+        /// @brief The number of the execution that reached it, before any trimming.
         execution: u64,
-        /// @brief How new what it reached was.
+        /// @brief How new what it reached was. [`Novelty::Nothing`] for a trimmed
+        /// seed.
         novelty: Novelty,
-        /// @brief Positions that were reached so far, with those of this entry.
+        /// @brief Positions that were reached up to that execution.
         positions: usize,
     },
     /// @brief An entry was run several times: a seed that completed, or a new
     /// entry. Without coverage there is none.
     Calibrated(Calibration),
+    /// @brief Blocks of an entry were removed, or it was tried. There is one for each
+    /// entry for which that took an execution.
+    EntryTrimmed(Trimming),
+    /// @brief The scheduler began another cycle through the queue. Only the cycles
+    /// 1, 2, 4, 8 and so on are announced: with a small queue and a quick target
+    /// there are hundreds in each second. A scheduler without cycles has none.
+    CycleStarted {
+        /// @brief The number of the cycle.
+        cycle: u64,
+        /// @brief Executions before it.
+        executions: u64,
+        /// @brief Entries that can be chosen.
+        entries: usize,
+        /// @brief Those of them that are favored.
+        favored: usize,
+    },
     /// @brief Every seed was run, and the deadline of an execution was taken from
     /// them. It is emitted at most once, before the first input that is not a
     /// seed, and only with [`Deadline::Calibrated`](crate::Deadline::Calibrated).
@@ -108,6 +129,8 @@ pub enum Event {
         slow: u64,
         /// @brief What was reached. `None` if the executor reports no coverage.
         coverage: Option<Coverage>,
+        /// @brief How the campaign has gone through its queue.
+        queue: QueueWork,
         /// @brief What the clock says. It is an observation, and it differs when
         /// the campaign is repeated.
         elapsed: Duration,
@@ -154,6 +177,22 @@ pub enum CalibrationOutcome {
     Slow,
     /// @brief The campaign ended before the last run.
     Unfinished,
+}
+
+/// @brief What trimming an entry did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trimming {
+    /// @brief The entry. For a seed that got shorter it is the new entry, which is
+    /// mutated in its place.
+    pub entry: EntryId,
+    /// @brief The number of the last execution that it took.
+    pub execution: u64,
+    /// @brief How many executions it took.
+    pub executions: u32,
+    /// @brief The length before.
+    pub before: usize,
+    /// @brief The length after.
+    pub after: usize,
 }
 
 /// @brief Where the input of a finding comes from, without the operations.

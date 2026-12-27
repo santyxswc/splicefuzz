@@ -28,7 +28,22 @@ const SEEDS: std::ops::RangeInclusive<u64> = 1..=10;
 const DEADLINE: Duration = Duration::from_secs(3600);
 
 /// @brief The one of them that finds the bug first.
-const QUICKEST: u64 = 5;
+const QUICKEST: u64 = 9;
+
+/// @brief The first crash of 0.4.0 with some of the seeds: the seed and the
+/// execution.
+const BEFORE_THE_SCHEDULER: [(u64, u64); 2] = [(5, 2682), (10, 6715)];
+
+/// @brief How a campaign looks for the bug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// @brief Without looking at the coverage.
+    Blind,
+    /// @brief With coverage, and the default schedule.
+    Guided,
+    /// @brief With coverage, and what 0.4.0 did with its queue.
+    Uniform,
+}
 
 /// @brief A roadblock of `targets/manifest.toml`.
 #[derive(Debug)]
@@ -41,8 +56,10 @@ struct Roadblock {
     seed: String,
     /// @brief The longest input.
     max_len: u32,
-    /// @brief Executions of a campaign.
+    /// @brief Executions of a campaign with coverage.
     budget: u64,
+    /// @brief Executions of a campaign without it.
+    blind_budget: u64,
 }
 
 impl Roadblock {
@@ -69,6 +86,7 @@ impl Roadblock {
             seed: value("seed").to_owned(),
             max_len: value("max-len").parse().unwrap(),
             budget: value("budget").parse().unwrap(),
+            blind_budget: value("blind-budget").parse().unwrap(),
         }
     }
 
@@ -76,21 +94,24 @@ impl Roadblock {
     ///
     /// @param seed The seed of the random decisions.
     ///
-    /// @param blind Whether it does not look at the coverage.
+    /// @param kind How it looks for it.
     ///
     /// @return The execution that found the bug.
-    fn solve(&self, seed: u64, blind: bool) -> Option<u64> {
-        let kind = if blind { "blind" } else { "guided" };
-        let name = format!("roadblock-{}-{kind}-{seed}", self.name);
+    fn solve(&self, seed: u64, kind: Kind) -> Option<u64> {
+        let name = format!("roadblock-{}-{kind:?}-{seed}", self.name);
         let place = Place::new(&name, &[("seed", self.seed.as_bytes())]);
+        let budget = match kind {
+            Kind::Blind => self.blind_budget,
+            Kind::Guided | Kind::Uniform => self.budget,
+        };
         let options = format!(
-            "--deterministic --quiet --seed {seed} --budget {}x --max-len {}",
-            self.budget, self.max_len
+            "--deterministic --quiet --seed {seed} --budget {budget}x --max-len {}",
+            self.max_len
         );
-        let mut command = if blind {
-            place.fuzz(&options)
-        } else {
-            place.guided(&options)
+        let mut command = match kind {
+            Kind::Blind => place.fuzz(&options),
+            Kind::Guided => place.guided(&options),
+            Kind::Uniform => place.guided(&format!("{options} --schedule uniform --no-trim")),
         };
         command.arg("--").arg(splicefuzz_e2e::program(&self.name));
         let mut child = start(&mut command);
@@ -125,14 +146,14 @@ impl Roadblock {
     /// @brief Runs the campaigns of all the seeds, each one in a thread. What
     /// they do does not depend on it.
     ///
-    /// @param blind Whether they do not look at the coverage.
+    /// @param kind How they look for it.
     ///
     /// @return The execution that found the bug in each one.
-    fn solve_all(&self, blind: bool) -> Vec<Option<u64>> {
+    fn solve_all(&self, kind: Kind) -> Vec<Option<u64>> {
         let start = Instant::now();
         let solved = thread::scope(|scope| {
             let campaigns: Vec<_> = SEEDS
-                .map(|seed| scope.spawn(move || self.solve(seed, blind)))
+                .map(|seed| scope.spawn(move || self.solve(seed, kind)))
                 .collect();
             campaigns
                 .into_iter()
@@ -140,7 +161,7 @@ impl Roadblock {
                 .collect()
         });
         println!(
-            "{} blind={blind}: {solved:?} in {:?}",
+            "{} {kind:?}: {solved:?} in {:?}",
             self.name,
             start.elapsed()
         );
@@ -152,24 +173,34 @@ impl Roadblock {
 #[ignore = "a gate that needs minutes, with a job of its own in CI"]
 fn with_coverage_ten_campaigns_of_ten_get_through_the_magic_bytes() {
     let roadblock = Roadblock::read("magic-bytes");
-    let solved = roadblock.solve_all(false);
+    let solved = roadblock.solve_all(Kind::Guided);
     assert!(solved.iter().all(Option::is_some), "{solved:?}");
     // The margin of the budget. If a change of the engine takes it away, the
     // manifest needs another measurement.
     let slowest = solved.iter().flatten().max().unwrap();
     assert!(slowest * 4 <= roadblock.budget, "{solved:?}");
+    // Else the campaigns without coverage would have less than these needed.
+    assert!(*slowest <= roadblock.blind_budget, "{solved:?}");
 }
 
 #[test]
 #[ignore = "a gate that needs minutes, with a job of its own in CI"]
 fn without_coverage_none_of_the_same_campaigns_does() {
-    let solved = Roadblock::read("magic-bytes").solve_all(true);
+    let solved = Roadblock::read("magic-bytes").solve_all(Kind::Blind);
     assert_eq!(solved, [None; 10]);
 }
 
 #[test]
 fn a_campaign_with_coverage_gets_through_the_magic_bytes() {
     // One of the ten, and the quickest, for whoever does not run the gates.
-    let solved = Roadblock::read("magic-bytes").solve(QUICKEST, false);
+    let solved = Roadblock::read("magic-bytes").solve(QUICKEST, Kind::Guided);
     assert!(solved.is_some());
+}
+
+#[test]
+fn a_uniform_schedule_without_trimming_is_the_campaign_of_0_4_0() {
+    let roadblock = Roadblock::read("magic-bytes");
+    for (seed, execution) in BEFORE_THE_SCHEDULER {
+        assert_eq!(roadblock.solve(seed, Kind::Uniform), Some(execution));
+    }
 }

@@ -10,6 +10,7 @@ splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
+                [--schedule explore|fast|uniform] [--no-favored] [--no-trim]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
@@ -176,13 +177,16 @@ Any other code, and also these after a message of the compiler, is the one of th
 | --- | --- | --- |
 | `--seed N` | from the system | The seed of every random decision: a number of 64 bits, in decimal, or in hexadecimal after `0x` |
 | `--budget BUDGET` | none | When the campaign ends by itself: after a number of executions, as `1000000x`, or after a time, as `90s`, `30m` or `2h`. The runs of the seeds count. Without it, the campaign runs until it is interrupted |
-| `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, and the progress is reported every 1000 executions |
+| `--deterministic` | off | Nothing depends on the clock: a budget that is a time is refused, the progress is reported every 1000 executions, and the time that an entry takes is not looked at |
 | `--max-findings K` | `8` | How many inputs are saved for each way of ending, which is a timeout, a crash with a given signal, or a crash with a given signal that a new process did not repeat. The others are counted |
 | `--executor EXECUTOR` | `auto` | [How an input is run](#how-an-input-is-run): `forkexec`, `forkserver`, `persistent`, or `auto` |
 | `--iterations N` | `1000` | With `persistent`, how many inputs one process runs before another one takes its place |
 | `--max-edges N` | `1048576` | The most edges that the target may have. The map has a byte for each edge that the target really has, so the option costs nothing by itself. It is a limit for what a hostile target can ask for: reading a map of the default maximum takes about 0.1 ms, which is a small part of starting a process |
 | `--blind` | off | Does not look at the coverage. The target can be any program |
 | `--buckets TABLE` | `classic` | Which numbers of passes through one place of the target are the same behaviour. `classic`: 1, 2, 3, 4–7, 8–15, 16–31, 32–127, 128 or more. `v5`: 1, 2–3, 4–7, 8–15, 16–31, 32–63, 64–127, 128 or more. It changes nothing with `--blind` |
+| `--schedule SCHEDULE` | `explore` | [Which entry is changed next](#which-entry-is-changed-next), and how often: `explore`, `fast` or `uniform`. With `--blind` it is always `uniform` |
+| `--no-favored` | off | Gives every entry one turn in each cycle, and not first the cheapest one for each edge. It changes nothing with `uniform` |
+| `--no-trim` | off | Keeps a new entry as it is, and does not look for a shorter one that reaches the same |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
 | `--timeout TIME` | from the seeds | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds. [Below](#deadlines) is what happens without it |
 | `--hang-timeout TIME` | 3 times the deadline, at least `1s` | How long an input that was running at its deadline may take in a new process. If it does not end either, it is a hang. It cannot be shorter than the deadline |
@@ -190,9 +194,9 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
-**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input and no execution reaches its deadline. The line `repeat` of the summary has the options for it, with the executor that ran, or says which execution reached its deadline first. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
+**The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input, no execution reaches its deadline, and the campaign has `--deterministic`, `--schedule uniform` or `--blind`. Without any of them, how long an entry takes decides how often it is changed. The line `repeat` of the summary has the options for it, with the executor that ran, or says why the campaign does not repeat. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
 
-**Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs. The [protocol](protocol.md) says what the target and the fuzzer share.
+**Coverage.** Before the campaign, the target is started to ask how many edges it has, and once more to see whether it can stay alive. It ends before its `main`, but the constructors of its libraries run, and in the second case all of its constructors can. If it does not answer, `fuzz` ends with the code 3, names `splicefuzz cc` and `--blind`, and creates nothing. An input with which the target completes is kept in `queue/` if it reached an edge that none had reached, or one another number of times, and it is mutated from then on. An entry is run 5 times when it enters, to find what changes between runs, and then up to 512 times more to make it shorter. The [protocol](protocol.md) says what the target and the fuzzer share.
 
 There is one warning if the target loaded an instrumented library after its start, with `dlopen`, because its edges are not told apart, and one if it has more instrumented modules than the runtime has room for.
 
@@ -207,6 +211,16 @@ There is one warning if the target loaded an instrumented library after its star
 **Environment.** As in `repro`, the target only gets the variables of `--env` and the options of the sanitizers. The variables are written in the output directory, in `splicefuzz/parameters`, so do not give a secret to the target that others may not find there.
 
 **What is printed.** The summary goes to the standard output. The progress, at most once per second without `--deterministic`, and the warnings go to the standard error. At most 10 seeds that are not used have a warning of their own, and the log names them all. Nothing that the target writes is printed. The names of files are escaped, as in `repro`.
+
+### Which entry is changed next
+
+| Schedule | What it does |
+| --- | --- |
+| `explore` | Goes through the queue in cycles. The cheapest entry for each edge has a turn in every cycle, and the others in some. A turn is from 16 to 4096 inputs: more for an entry that is quick, reaches much, is new or is far from a seed |
+| `fast` | The same, with more inputs for the entries whose path few inputs take, and more each time |
+| `uniform` | Takes any entry with the same probability, and makes one input from it. With `--no-trim`, this is what 0.4.0 did |
+
+A new entry is **trimmed**: blocks are removed from it as long as the target reaches exactly the same edges, with the same ranges of counts. A shorter form of a seed is a new entry, and the seed is not changed any more. How both work, and where the ideas come from, is in [`architecture.md`](architecture.md#which-entry-has-a-turn). [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has a measurement of the three on one small target. It does not say which one is the best for yours.
 
 ### How an input is run
 
@@ -263,7 +277,7 @@ ran        2000 executions in 8.4 s (236 per second)
 findings   4 findings saved, 626 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 626 over the limit
 executor   forkexec, with a deadline of 1000 ms
-repeat     --seed 7 --budget 2000x --executor forkexec
+repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
 output     target/campaign
@@ -271,15 +285,17 @@ output     target/campaign
 
 "Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
 
-**With coverage** there are two lines more, and each way of ending also says how many findings had nothing new:
+**With coverage** there are four lines more, and each way of ending also says how many findings had nothing new:
 
 ```text
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
-coverage   4 entries, 5 of 9 positions seen, 100.0% stable
+coverage   5 entries, 5 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 217, 4 favored
+trimming   4 bytes removed from 1 entry, in 1 execution
 ```
 
-This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The lines of progress have the same.
+This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and trimming says what it removed. The lines of progress have the same, without the trimming.
 
 ### Summary as JSON
 
@@ -290,6 +306,9 @@ The same campaign with `--format json`, in another output directory:
   "schema": "splicefuzz.fuzz/1",
   "seed": "7",
   "deterministic": true,
+  "schedule": "uniform",
+  "favored": false,
+  "trim_executions": null,
   "executor": "forkexec",
   "iterations": null,
   "timeout_us": 1000000,
@@ -329,6 +348,7 @@ The same campaign with `--format json`, in another output directory:
 ```
 
 - `seed` is a string, because many readers of JSON round a number of 64 bits.
+- `schedule` is the one of `--schedule`, and `uniform` in a blind campaign. `favored` says whether the cheapest entries came first. `cost` is `time` or `work`, which is what an entry costs, and is not there with `uniform`. With `time` the campaign cannot be repeated. `trim_executions` is the most executions to trim an entry, or `null` without trimming.
 - `executor` is `forkexec`, `forkserver` or `persistent`. `iterations` is the most inputs of one process, or `null` if each input had its own. `timeout_us` is the deadline at the end of the campaign.
 - `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
 - `stop` is `budget_spent` or `stop_requested`.

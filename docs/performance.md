@@ -102,3 +102,38 @@ Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 2
 - The fuzzers did not run the same inputs. Each one makes its own, and [their lengths differ](#why-not-on-parse), which matters for `parse`.
 - No input crashed. A campaign that finds crashes also runs each one in a new process.
 - Nothing was measured with more than one CPU, or on another machine.
+
+## 2026-12-27, with the scheduler and trimming of 0.5.0
+
+Everything above is about 0.4.0. This is the persistent mode after `fuzz` got [another scheduler](architecture.md#which-entry-has-a-turn) and [trimming](architecture.md#trimming), measured in the same way and on the same CPU as [above](#how-it-was-measured), with AFL++ again in turns:
+
+| | `return` | `parse` |
+| --- | --- | --- |
+| splicefuzz, `persistent`: median | 69 700 | 68 500 |
+| splicefuzz: the three passes | 69 200, 69 700, 75 800 | 70 400, 68 500, 59 300 |
+| AFL++ 5.03c, persistent: median | 133 000 | 112 000 |
+| AFL++: the three passes | 134 000, 133 000, 120 000 | 126 000, 88 600, 112 000 |
+| Ratio of the medians | 52 % | 61 % |
+| Ratio in each of the three rounds | 52 %, 52 %, 63 % | 56 %, 77 %, 53 % |
+
+**The goal of 50 % is met on both targets, by little and on a busy machine.** The load average before the passes was between 6.4 and 24.8, and other programs were being compiled. The passes of one row differ by up to 42 %, far more than before, so this measurement has to be repeated on a quiet machine before anybody relies on it. Each pass is in [`2026-12-27-scheduling.json`](../bench/speed/results/2026-12-27-scheduling.json).
+
+```sh
+./dev.sh bench bench/speed/measure.py splicefuzz-persistent aflpp-persistent \
+    --cpu 6 --output bench/speed/results/2026-12-27-scheduling.json
+```
+
+**What changed it.** These are three campaigns of 8 seconds of each kind, in turns on CPU 6, with the seeds 1 to 3 and builds that are not static. Each cell is the median, in executions per second. The length is the mean of a million inputs of one campaign with the seed 1, on a copy of `parse` that writes it down:
+
+| | `return` | `parse` | Mean length on `parse` |
+| --- | --- | --- | --- |
+| 0.4.0 | 79 400 | 37 800 | |
+| `--schedule uniform --no-trim`, which makes the same inputs | 77 600 | 38 400 | 4 182 bytes |
+| `--schedule uniform` | 83 700 | 65 600 | 735 bytes |
+| `--no-trim` | 76 700 | 63 100 | 767 bytes |
+| The default | 80 100 | 68 900 | 646 bytes |
+| `--schedule fast` | 76 000 | 67 100 | 649 bytes |
+
+- On `return`, nothing in this table is different from 0.4.0: the runs of one kind differ by up to 30 %. That its ratio is lower than in the first session is within what the load does.
+- On `parse`, trimming alone or the scheduler alone gives most of the gain.
+- **The inputs are still long, and that is the mutator.** They have about ten times the 59 bytes that AFL++ had [above](#why-not-on-parse). On `return` the queue has one entry of 6 bytes from the start to the end, and the inputs that are made from it have 630 bytes on average. A block that is inserted has up to 4096 bytes. In `afl-fuzz` the limit is 32 bytes at first, then up to 128 or 1500, and rarely 32 768 ([`config.h`](https://github.com/google/AFL/blob/master/config.h)). The limit was not changed here.

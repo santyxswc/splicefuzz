@@ -12,7 +12,7 @@ There are only sources here. The tests compile them with the function behind `sp
 mkdir -p targets/out/seeds
 printf AAAAAAAA > targets/out/seeds/a
 splicefuzz cc -- -O2 targets/roadblocks/magic-bytes.c -o targets/out/magic-bytes
-splicefuzz fuzz -i targets/out/seeds -o targets/out/campaign --seed 1 --max-len 48 --budget 150000x -- targets/out/magic-bytes
+splicefuzz fuzz -i targets/out/seeds -o targets/out/campaign --seed 1 --max-len 48 --budget 150000x --deterministic -- targets/out/magic-bytes
 ```
 
 These programs have bugs on purpose. Do not use their code for anything else.

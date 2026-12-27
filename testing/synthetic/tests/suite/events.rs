@@ -14,7 +14,7 @@ use std::time::Duration;
 use splicefuzz_core::Verdict;
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_engine::{
-    Event, FindingKind, Origin, Ports, ProgressInterval, Reproducibility, campaign,
+    Event, FindingKind, Origin, Ports, ProgressInterval, QueueWork, Reproducibility, campaign,
 };
 use splicefuzz_synthetic::{ManualClock, SyntheticTarget, ports};
 
@@ -145,6 +145,7 @@ fn progress_comes_every_so_many_executions() {
             executions: summary.executions,
             findings: summary.findings.clone(),
             coverage: None,
+            queue: QueueWork::default(),
             elapsed: summary.elapsed,
         }
     );
@@ -206,7 +207,7 @@ fn a_pair_of_sinks_gets_every_event() {
         findings: usual.findings,
         feedback: usual.feedback,
         scheduler: usual.scheduler,
-        mutator: usual.mutator,
+        stages: usual.stages,
         events: (usual.events.clone(), ((), usual.events)),
         clock: usual.clock,
         stop: usual.stop,

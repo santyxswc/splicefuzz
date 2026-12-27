@@ -45,6 +45,8 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 **Inputs** are the bytes that the target received, and nothing else. An earlier input of a crash that was not reproduced has no lineage and no diagnostics.
 
+**A trimmed entry** is saved once, in its short form. The last operations of its lineage are then the blocks that were removed. A seed keeps its bytes. If it could be made shorter, the short form is another entry, whose parent is the seed and whose operations are only `delete`. The campaign goes on from that one, and the seed is only there because the short form comes from it.
+
 **`splicefuzz/format`** is the line `splicefuzz-output 1`. It is the last file that is written when a campaign is created, after everything else is on the disk. A directory without it is not opened: the campaign was killed or failed before it started, and no file in it means anything. The number changes when a reader of version 1 could no longer read the directory correctly.
 
 **`splicefuzz/seeds`** has a line for each seed: its number in the queue, its length in bytes, and the name that its file had, separated by one space. The name goes up to the end of the line. In it a backslash is written `\\`, and every byte that is not printable ASCII is written `\xNN`. It is there for people, and splicefuzz does not read it.
@@ -53,7 +55,7 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 ```text
 splicefuzz-parameters 1
-version 0.4.0
+version 0.5.0
 seed 7
 max-len 1048576
 max-block 4096
@@ -63,6 +65,10 @@ coverage blind
 max-edges none
 buckets classic
 calibration-runs 5
+schedule uniform
+favored off
+cost none
+trim-executions none
 budget-executions 2000
 executor forkexec
 iterations none
@@ -72,7 +78,7 @@ target target/planted-overflow
 argument @@
 ```
 
-`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. `executor` is the one that ran, also if `auto` chose it, and `iterations` is the most inputs of one process, or `none` if each input had its own. `timeout-us` is the deadline of an execution, or `calibrated` if it came from the seeds: the measured value is another one in each run, and is only in the log. `hang-timeout-us` is the one of `--hang-timeout`, or `default`. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
+`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `schedule` is [which entry is changed next](cli.md#which-entry-is-changed-next), and `favored` is `on` if the cheapest entries come first. `cost` is `time` or `work`, or `none` with `uniform`: with `time`, how long an entry takes decides how often it is changed, and the campaign cannot be repeated. `trim-executions` is the most executions to trim an entry, or `none`. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. `executor` is the one that ran, also if `auto` chose it, and `iterations` is the most inputs of one process, or `none` if each input had its own. `timeout-us` is the deadline of an execution, or `calibrated` if it came from the seeds: the measured value is another one in each run, and is only in the log. `hang-timeout-us` is the one of `--hang-timeout`, or `default`. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
 
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number, so the records of an input form a **chain** that ends in a seed: a finding can come from entry 40, that one from entry 12, and that one from the seed 3. A reader refuses a record that names a later entry or the entry itself, a parent that is not there, and a finding that ends the chain itself. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
@@ -95,10 +101,12 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 | `deadline_chosen` | After the seeds and their calibration, if the deadline comes from them | `slowest_us` (the longest of their runs), `timeout_us` (the deadline from there on) |
 | `reproducibility_lost` | The first execution that was running at its deadline. From there on the campaign may not repeat | `execution` |
 | `finding_saved` | A finding is in the output directory | `verdict`, `execution`, `parent` (an entry of the queue), `operations` (how many were done to it; 0 if the finding is the entry itself) |
-| `entry_added` | An input reached something new and is in the queue. Only with coverage | `entry`, `parent`, `operations`, `execution`, `novelty`, `positions` |
+| `entry_added` | An input is in the queue, because it reached something new or because it is the short form of a seed. Only with coverage | `entry`, `parent`, `operations`, `execution`, `novelty`, `positions` |
 | `entry_calibrated` | A seed that completed, or a new entry, was run several times. Only with coverage | `entry`, `execution` (of its last run), `runs`, `reached`, `unstable`, `outcome`, `verdict`, `positions` |
-| `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `slow`, `coverage`, `elapsed_us` |
-| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `slow`, `stop`, `first_timeout`, `coverage`, `elapsed_us` |
+| `entry_trimmed` | It was tried to make an entry shorter. Only with coverage, and not for an entry of less than 8 bytes | `entry`, `execution` (of the last attempt), `executions` (attempts), `before` and `after` (its length in bytes) |
+| `cycle_started` | The queue is gone through once more. Only the cycles 1, 2, 4, 8 and so on have a line. Not with `uniform` | `cycle`, `executions` (before it), `entries` (those that have turns), `favored` |
+| `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `slow`, `coverage`, `queue`, `elapsed_us` |
+| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `slow`, `stop`, `first_timeout`, `coverage`, `queue`, `elapsed_us` |
 
 ```json
 {"schema":"splicefuzz.event/1","event":"finding_saved","verdict":{"kind":"crashed","signal":6,"signal_name":"SIGABRT"},"execution":2,"parent":0,"operations":64}
@@ -107,9 +115,11 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 - `budget` and `progress` are `{"executions":N}` or `{"duration_us":N}`. `budget` is `null` if there is none.
 - `verdict` has the form that it has in [`repro`](cli.md#json). In `finding_saved` it can also be `{"kind":"not_reproduced","signal":6,"signal_name":"SIGABRT"}`. `findings`, `slow`, `stop` and `first_timeout` have the form that they have in [`fuzz`](cli.md#summary-as-json).
 - Executions are counted from 1, and the runs of the seeds and of the calibration count.
-- **Without coverage, which is with `--blind`, there is no field `coverage` and no event `entry_added` or `entry_calibrated`.**
-- `coverage` in `started` has `map_len` (positions of the map), `buckets` (`classic` or `v5`) and `calibration_runs`. In `progress` and `finished` it has the form that it has in [`fuzz`](cli.md#summary-as-json).
-- `novelty` is `new_position` if the input reached a position that no input that completed had, and `new_bucket` if it only reached a known one another number of times. `positions` is how many were reached up to there, by all the inputs that completed.
+- **Without coverage, which is with `--blind`, there is no field `coverage` or `queue`, and no event `entry_added`, `entry_calibrated`, `entry_trimmed` or `cycle_started`.**
+- `coverage` in `started` has `map_len` (positions of the map), `buckets` (`classic` or `v5`), `calibration_runs`, and `schedule`, `favored`, `cost` and `trim_executions` as in [`fuzz`](cli.md#summary-as-json). In `progress` and `finished` it has the form that it has in [`fuzz`](cli.md#summary-as-json).
+- `queue` has the `cycle`, how many entries are `favored`, and what trimming did: `trim_executions`, `trimmed_entries` and `trimmed_bytes`.
+- An entry that is trimmed is added after its calibration and its trimming, so `entry_added`, `entry_calibrated` and `entry_trimmed` come together then. The `execution` of `entry_added` is the one that found it, and can be hundreds before the last one of `progress`. The findings of those runs come before the three, and name the parent of the entry. A seed is calibrated first, and then its short form is added.
+- `novelty` is `nothing` for the short form of a seed, `new_position` if the input reached a position that no input that completed had, and `new_bucket` if it only reached a known one another number of times. `positions` is how many were reached up to there, by all the inputs that completed.
 - `reached` is how many positions some run of the entry reached, and `unstable` how many of them were not the same in all the runs. `outcome` is `stable`, `unstable`, `finding` if the last run crashed or timed out, `slow` if it was running at the deadline and ended later, or `unfinished` if the campaign ended before. Only with `finding` there is a `verdict`. The entry stays in the queue in every case.
 - The first `finding_saved` with a crash is about `crashes/id:000000`, the second about `crashes/id:000001`, and so on. The timeouts and `hangs/` are the same, and so are `not_reproduced` and `not-reproduced/`. One execution can have two of them: the crash that was not reproduced, and a timeout of the new process. The seeds are the first entries of `queue/`, and each `entry_added` has the number of its file.
 - Every string is printable ASCII, also after a JSON reader has undone its own escapes. Nothing that the target wrote is in the log.

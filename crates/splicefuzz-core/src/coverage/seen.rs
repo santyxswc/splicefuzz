@@ -329,7 +329,10 @@ impl Seen {
 /// @param unstable The positions that are cleared.
 ///
 /// @return The words of the trace.
-fn stable_words(trace: &Trace<Classified>, unstable: &Positions) -> impl Iterator<Item = u64> {
+pub(super) fn stable_words(
+    trace: &Trace<Classified>,
+    unstable: &Positions,
+) -> impl Iterator<Item = u64> {
     let words = trace.bits().chunks(WORD).zip(unstable.marks.chunks(WORD));
     words.map(|(bits, marks)| load(bits) & !load(marks))
 }

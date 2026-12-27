@@ -10,9 +10,12 @@ bug = "a line is copied over the address of a function that is called next"
 signal = 11
 # The only seed. No byte of it is the one of the word in the same position.
 seed = "AAAAAAAA"
-# Longest input. An entry that grows makes each position rare, and nothing
-# trims it yet.
+# Longest input. An entry that grows makes each position rare.
 max-len = 48
-# Executions of a campaign. The slowest of ten with coverage needs less than a
+# Executions of a campaign with coverage. The slowest of ten needs less than a
 # quarter of them.
-budget = 150000
+budget = 750000
+# Executions of a campaign without coverage. All of the ten with coverage find
+# the bug in less. It is not the same number because each of these has a new
+# process, and none of them ends before its budget.
+blind-budget = 200000

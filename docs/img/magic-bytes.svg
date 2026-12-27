@@ -14,11 +14,13 @@
 <path d="M56 64.0H690" stroke="#e4e3df"/>
 <text x="48" y="64.0" dy="4" text-anchor="end">8</text>
 <text x="56.0" y="322" text-anchor="middle">0</text>
-<text x="267.3" y="322" text-anchor="middle">5 000</text>
-<text x="478.6" y="322" text-anchor="middle">10 000</text>
-<text x="690.0" y="322" text-anchor="middle">15 000</text>
+<text x="182.8" y="322" text-anchor="middle">20 000</text>
+<text x="309.6" y="322" text-anchor="middle">40 000</text>
+<text x="436.4" y="322" text-anchor="middle">60 000</text>
+<text x="563.2" y="322" text-anchor="middle">80 000</text>
+<text x="690.0" y="322" text-anchor="middle">100 000</text>
 <text x="690" y="342" text-anchor="end">executions</text>
-<path d="M488.3 64V304" stroke="#d03b3b" stroke-dasharray="4 3"/>
-<text x="488.3" y="294" dx="-6" text-anchor="end" fill="#0b0b0b">first finding, execution 10 229</text>
-<path d="M56.2 244.0H67.7V214.0H76.2V184.0H79.1V154.0H690" fill="none" stroke="#2a78d6" stroke-width="2"/>
+<path d="M580.2 64V304" stroke="#d03b3b" stroke-dasharray="4 3"/>
+<text x="580.2" y="294" dx="-6" text-anchor="end" fill="#0b0b0b">first finding, execution 82 683</text>
+<path d="M56.0 244.0H56.6V214.0H131.8V184.0H133.2V154.0H690" fill="none" stroke="#2a78d6" stroke-width="2"/>
 </svg>

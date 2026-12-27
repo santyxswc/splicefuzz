@@ -50,6 +50,7 @@
 
 mod buckets;
 mod seen;
+mod stable;
 mod trace;
 
 use core::error::Error;
@@ -57,6 +58,7 @@ use core::fmt;
 
 pub use buckets::Buckets;
 pub use seen::{Novelty, Positions, Seen};
+pub use stable::{PathId, Work};
 pub use trace::{Classified, Raw, Trace};
 
 /// @brief Bytes that a pass looks at together.

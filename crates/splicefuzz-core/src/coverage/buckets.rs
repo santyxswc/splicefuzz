@@ -82,4 +82,32 @@ impl Buckets {
             },
         }
     }
+
+    /// @brief Gives the smallest count of a bucket.
+    ///
+    /// @param bit What [`Buckets::bit`] gave. If it has several bits, the highest
+    /// one counts.
+    ///
+    /// @return The count, or zero if there is no bit.
+    #[must_use]
+    pub const fn least(self, bit: u8) -> u8 {
+        let Some(bucket) = bit.checked_ilog2() else {
+            return 0;
+        };
+        match self {
+            // The first three buckets of this table have one count each.
+            Self::Classic => match bucket {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 8,
+                5 => 16,
+                6 => 32,
+                _ => 128,
+            },
+            // And this one starts each bucket at a power of two.
+            Self::V5 => 1_u8.wrapping_shl(bucket),
+        }
+    }
 }

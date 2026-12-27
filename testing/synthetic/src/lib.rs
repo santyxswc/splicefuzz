@@ -20,7 +20,7 @@
 //! * [`MemoryCorpus`], [`MemoryFindings`] and [`Recorder`]: keep what they are
 //!   given.
 //! * [`ManualClock`] and [`StopFlag`]: handles that the test keeps a copy of.
-//! * [`ports`]: puts them together.
+//! * [`ports`] and [`scheduled`]: put them together.
 //!
 //! @example
 //!
@@ -43,22 +43,24 @@ mod target;
 
 use std::fmt;
 
-use splicefuzz_engine::{CoverageFeedback, Executor, Ports, Uniform};
+use splicefuzz_engine::{
+    CampaignConfig, Configured, CoverageFeedback, Executor, Mutator, Ports, Random, Uniform,
+};
 
 pub use memory::{
     ManualClock, MemoryCorpus, MemoryFindings, Recorder, SavedFinding, StopFlag, without_times,
 };
 pub use target::SyntheticTarget;
 
-/// @brief The ports of a campaign in memory, with the feedback that ships and a
-/// uniform scheduler.
+/// @brief The ports of a campaign in memory, with the feedback and the schedulers
+/// that ship, and one random stage.
 pub type MemoryPorts<X, M> = Ports<
     X,
     MemoryCorpus,
     MemoryFindings,
     CoverageFeedback,
-    Uniform,
-    M,
+    Configured,
+    Random<M>,
     Recorder,
     ManualClock,
     StopFlag,
@@ -72,8 +74,9 @@ pub type MemoryPorts<X, M> = Ports<
 ///
 /// @param mutator The mutator.
 ///
-/// @return The ports. The clock is at zero and no stop is requested.
-pub fn ports<X: Executor, M>(
+/// @return The ports. The scheduler is the uniform one, whatever the configuration
+/// says: [`scheduled`] changes it. The clock is at zero and no stop is requested.
+pub fn ports<X: Executor, M: Mutator>(
     executor: X,
     seeds: impl IntoIterator<Item = impl Into<Vec<u8>>>,
     mutator: M,
@@ -83,11 +86,26 @@ pub fn ports<X: Executor, M>(
         executor,
         corpus: MemoryCorpus::new(seeds),
         findings: MemoryFindings::default(),
-        scheduler: Uniform,
-        mutator,
+        scheduler: Configured::Uniform(Uniform),
+        stages: Random::new(mutator),
         events: Recorder::default(),
         clock: ManualClock::default(),
         stop: StopFlag::default(),
+    }
+}
+
+/// @brief Gives the ports the scheduler that a configuration names.
+///
+/// @param ports The ports.
+///
+/// @param config The configuration.
+///
+/// @return The same ports with the other scheduler.
+#[must_use]
+pub fn scheduled<X, M>(ports: MemoryPorts<X, M>, config: &CampaignConfig) -> MemoryPorts<X, M> {
+    Ports {
+        scheduler: Configured::new(config),
+        ..ports
     }
 }
 

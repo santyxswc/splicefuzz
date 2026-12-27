@@ -56,10 +56,16 @@ impl EventSink for Progress {
                 executions,
                 findings,
                 coverage,
+                queue,
                 elapsed,
                 ..
             } => {
-                let text = text::progress(*executions, findings, coverage.as_ref(), *elapsed);
+                let text = text::progress(
+                    *executions,
+                    findings,
+                    coverage.as_ref().map(|coverage| (coverage, queue)),
+                    *elapsed,
+                );
                 output::print_error(&text);
             }
             // The log has the others.
@@ -129,6 +135,9 @@ pub fn run(arguments: FuzzArguments) -> Exit {
             }
         },
         buckets: arguments.buckets.into(),
+        schedule: arguments.queue.schedule.into(),
+        favored: !arguments.queue.no_favored,
+        trim: !arguments.queue.no_trim,
         ..FuzzOptions::new(arguments.input, arguments.output, target)
     };
     // From here on a first Ctrl-C ends the campaign and not the program, also

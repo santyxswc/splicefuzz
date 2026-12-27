@@ -16,8 +16,8 @@ use splicefuzz_contract::ports::{self as contract, Inspect, Seen};
 use splicefuzz_core::Signal;
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_engine::{
-    Budget, CampaignConfig, Corpus as _, CoverageFeedback, Executor as _, Finding, FindingKind,
-    FindingSink, Ports, Summary, Uniform, campaign,
+    Budget, CampaignConfig, Configured, Corpus as _, CoverageFeedback, Executor as _, Finding,
+    FindingKind, FindingSink, Ports, Random, Summary, campaign,
 };
 use splicefuzz_mutators::{Havoc, HavocConfig};
 use splicefuzz_store::{Campaign, OutputDirectory, SavedInput, Seed, StoreError, StoreLimits};
@@ -173,6 +173,7 @@ fn an_entry_that_does_not_exist_is_an_error() {
 /// @return What it did, and the store.
 fn fuzz(out: &Path, target: SyntheticTarget) -> (Summary, Campaign) {
     const MAX_LEN: u32 = 64;
+    let config = CampaignConfig::new(7, Budget::Executions(20_000));
     let limits = StoreLimits {
         max_input_len: MAX_LEN,
         ..StoreLimits::default()
@@ -188,16 +189,15 @@ fn fuzz(out: &Path, target: SyntheticTarget) -> (Summary, Campaign) {
             .times_out(|input| input.len() > 50),
         corpus: store.queue(),
         findings: store,
-        scheduler: Uniform,
-        mutator: Havoc::new(HavocConfig {
+        scheduler: Configured::new(&config),
+        stages: Random::new(Havoc::new(HavocConfig {
             max_len: MAX_LEN,
             ..HavocConfig::default()
-        }),
+        })),
         events: Recorder::default(),
         clock: ManualClock::default(),
         stop: StopFlag::default(),
     };
-    let config = CampaignConfig::new(7, Budget::Executions(20_000));
     let summary = campaign(&mut ports, &config).unwrap();
     (summary, ports.findings)
 }
