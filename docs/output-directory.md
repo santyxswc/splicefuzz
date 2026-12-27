@@ -53,7 +53,7 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 ```text
 splicefuzz-parameters 1
-version 0.3.0
+version 0.4.0
 seed 7
 max-len 1048576
 max-block 4096
