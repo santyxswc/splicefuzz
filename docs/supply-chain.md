@@ -151,7 +151,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 | --- | --- |
 | Binary-Artifacts, Dangerous-Workflow, Dependency-Update-Tool, License, Pinned-Dependencies, SAST, Security-Policy, Token-Permissions, Vulnerabilities, CI-Tests | Covered by the controls above or by the CI |
 | SBOM, Signed-Releases | Covered by the files of each release. Scorecard looks for signature files and does not verify them |
-| Fuzzing | The parsers of sanitizer reports and of the answers of the symbolizer, the decoders of lineage records and of the shared memory, the comparison of coverage and the mutations are fuzzed in CI with cargo-fuzz (`fuzz/`) |
+| Fuzzing | The parsers of sanitizer reports and of the answers of the symbolizer, the decoders of lineage records, of the shared memory and of the messages of the target, the comparison of coverage and the mutations are fuzzed in CI with cargo-fuzz (`fuzz/`) |
 | Branch-Protection | `main` is protected. Scorecard cannot read every setting with the token of a workflow, so its score can be lower than the settings deserve |
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |

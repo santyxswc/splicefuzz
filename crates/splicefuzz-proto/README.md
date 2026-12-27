@@ -19,4 +19,4 @@ assert_eq!(decode_greeting(&[0; 4096], 1000), Err(ProtoError::NoMagic));
 
 Everything that is decoded was written by a program that is taken for hostile. The decoders work on a private copy, believe no count and no offset in it, and return typed errors.
 
-The crate is `no_std`. Its lints deny panics, unchecked indexing and unchecked arithmetic. The command `splicefuzz fuzz` uses only the shared memory, and starts a process for each input: it does not use the messages yet. The two sides have to be of the same version of the protocol. The protocol is specified in [docs/protocol.md](https://github.com/santyxswc/splicefuzz/blob/main/docs/protocol.md).
+The crate is `no_std`. Its lints deny panics, unchecked indexing and unchecked arithmetic. The command `splicefuzz fuzz` uses the messages, unless it is told to start a new process for each input. `showmap` uses only the shared memory. The two sides have to be of the same version of the protocol. The protocol is specified in [docs/protocol.md](https://github.com/santyxswc/splicefuzz/blob/main/docs/protocol.md).

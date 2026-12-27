@@ -1,6 +1,6 @@
 # Contributing
 
-splicefuzz can fuzz a program, guided by its coverage. The [README](README.md#try-it) has a session to try. This file says how to report a bug, how to build and test, and what a change needs. It grows together with the code it describes.
+splicefuzz can fuzz a program, guided by its coverage, in a process that stays alive between inputs. The [README](README.md#try-it) has a session to try. This file says how to report a bug, how to build and test, and what a change needs. It grows together with the code it describes.
 
 ## Reporting bugs
 
@@ -67,7 +67,7 @@ A third image, `splicefuzz-bench`, has AFL++ and what the comparisons need. Only
 ./dev.sh bench CMD...           # a command in that image, offline
 ```
 
-After changing it or something in `bench/`, run `builder/smoke-bench.sh`.
+After changing it or something in `bench/`, run `builder/smoke-bench.sh`. It also compiles splicefuzz, which the measurements of speed take from the checkout and not from the image.
 
 Each checkout, including a git worktree, builds into its own volume, so two of them never share compiled output.
 

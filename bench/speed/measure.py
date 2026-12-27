@@ -2,6 +2,7 @@
 # @file measure.py
 # @brief Measures the executions per second of a fuzzer on the small targets.
 # @details Runs in the bench image: ./dev.sh bench bench/speed/measure.py --help
+#          splicefuzz is built before, as bench/README.md says.
 # @author Santiago Caicedo
 # @date 2026-12-27
 # @since 0.4.0
@@ -23,6 +24,10 @@ sys.path.insert(0, str(HERE.parent))
 
 import machine  # noqa: E402
 
+REPOSITORY = HERE.parents[1]
+# The program as a release has it: static, with musl. It is built before, and
+# the image does not have it.
+SPLICEFUZZ = REPOSITORY / "target/x86_64-unknown-linux-musl/release/splicefuzz"
 # A tmpfs in the container, so the disk takes no part in the figures.
 WORK = Path("/tmp/speed")
 AFL_DRIVER = "/opt/aflpp/lib/afl/libAFLDriver.a"
@@ -74,10 +79,33 @@ def libfuzzer_pass(target, seconds, cpu, directory):
     return float(rate), int(done)
 
 
+def splicefuzz_pass(executor):
+    """Returns the function that runs a campaign with that executor once."""
+    def one_pass(target, seconds, cpu, directory):
+        """Returns the same as afl_pass: all the executions over all the time."""
+        out = directory / "out"
+        run(
+            ["taskset", "-c", str(cpu), SPLICEFUZZ, "fuzz", "-i", directory / "seeds", "-o", out,
+             "--seed", "1", "--budget", f"{seconds}s", "--executor", executor, "--quiet",
+             "--", target],
+            directory / "log",
+        )
+        last = json.loads((out / "events.jsonl").read_text().splitlines()[-1])
+        if last["event"] != "finished":
+            sys.exit(f"measure: the log ends with {last['event']}")
+        return last["executions"] * 1e6 / last["elapsed_us"], last["executions"]
+    return one_pass
+
+
+def splicefuzz_program(harness):
+    """Returns how the program with a main is compiled for splicefuzz."""
+    return [SPLICEFUZZ, "cc", "--", *FLAGS, HERE / "main.c", harness]
+
+
 # One entry for each way of running a target: how it is compiled, given the
 # harness, and how one pass is run. A new fuzzer is a new entry, and nothing
-# else changes. The executors of splicefuzz come here: the forkserver on the
-# program with a main, and the persistent mode on the harness.
+# else changes. What starts a process for each input runs the program with a
+# main, and what runs many inputs in one process has the harness.
 ENGINES = {
     "aflpp-forkserver": (
         lambda harness: ["afl-cc", *FLAGS, HERE / "main.c", harness],
@@ -91,33 +119,61 @@ ENGINES = {
         lambda harness: ["clang", *FLAGS, "-fsanitize=fuzzer", harness],
         libfuzzer_pass,
     ),
+    "splicefuzz-forkexec": (splicefuzz_program, splicefuzz_pass("forkexec")),
+    "splicefuzz-forkserver": (splicefuzz_program, splicefuzz_pass("forkserver")),
+    "splicefuzz-persistent": (
+        lambda harness: [SPLICEFUZZ, "cc", "--driver", "--", *FLAGS, harness],
+        splicefuzz_pass("persistent"),
+    ),
 }
 
 
-def measure(engine, harness, options):
-    """Compiles a target, runs the passes and returns the result."""
-    compile_command, one_pass = ENGINES[engine]
+def build(engine, harness):
+    """Compiles a target. Returns its directory."""
+    compile_command, _ = ENGINES[engine]
     directory = WORK / f"{engine}-{harness}"
     directory.mkdir(parents=True)
-    target = directory / "target"
-    command = [*compile_command(HERE / f"{harness}.c"), "-o", target]
+    command = [*compile_command(HERE / f"{harness}.c"), "-o", directory / "target"]
     run(command, directory / "compile.log", env=dict(os.environ, AFL_QUIET="1"))
-    passes = []
+    return directory
+
+
+def measure(engine, harness, number, directory, options):
+    """Runs one pass on a target that was compiled, and returns its result."""
+    _, one_pass = ENGINES[engine]
+    place = directory / str(number)
+    (place / "seeds").mkdir(parents=True)
+    (place / "seeds/seed").write_bytes(HARNESSES[harness])
+    before = machine.load()
+    rate, done = one_pass(directory / "target", options.seconds, options.cpu, place)
+    print(f"{engine} {harness} pass {number + 1}: {rate:.0f}/s, load {before[0]}", flush=True)
+    shutil.rmtree(place)
+    return {"execs_per_sec": round(rate, 2), "execs": done, "load_before": before}
+
+
+def measure_all(engines, options):
+    """Compiles every target, and gives each one a pass in turn.
+
+    The load of the machine changes over the minutes. In turns, it reaches all
+    the rows of the table, and not the ones that happened to run then.
+    """
+    cases = [(engine, harness) for engine in engines for harness in HARNESSES]
+    directories = {case: build(*case) for case in cases}
+    passes = {case: [] for case in cases}
     for number in range(options.passes):
-        place = directory / str(number)
-        (place / "seeds").mkdir(parents=True)
-        (place / "seeds/seed").write_bytes(HARNESSES[harness])
-        before = machine.load()
-        rate, done = one_pass(target, options.seconds, options.cpu, place)
-        passes.append({"execs_per_sec": rate, "execs": done, "load_before": before})
-        print(f"{engine} {harness} pass {number + 1}: {rate:.0f}/s, load {before[0]}", flush=True)
-        shutil.rmtree(place)
-    return {
-        "engine": engine,
-        "harness": harness,
-        "median_execs_per_sec": statistics.median(entry["execs_per_sec"] for entry in passes),
-        "passes": passes,
-    }
+        for case in cases:
+            passes[case].append(measure(*case, number, directories[case], options))
+    return [
+        {
+            "engine": engine,
+            "harness": harness,
+            "median_execs_per_sec": statistics.median(
+                entry["execs_per_sec"] for entry in passes[engine, harness]
+            ),
+            "passes": passes[engine, harness],
+        }
+        for engine, harness in cases
+    ]
 
 
 def main():
@@ -133,6 +189,9 @@ def main():
     unknown = set(options.engines) - set(ENGINES)
     if unknown:
         parser.error(f"unknown engine {', '.join(sorted(unknown))}")
+    engines = options.engines or list(ENGINES)
+    if any(engine.startswith("splicefuzz") for engine in engines) and not SPLICEFUZZ.exists():
+        parser.error(f"there is no {SPLICEFUZZ.relative_to(REPOSITORY)}, see bench/README.md")
 
     shutil.rmtree(WORK, ignore_errors=True)
     result = {
@@ -140,11 +199,7 @@ def main():
         "machine": machine.describe([options.cpu]),
         "seconds_per_pass": options.seconds,
         "flags": FLAGS,
-        "results": [
-            measure(engine, harness, options)
-            for engine in options.engines or ENGINES
-            for harness in HARNESSES
-        ],
+        "results": measure_all(engines, options),
     }
     result["machine"]["load_average_after"] = machine.load()
     if options.output:

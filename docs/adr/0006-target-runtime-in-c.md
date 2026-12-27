@@ -89,4 +89,5 @@ The runtime will be compiled with `-Wall -Wextra -Wconversion -Werror`, checked 
 
 * It has three files: the counting, the forkserver with the persistent loop, and the `main`. The last one is linked only if it is asked for. It is the only one that uses the heap, because each input is a block of its own.
 * The generated header has the messages too.
+* A persistent child ends with `_exit`, so the destructors and `atexit` handlers of the target do not run in it. They do in the other two ways of running a target.
 * The objects were linked before the ones of the program until 0.3.0. They are now the last, because the constructor of the forkserver has to run after those of the program.

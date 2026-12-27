@@ -20,4 +20,4 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Every string is printable ASCII, also after a JSON reader has undone its own escapes. A campaign with coverage has events for the entries that it adds and for their calibration. The events are described in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md#the-log).
+Every string is printable ASCII, also after a JSON reader has undone its own escapes. The log says which executor ran and with which deadline. A campaign with coverage also has events for the entries that it adds and for their calibration. The events are described in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md#the-log).

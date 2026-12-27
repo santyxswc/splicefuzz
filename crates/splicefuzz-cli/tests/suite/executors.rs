@@ -257,6 +257,26 @@ fn a_crash_that_a_new_process_does_not_have_is_kept_apart_with_what_came_before(
 }
 
 #[test]
+fn a_read_past_the_end_of_a_harness_is_found_with_a_sanitizer_and_only_with_it() {
+    for (program, code) in [("echo-records-asan", 1), ("echo-records", 0)] {
+        let place = Place::new("executor-harness-of-the-readme", &[("a", b"n\x05hello")]);
+        let options = "--seed 1 --budget 5000x --deterministic";
+        let text = stdout(&run(&place, options, &[program]), code);
+        assert!(text.contains("\nexecutor   persistent, "), "{text}");
+        assert_eq!(list(&place.out.join("not-reproduced")).len(), 0);
+        let crashes = list(&place.out.join("crashes"));
+        assert_eq!(crashes.is_empty(), code == 0, "{program}: {text}");
+        if let Some(crash) = crashes.first() {
+            // The report is the one of the new process that confirmed it.
+            let report = place.out.join("splicefuzz/diagnostics/crashes/000000");
+            let report = fs::read_to_string(report).unwrap();
+            assert!(report.contains("heap-buffer-overflow"), "{report}");
+            assert!(crash.to_str().unwrap().ends_with(",sig:06"), "{crash:?}");
+        }
+    }
+}
+
+#[test]
 fn what_runs_at_the_exit_is_only_seen_where_an_input_has_a_process() {
     // A persistent child is told to end, and does it at once.
     for (executor, code) in [("forkexec", 1), ("forkserver", 1), ("persistent", 0)] {

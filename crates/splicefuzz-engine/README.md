@@ -8,6 +8,8 @@ It has three use cases:
 * `repro` runs a target once and reads the sanitizer report it left.
 * `showmap` runs a target once and lists the positions of the map that it reached, with their places and names.
 
+An executor that keeps its target alive can doubt what it was told. So an `Execution` has a verdict and a `Standing`: `Firm`, `NotReproduced`, which the campaign saves as a finding of its own kind, or `Slow`, which it only counts. The deadline of an execution can be fixed, or come from how long the seeds take.
+
 The ports are `Executor`, `Corpus`, `Feedback`, `Scheduler`, `Mutator`, `FindingSink`, `EventSink`, `Clock`, `StopSignal` and, for `showmap`, `Symbolizer`. Two implementations are here because they need nothing from outside: `CoverageFeedback` and the scheduler `Uniform`. An executor does not have to start a process, and one that reports no coverage says that its map has no positions:
 
 ```rust

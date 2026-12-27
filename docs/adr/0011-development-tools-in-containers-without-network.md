@@ -77,3 +77,11 @@ A smoke test, run in CI whenever the environment changes, builds the images and 
 * Cargo book, build scripts: <https://doc.rust-lang.org/cargo/reference/build-scripts.html>
 * LLVM packages for Debian: <https://apt.llvm.org/>
 * Docker's default seccomp profile: <https://github.com/moby/profiles/tree/seccomp/v0.3.0/seccomp>
+
+## Notes
+
+**Note of 0.4.0 (2026-12-27).** There are three images. The third one, `splicefuzz-bench`, starts from the stable one and adds AFL++ and a few build tools, for the measurements ([`bench/README.md`](../../bench/README.md)). It is not built by default and never published.
+
+* There is a second step with network, `./dev.sh bench-fetch`. It downloads the libraries of the bug bench into a volume of their own. Each one is named by its commit and has a SHA-256 that is checked before it is unpacked.
+* The build tools that this image takes from Debian are not pinned.
+* splicefuzz is not in the image. The measurements use the program that the checkout built.

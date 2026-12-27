@@ -65,7 +65,7 @@ The runtime of `splicefuzz cc` is also a forkserver ([ADR 0012](adr/0012-two-pip
 | The same with AddressSanitizer | 3342 µs | 1195 µs | 9.9 µs |
 | [`magic-bytes.c`](../targets/roadblocks/magic-bytes.c), with its own `main` and linked with `-static` | 444 µs | 168 µs | — |
 
-Starting a session and ending it takes 0.65 ms, 3.1 ms with AddressSanitizer, and 0.51 ms for the static program. That is what it costs to start a dead target again. Looking for processes that were left takes 12 µs, which is more than an input of a persistent child, and that is why it is not done after each one. The file for the standard error has 1 MiB, and only its parts with data are read: the kernel says where they are. Reading all of it, as versions up to 0.3.0 did, takes longer than a child for an input does. The [table of the campaigns](#the-executors-of-a-campaign) has both.
+Starting a session and ending it takes 0.65 ms, 3.1 ms with AddressSanitizer, and 0.51 ms for the static program. That is what it costs to start a dead target again. Looking for processes that were left takes 12 µs, which is more than an input of a persistent child, and that is why it is not done after each one. The file for the standard error has 1 MiB, and only its parts with data are read: the kernel says where they are. Reading all of it, as versions up to 0.3.0 did, takes longer than a child for an input does. [Below](#the-executors-of-a-campaign) is what that changed.
 
 ## The executors of a campaign
 
@@ -106,19 +106,22 @@ A second signal is still a confirmation. The same bug can abort in one process a
 
 **What a session says is not believed when it is bad news, and is when it is good.** A target that took over its forkserver can hide a crash by saying that the input completed. To find that out, every input would need a new process. The [threat model](threat-model.md) lists it.
 
-**What this costs.** Executions per second of whole campaigns, with everything that a campaign does, on the same day and processor and with a load average between 4 and 10. Each number is the median of three campaigns. The numbers in brackets are of the same version when it reads the whole file for the standard error after each input, as 0.3.0 did:
+**What this costs.** [`performance.md`](performance.md) compares the three with AFL++ and libFuzzer. These are other targets: executions per second of whole campaigns, with everything that a campaign does, on one processor of the same machine on 2026-12-27, with a load average between 4 and 6 on 16 threads:
 
 | Target | `forkexec` | `forkserver` | `persistent` |
 | --- | --- | --- | --- |
-| `magic-bytes.c`, linked with `-static` | 2067 (851) | 5468 (2079) | — |
-| A harness that does nothing | 1600 (787) | 4260 (1833) | 87,757 (3097) |
-| The same with AddressSanitizer | 305 (243) | 679 (563) | 74,515 (3204) |
+| `magic-bytes.c`, linked with `-static` | 1870 | 5100 | — |
+| A harness that does nothing | 1560 | 4060 | 82,500 |
+| The same with AddressSanitizer | 276 | 787 | 73,600 |
+
+The first row is the median of seven campaigns that took turns, and the others the median of three. The budgets are 3000 executions for new processes (6000 in the first row, and 600 with AddressSanitizer), 15,000 for the forkserver and 200,000 for the persistent child. The only seed is `AAAAAAAA`. This is one of them, with the program and the seed that [`roadblocks.md`](roadblocks.md#why-coverage-solves-it) compiles:
 
 ```sh
-taskset -c 3 splicefuzz fuzz -i seeds -o out --seed 1 --max-len 48 --timeout 5s --deterministic --quiet --budget 15000x --executor forkserver -- ./magic-bytes
+./dev.sh taskset -c 6 target/release/splicefuzz fuzz -i target/roadblock/seeds -o target/roadblock/speed \
+    --seed 1 --max-len 48 --deterministic --quiet --budget 15000x --executor forkserver -- target/roadblock/magic-bytes
 ```
 
-The budgets are 3000 executions for new processes (600 with AddressSanitizer), 15,000 for the forkserver and 200,000 for the persistent child. The only seed is `AAAAAAAA`.
+Part of this speed comes from how the standard error is read. When the whole file of 1 MiB was read after each input, as 0.3.0 did, the same version had 851 executions per second in place of 2067 with `forkexec` on `magic-bytes.c`, and 3097 in place of 87,757 with `persistent` on the harness that does nothing. That was another session, a day before.
 
 *Confirmation* costs a new process for each crash, and `persistent` also needs another child after one. On [`planted-harness.c`](../testing/programs/planted-harness.c), where 1321 of 5000 inputs crash, the three executors reach 1506, 2095 and 3317 executions per second. So a persistent campaign that crashes at every fourth input is still faster than one with new processes, but by a factor of 2 and not of 50. If the harness kills its forkserver at every input, `persistent` has 515 executions per second and `forkexec` 1230: each one costs a new process and a target that is started again.
 
@@ -160,7 +163,7 @@ Measured with clang 23 on one machine. `take` with 2 % of the bytes not zero, ag
 | 64 KiB | 4.9 µs | 17 µs |
 | 1 MiB | 87 µs | 289 µs |
 
-Processes per second of a small target on one core, one process for each input (`./dev.sh taskset -c 0 cargo run --release --package splicefuzz --example executions`): 1608 plain, 1542 instrumented without a map, and 1525 instrumented with a map that is taken each time. A whole campaign with coverage has about 3 % fewer executions per second than a blind one on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say).
+Processes per second of a small target on one core, one process for each input (`./dev.sh taskset -c 0 cargo run --release --package splicefuzz --example executions`): 1608 plain, 1542 instrumented without a map, and 1525 instrumented with a map that is taken each time. A whole campaign with new processes has about 8 % fewer executions per second with coverage than without it, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say).
 
 ## What every executor guarantees
 
@@ -276,14 +279,14 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 
 ## What a campaign costs
 
-These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, on 2026-12-25, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. They were measured with version 0.2.0, which had no coverage: what it did is what `--blind` does now. They say what a fuzzer that starts a process for each input takes there, and nothing about how it compares with others. What coverage adds is at the end.
+These numbers are from one machine on one day: a Ryzen 7 5700G with Linux 7.3.9 and the frequency governor `powersave`, in the development container, which is limited to 4 processors. **Other programs were running on it**, and the load average of the last minute was between 2 and 7, on 16 threads. The speed was measured on 2026-12-27 with the code of 0.4.0. The rest is from 2026-12-25 and version 0.2.0, which had no coverage: what it did is what `--blind` does now. They say what a fuzzer that starts a process for each input takes there. How splicefuzz compares with others is in [`performance.md`](performance.md). What coverage adds is at the end.
 
-**Speed.** This table is older than the other executors: they are [above](#the-executors-of-a-campaign). `splicefuzz fuzz`, from a release build, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
+**Speed.** This is with a new process for each input. The other executors are [above](#the-executors-of-a-campaign). `splicefuzz fuzz --blind`, from a release build and on one processor, on [`planted-overflow.c`](../testing/programs/planted-overflow.c) compiled with `clang -O1 -g`. Three campaigns of 10,000 executions each, with `--seed 7` and one seed, `hello`:
 
 | Target | Executions per second (one machine, under other load) |
 | --- | --- |
-| Without a sanitizer | 759, 782 and 796 |
-| With `-fsanitize=address` | 226, 235 and 221 |
+| Without a sanitizer | 1487, 1501 and 1480 |
+| With `-fsanitize=address` | 259, 256 and 241 |
 
 About three in ten of those executions crash, and a crash with AddressSanitizer writes a report. Another target gives other numbers.
 
@@ -293,12 +296,12 @@ About three in ten of those executions crash, and a crash with AddressSanitizer 
 
 **Size of the output directory.** After 5000 executions on 1000 seeds of 10 bytes, with 8 findings: 2028 files with 196 KB of contents, of which 111 KB are the log. They take 8.5 MB on the disk, because each small file takes a block of 4 KiB. With one seed and 10,000 executions there are 30 files, which take 168 KiB.
 
-**What coverage adds.** These are from the same machine on 2026-12-26, with clang 23, also with other programs running:
+**What coverage adds.** These are from the same machine on 2026-12-26 and 2026-12-27, with clang 23, also with other programs running:
 
-- *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. With new processes, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 3 % fewer executions per second than a blind one: 823 against 851.
+- *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. With new processes, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 8 % fewer executions per second than a blind one: 1870 against 2030, the medians of seven campaigns of each kind that took turns. That is about 40 µs for each execution. It was also about 40 µs in 0.3.0, where an execution took twice as long and the difference was 3 %.
 - *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget.
 - *Once*, the greeting, which is one more start of the target.
-- *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 3 entries besides the seed and one finding, leaves 15 files, which take 108 KiB.
+- *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 3 entries besides the seed and one finding, leaves 15 files, which take 120 KiB.
 
 ## Layers
 
