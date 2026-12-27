@@ -179,6 +179,10 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 24] = [
 /// starts sooner, and a gate starts them more than a million times.
 const ROADBLOCKS: [&str; 1] = ["magic-bytes"];
 
+/// @brief The harness of `targets/`, and whether it has AddressSanitizer: its
+/// bug is only seen with it.
+const HARNESSES: [(&str, bool); 2] = [("echo-records", false), ("echo-records-asan", true)];
+
 /// @brief Flags that the runtime has to accept without a warning, with both
 /// sanitizers watching it.
 const CHECKED_RUNTIME: [&str; 10] = [
@@ -225,6 +229,28 @@ const COMPILERS: [(&str, &str); 2] = [
     ),
     ("clang-broken", "echo not this line; exit 7"),
 ];
+
+/// @brief Compiles the harness of `targets/`, without a sanitizer and with one.
+///
+/// @param clang The compiler.
+///
+/// @param output Where the programs go.
+fn harnesses(clang: &OsString, output: &Path) {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/harnesses");
+    println!("cargo::rerun-if-changed={}", directory.display());
+    for (name, asan) in HARNESSES {
+        let flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"];
+        let mut args: Vec<OsString> = flags.map(OsString::from).to_vec();
+        args.push(directory.join("echo-records.c").into());
+        args.extend(["-o".into(), output.join(name).into()]);
+        instrumented(&CcOptions {
+            compiler: clang.clone(),
+            asan,
+            driver: true,
+            ..CcOptions::new(Language::C, args)
+        });
+    }
+}
 
 fn main() {
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../programs");
@@ -298,6 +324,7 @@ fn main() {
             ..CcOptions::new(Language::C, args)
         });
     }
+    harnesses(&clang, &output);
     checked_runtime(&clang, &runtime, sources.as_path(), &output);
 
     // Two files that are not programs, and the scripts. They are written here

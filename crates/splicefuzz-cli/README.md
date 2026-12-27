@@ -44,7 +44,7 @@ ln -s splicefuzz ~/.cargo/bin/splicefuzz-cc
 ln -s splicefuzz ~/.cargo/bin/splicefuzz-c++
 ```
 
-From 0.3.0 on, the archive of a release has them.
+The archive of a release has them.
 
 ## Exit codes
 

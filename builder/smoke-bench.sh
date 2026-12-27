@@ -1,7 +1,8 @@
 #!/bin/sh
 # @file smoke-bench.sh
 # @brief Smoke test of the bench image through dev.sh: isolation, AFL++,
-#        libFuzzer, and one bug of the bench found by both.
+#        libFuzzer and splicefuzz, and one bug of the bench found by the first
+#        two.
 # @author Santiago Caicedo
 # @date 2026-12-27
 # @since 0.4.0
@@ -37,7 +38,10 @@ step "the same clang as the development image, and the pinned AFL++"
 [ "$(./dev.sh run clang --version)" = "$(./dev.sh bench clang --version)" ]
 ./dev.sh bench sh -c 'afl-fuzz -h 2>&1 | grep -F "++5.03c"'
 
-step "AFL++ and libFuzzer run every small target"
+step "AFL++, libFuzzer and splicefuzz run every small target"
+./dev.sh fetch
+./dev.sh cargo build --release --locked --target x86_64-unknown-linux-musl \
+    --package splicefuzz-cli
 ./dev.sh bench bench/speed/measure.py --cpu 0 --seconds 2 --passes 1
 
 step "both find the bug of cJSON, from sources fetched by checksum"

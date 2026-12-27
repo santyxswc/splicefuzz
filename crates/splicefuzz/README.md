@@ -2,7 +2,7 @@
 
 The library behind the [`splicefuzz`](https://github.com/santyxswc/splicefuzz) command, a coverage-guided fuzzer for C and C++ programs. It works on Linux only.
 
-The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled. With `CoverageMode::Off` it is blind: it takes any program, and only finds the bugs that are close to the seeds. A campaign can be repeated from its seed, and each input it saves can be rebuilt.
+The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled. Such a target stays alive between inputs, and each crash is repeated in a new process before it is saved as one. `FuzzOptions::executor` chooses another way. With `CoverageMode::Off` it is blind: it takes any program, and only finds the bugs that are close to the seeds. A campaign can be repeated from its seed, and each input it saves can be rebuilt.
 
 | Function | What it does |
 | --- | --- |
@@ -35,4 +35,4 @@ The results implement `serde::Serialize` and serialize to the objects that [the 
 
 * **The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Run only programs you trust, or do it in a disposable machine.
 * **Do not start other processes from the same one.** `fuzz`, `showmap`, `repro` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start. `cc` starts a compiler, so do not call it from that process either.
-* **A report is text that the target wrote.** It can be forged. Only the verdict comes from the operating system. The coverage is what the target says too.
+* **A report is text that the target wrote.** It can be forged. The coverage is what the target says too. The verdict of `repro` and of `showmap` comes from the operating system. In `fuzz`, that is so for every crash and every hang that it saves, and not for an input that is said to have completed: a target that stays alive can hide a crash.

@@ -6,35 +6,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-`splicefuzz fuzz` does not start a process for each input any more. The target is started once and makes a copy of itself for each input, or, if it is a harness of libFuzzer, one copy runs many. Every crash is repeated in a new process before it is saved as one.
+`splicefuzz fuzz` does not start a process for each input any more. The target is started once and makes a copy of itself for each input, or, if it is a harness of libFuzzer, one copy runs many. What a target that stays alive says about itself is not enough for a finding: every crash and every timeout is repeated in a new process, which has the last word.
 
-**What to do:** compile the targets again with `splicefuzz cc`, because the version of the protocol is 2. `--executor forkexec` does what 0.3.0 did.
+**What to do:** compile the targets again with `splicefuzz cc`, because the version of the protocol is 2 and a target of 0.3.0 is refused. Nothing else has to change. `--executor forkexec` starts a new process for each input, as 0.3.0 did. A script that reads the exit code 1 as "there is something in `crashes/`" should look at `not-reproduced/` too.
 
 ### Added
 
+Commands and options:
+
 - `splicefuzz fuzz --executor` chooses how an input is run: `forkexec`, `forkserver`, `persistent`, or `auto`, the default, which takes the fastest one that the target allows. The first line, the summary, the log and `splicefuzz/parameters` say which one it was. `--iterations` is how many inputs one process runs with `persistent`, 1000 by default.
-- A crash or a timeout is run once more in a new process, which has the last word. A crash that is not repeated is saved in `not-reproduced/`, with up to 8 inputs that the same process had run before, and has its own counts.
-- An input that was running at its deadline gets more time in the new process, `--hang-timeout`. If it ends, it is counted as slow and not saved.
+- A crash or a timeout is run once more in a new process. If it crashes there, with any signal, it is a crash, saved with the signal and the report of the new process. A crash that is not repeated is saved in `not-reproduced/`, with up to 8 inputs that the same process had run before, has its own counts, and also gives the exit code 1. These runs are not counted as executions.
+- An input that was running at its deadline gets more time in the new process, `--hang-timeout`: 3 times the deadline and at least 1 s, if it is not given. If it ends, it is counted as slow and not saved.
 - A target that dies between inputs, or breaks the protocol, is started again. After 3 failures in a row the campaign ends with the exit code 4.
-- The log has the events `executor_chosen` and `deadline_chosen`, and the field `slow`. The JSON summary has `executor`, `iterations`, `timeout_us`, `slow`, `confirmations` and `suspicious`.
-- `Forkserver`, `Persistent`, `Retrying` and `Confirming` in `splicefuzz-exec`, which are executors for programs in Rust.
+- The log has the events `executor_chosen` and `deadline_chosen`, and the field `slow`. The JSON summary has `executor`, `iterations`, `timeout_us`, `slow`, `confirmations` and `suspicious`. The number in `splicefuzz/format` is still 1.
 - `splicefuzz cc` links a `main` into a harness of libFuzzer, if it is asked with `-fsanitize=fuzzer`, `--driver` or `SPLICEFUZZ_DRIVER=1`. The program runs the files of its arguments or its standard input, and can be a target of every command.
-- The runtime can be a forkserver, which creates a child for each input, and has a persistent loop, in which one child runs many inputs of a harness.
-- `Session` in `splicefuzz-exec`, for programs in Rust: it talks to such a target. Every way in which the target can break the protocol is an error with a name, and every wait has a deadline. The example `session` measures it.
-- The messages of the protocol and the rules of their order, in `splicefuzz-proto`, and a fuzz target for both.
-- A bench, which is not part of the released program: an image with AFL++ 5.03c, a baseline of executions per second in `docs/performance.md`, and known bugs in pinned versions of seven libraries in `bench/cves/`, tried with AFL++ and libFuzzer.
+
+The target and the measurements:
+
+- The runtime can be a forkserver, which creates a child for each input, and has a persistent loop, in which one child runs many inputs of a harness. `docs/protocol.md` specifies the messages.
+- `docs/performance.md` has the executions per second of the three executors next to those of AFL++ and libFuzzer, measured in one session on the same small targets.
+- A bench, which is not part of the released program: an image with AFL++ 5.03c, the script of those measurements, and known bugs in pinned versions of seven libraries in `bench/cves/`, tried with AFL++ and libFuzzer.
+- `targets/harnesses/echo-records.c`, a harness for libFuzzer with a bug that only AddressSanitizer sees. The README fuzzes it.
 - `cargo xtask binaries`, a check of the CI that no compiled program is committed.
+
+The library crates:
+
+- `splicefuzz-exec` has the executors `Forkserver` and `Persistent`, and `Retrying` and `Confirming`, which go around them. They are built on `Session`, which talks to a target that stays alive: every way in which the target can break the protocol is an error with a name, and every wait has a deadline. The example `session` measures it.
+- `splicefuzz-proto` has the messages of the protocol and the rules of their order, with a fuzz target for both.
 
 ### Changed
 
-- Without `--timeout`, the deadline of `splicefuzz fuzz` comes from how long the seeds take, between 100 ms and 1 s. With `--deterministic` it is still 1 s. The line `timeout-us` of the parameters is then `calibrated`.
+- **The version of the protocol is 2.** A target that was compiled with 0.3.0 has to be compiled again.
+- Without `--timeout`, the deadline of `splicefuzz fuzz` is 10 times the slowest run of the seeds, rounded up to 10 ms, between 100 ms and 1 s. With `--deterministic` it is still 1 s. The line `timeout-us` of the parameters is then `calibrated`.
 - An execution of a target that writes little to its standard error is much faster, also with a new process for each input: only the part of the 1 MiB buffer that has data is read.
 - In the summary, the line `repeat` names the executor, and there is a line `executor` with the deadline.
-- In `splicefuzz-engine`, an `Execution` has a `standing`, the port `Executor` has `evidence` and `set_timeout`, a `Finding` has `earlier`, and `FindingKind`, `Event` and `Summary` have more. In `splicefuzz`, `FuzzOptions` has `executor`, `iterations` and `hang_timeout`, `timeout` is optional, and the observer of `fuzz` is a `Watcher`.
 - `splicefuzz cc` links the runtime after everything else, and not before. Its forkserver has to start after the constructors of the program.
 - `fuzzer` and `fuzzer-no-link` are taken out of `-fsanitize=`. Before, `-fsanitize=fuzzer` linked libFuzzer.
 - `--env` refuses `SPLICEFUZZ_CONTROL_FD`, `SPLICEFUZZ_STATUS_FD` and `SPLICEFUZZ_INPUT_FD`.
-- In `splicefuzz-proto`, `runtime` has the files of the runtime in `HEADERS`, `SOURCES` and `DRIVER`, in place of one constant for each. In `splicefuzz`, `CcOptions` has the field `driver`.
+- In `splicefuzz-engine`, an `Execution` has a `standing`, the port `Executor` has `evidence` and `set_timeout`, a `Finding` has `earlier`, and `FindingKind`, `Event` and `Summary` have more.
+- In `splicefuzz-proto`, `runtime` has the files of the runtime in `HEADERS`, `SOURCES` and `DRIVER`, in place of one constant for each.
+- In `splicefuzz`, `FuzzOptions` has `executor`, `iterations` and `hang_timeout`, its `timeout` is optional, and the observer of `fuzz` is a `Watcher`. `CcOptions` has the field `driver`.
+
+### Security
+
+- With `forkserver` and `persistent`, the verdict of an input comes from a process of the target and not from the kernel. An invented crash is not believed, because a new process has to repeat it. **A target that took over its forkserver can hide a crash** by saying that the input completed. `--executor forkexec` does not have this gap.
+- The messages of the target are hostile input. They have one form, are checked against the child and the input that are current, and every wait has a deadline. The fuzzer sends no signal to a number that came from the target.
+- A process or a thread that a harness leaves running can disturb the inputs that come after it in the same process, and a descendant in a session of its own can survive if the fuzzer is killed with SIGKILL. The [threat model](docs/threat-model.md#what-a-session-opens) has all that a target that stays alive opens. The target is still not confined.
 
 ## [0.3.0] - 2026-12-26
 
@@ -85,7 +102,7 @@ The library crates:
 
 - The coverage comes from memory that the target writes. The fuzzer copies it when no process of the target is left and judges only the copy, so what the target writes there can make its coverage false and nothing else.
 - `splicefuzz showmap` runs `llvm-symbolizer` on files that the target names. It is another process, with an empty environment, a deadline and a maximum for its answer, and **it is not confined**. `--no-symbolize` does without it.
-- The [threat model](docs/threat-model.md#what-exists-in-v030) says what else this version opens: the constructors of the target run before any input, and `splicefuzz cc` trusts the compiler and its arguments.
+- The [threat model](docs/threat-model.md#what-coverage-opens) says what else this version opens: the constructors of the target run before any input, and `splicefuzz cc` trusts the compiler and its arguments.
 
 ## [0.2.0] - 2026-12-25
 

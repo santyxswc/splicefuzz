@@ -109,3 +109,5 @@ The runtime will use only the documented callbacks of SanitizerCoverage, and CI 
 The cost of each variant has not been measured again, and `docs/performance.md` does not exist yet.
 
 **Note of 0.4.0 (2026-12-27).** `splicefuzz cc` takes `fuzzer` and `fuzzer-no-link` out of `-fsanitize=`. With them, clang would link libFuzzer and count in its own way, which is not this instrumentation. On a link, `fuzzer` asks for the `main` of the runtime instead.
+
+[`docs/performance.md`](../performance.md) exists now. It compares whole fuzzers, with the goals of 80 % and 50 % that this record gives a reason for. The cost of each variant of the instrumentation, and the three ways to reduce it, are still not measured.

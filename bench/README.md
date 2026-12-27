@@ -6,7 +6,7 @@ What splicefuzz is compared with, and on what. Nothing here is part of the progr
 - [`cves/`](cves/README.md): known bugs in pinned versions of real libraries, and a script that fetches, builds and runs them.
 - `machine.py`: what both scripts write about the machine.
 
-The fuzzers here are AFL++ 5.03c and the libFuzzer of clang 23. splicefuzz is not in the tables yet. It comes when it has a forkserver and a persistent mode, which are planned for 0.4.0.
+The fuzzers here are AFL++ 5.03c, the libFuzzer of clang 23, and splicefuzz, which is in the measurements of speed. It is not in the bug bench yet.
 
 ## The image
 
@@ -22,12 +22,15 @@ builder/smoke-bench.sh          # checks it, in about a minute
 ## Speed
 
 ```sh
+./dev.sh cargo build --release --locked --target x86_64-unknown-linux-musl --package splicefuzz-cli
 ./dev.sh bench bench/speed/measure.py --cpu 6 --output bench/speed/results/DATE.json
 ```
 
-This takes about 16 minutes: three passes of 50 seconds for each of the three ways and the two harnesses. `--help` lists the rest. Choose a CPU that nothing else uses, and look at the thread that shares its core too.
+splicefuzz is not in the image, so that the image does not depend on the checkout. The first command builds it in the volume of the checkout, which the container of the bench also has. It is a static program with musl, as in a release.
 
-**To add a way of running a target,** write one more entry in `ENGINES` of `measure.py`: how the harness is compiled, and a function that runs one pass and returns the rate and the executions. The executors of splicefuzz go there.
+The second one takes about half an hour: three passes of 50 seconds for each of the six ways and the two harnesses. Every case gets its first pass before any gets its second, so that a change in the load of the machine reaches all of them. `--help` lists the rest, and names after the options run only those. Choose a CPU that nothing else uses, and look at the thread that shares its core too.
+
+**To add a way of running a target,** write one more entry in `ENGINES` of `measure.py`: how the harness is compiled, and a function that runs one pass and returns the rate and the executions.
 
 ## Bugs
 

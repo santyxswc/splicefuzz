@@ -8,7 +8,7 @@ This table says what each configuration of splicefuzz solves, with a budget of e
 | --- | --- | --- | --- |
 | `magic-bytes`: a word of four bytes, compared one byte at a time | 150 000 executions | 0 of 10 | 10 of 10, median 8 335 executions, slowest 35 204 |
 
-Each configuration has ten campaigns, with the seeds 1 to 10 for the random decisions. The compiler is clang 23. With coverage, the executions until the first crash were 8 340, 25 244, 7 442, 8 329, 2 682, 7 268, 8 981, 10 229, 35 204 and 6 715. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md).
+Each configuration has ten campaigns, with the seeds 1 to 10 for the random decisions. The compiler is clang 23. The [executor](cli.md#how-an-input-is-run) is the default one: the forkserver with coverage, and a new process for each input with `--blind`. It takes no part in the result: a new process for each input, which was the only way in 0.3.0, gave the same executions. With coverage, the executions until the first crash were 8 340, 25 244, 7 442, 8 329, 2 682, 7 268, 8 981, 10 229, 35 204 and 6 715. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md).
 
 ## Why coverage solves it
 
@@ -35,6 +35,6 @@ The curve ends below the 8 edges because it only has what the inputs that comple
 - **Ten seeds are a small sample, and these are quick ones.** The word, the seed file and `--max-len` were chosen among about a hundred combinations, so that the test is short and has a margin of four times. With 300 seeds on the synthetic target of the tests, which has the same obstacle, half of the campaigns needed less than 21 000 executions, 95 % less than 133 000, and 1 % more than 230 000. So some campaigns with another seed do not solve it within this budget.
 - The slow campaigns are those in which an entry grew long: a change then rarely falls on the byte that matters. Nothing trims an entry yet. That is why the length of the input is bounded.
 - A word that is compared at once, with `memcmp` or as a number of 32 bits, gives no such steps. Coverage alone does not solve it.
-- Executions are what is compared here, and not time. On this target, coverage costs about 3 % of the executions per second with a new process for each input: 823 with it and 851 without, one campaign at a time on a Ryzen 7 5700G in the development container.
+- Executions are what is compared here, and not time. On this target, coverage costs about 8 % of the executions per second with a new process for each input: 1870 with it and 2030 without. Those are the medians of seven campaigns of each kind, one at a time and in turns, on one processor of a Ryzen 7 5700G in the development container. With the forkserver, which needs coverage, there are 5100, so a campaign with coverage is faster than a blind one.
 
 The two gates of the table are tests, which CI runs in the job "Roadblocks": [`roadblocks.rs`](../crates/splicefuzz-cli/tests/suite/roadblocks.rs) reads the budget from [`manifest.toml`](../targets/manifest.toml), and fails if a campaign with coverage needs more than a quarter of it.

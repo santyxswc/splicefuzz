@@ -1,9 +1,10 @@
 # Targets
 
-Small C programs that a fuzzer has to get through. They are the reference for what splicefuzz can and cannot do, and the measurements are in [`docs/roadblocks.md`](../docs/roadblocks.md).
+Small C programs with a bug on purpose. The roadblocks are the reference for what splicefuzz can and cannot do, and their measurements are in [`docs/roadblocks.md`](../docs/roadblocks.md).
 
 - `roadblocks/`: one program for each roadblock. Each has one obstacle, and one bug behind it.
-- `manifest.toml`: what the obstacle and the bug are, the seed, the longest input, and the executions that a campaign may use.
+- `harnesses/`: a harness for libFuzzer, with a bug that only AddressSanitizer sees and no obstacle in front of it. The [README](../README.md#try-it) fuzzes it in persistent mode.
+- `manifest.toml`: for each roadblock, what the obstacle and the bug are, the seed, the longest input, and the executions that a campaign may use.
 
 There are only sources here. The tests compile them with the function behind `splicefuzz cc`, and no binary is committed. By hand, from the root of the repository:
 

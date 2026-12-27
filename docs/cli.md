@@ -85,7 +85,7 @@ It ignores arguments that start with `-`, which are options for libFuzzer, with 
 
 A program that has a `main` and asks for the driver does not link, because it has two.
 
-The same runtime can keep the target alive and give it one input after the other. **`splicefuzz fuzz` does not do that yet:** it starts a new process for each input, also for a harness.
+With such a program, `splicefuzz fuzz` runs many inputs in one process, one after the other, unless [`--executor`](#how-an-input-is-run) says something else. `repro` and `showmap` start a new process, as for any other target.
 
 ### In a build system
 
@@ -212,7 +212,7 @@ There is one warning if the target loaded an instrumented library after its star
 | `forkserver` | The target is started once, and makes a copy of itself for each input, just before its `main` | What was compiled with `splicefuzz cc` |
 | `persistent` | One copy runs many inputs, one after the other | A harness of libFuzzer with the [driver](#a-harness-for-libfuzzer) |
 
-`auto` is `persistent` for a harness, `forkserver` for any other target, and `forkexec` with `--blind`. The first line on the standard error, the log, the summary and `splicefuzz/parameters` say which one it was. [Their speed](architecture.md#the-executors-of-a-campaign) was measured: on the target of the roadblocks, a forkserver runs more than twice as many inputs per second as new processes do.
+`auto` is `persistent` for a harness, `forkserver` for any other target, and `forkexec` with `--blind`. The first line on the standard error, the log, the summary and `splicefuzz/parameters` say which one it was. Their speed [was measured](performance.md): on small targets without a sanitizer, a forkserver runs about 2.5 times as many inputs per second as new processes do, and a persistent process 30 to 50 times as many.
 
 An executor that the target cannot use is refused before anything is created. With the code 2, that is `--blind` with another one than `forkexec`. With the code 3, that is `persistent` without a driver, and both of the fast ones for a target that does not answer as a forkserver, for example because it was compiled with an older `splicefuzz cc`. The message says what to do.
 
@@ -404,8 +404,8 @@ input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
 reached    2 of 8 edges
 position  count  place
-       1      1  /work/target/roadblock/magic-bytes+0x1b00 main /work/targets/roadblocks/magic-bytes.c:44
-       5      1  /work/target/roadblock/magic-bytes+0x1bcc main /work/targets/roadblocks/magic-bytes.c:58:17
+       1      1  /work/target/roadblock/magic-bytes+0x1250 main /work/targets/roadblocks/magic-bytes.c:44
+       5      1  /work/target/roadblock/magic-bytes+0x131c main /work/targets/roadblocks/magic-bytes.c:58:17
 ```
 
 - **Each line is an edge**: its position in the map, how many times it was passed, from 1 to 255, the module and the offset in it, and the function, the file, the line and the column. They are sorted by position. A count does not go past 255.
@@ -450,7 +450,7 @@ The same run with `--format json`, with only the last position:
       "position": 5,
       "count": 1,
       "module": "/work/target/roadblock/magic-bytes",
-      "offset": "0x1bcc",
+      "offset": "0x131c",
       "function_start": false,
       "function": "main",
       "file": "/work/targets/roadblocks/magic-bytes.c",
