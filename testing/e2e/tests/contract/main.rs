@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use splicefuzz_contract::{Limits, Processes, Program, Subject, check};
 use splicefuzz_e2e::program;
-use splicefuzz_exec::{Arg, ExecError, ForkExec, Settings, TargetCommand};
+use splicefuzz_exec::{Arg, CoverageMode, ExecError, ForkExec, Settings, TargetCommand};
 
 /// @brief How many subjects there were in this process.
 static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -30,20 +30,25 @@ struct Forked {
     mark: String,
     /// @brief The arguments after the mark.
     args: Vec<Arg>,
+    /// @brief Whether the target says what an input reaches.
+    coverage: CoverageMode,
 }
 
 impl Forked {
     /// @brief Creates a subject with a mark of its own.
     ///
+    /// @param coverage Whether the target says what an input reaches.
+    ///
     /// @param args The arguments of the target after the mark.
     ///
     /// @return The subject.
-    fn new(args: Vec<Arg>) -> Self {
+    fn new(coverage: CoverageMode, args: Vec<Arg>) -> Self {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         Self {
             start: Instant::now(),
             mark: format!("contract-{}-{number}", std::process::id()),
             args,
+            coverage,
         }
     }
 }
@@ -51,7 +56,7 @@ impl Forked {
 impl Subject for Forked {
     type Executor = ForkExec;
 
-    /// @brief Creates an executor. The target does not start yet.
+    /// @brief Creates an executor. With coverage, the target answers a greeting.
     ///
     /// @param wanted What it runs.
     ///
@@ -59,11 +64,13 @@ impl Subject for Forked {
     ///
     /// @return The executor.
     ///
-    /// @retval `Err(_)` This process cannot supervise others.
+    /// @retval `Err(_)` This process cannot supervise others, or there is no
+    /// target to greet.
     fn executor(&self, wanted: Program, deadline: Duration) -> Result<ForkExec, ExecError> {
-        let name = match wanted {
-            Program::Contract => "contract",
-            Program::Missing => "missing",
+        let name = match (wanted, self.coverage) {
+            (Program::Contract, CoverageMode::Off) => "contract",
+            (Program::Contract, CoverageMode::Guards { .. }) => "contract-coverage",
+            (Program::Missing, _) => "missing",
         };
         let mut args = vec![Arg::Literal(self.mark.clone().into())];
         args.extend_from_slice(&self.args);
@@ -74,6 +81,7 @@ impl Subject for Forked {
         let settings = Settings {
             timeout: deadline,
             capture_capacity: self.limits().diagnostics as u64,
+            coverage: self.coverage,
             ..Settings::default()
         };
         ForkExec::new(command, settings)
@@ -105,12 +113,12 @@ impl Subject for Forked {
     }
 }
 
-/// @brief Runs the battery, which has to run every case that is not about
-/// coverage.
+/// @brief Runs the battery without coverage. It has to run every case that is
+/// not about it.
 ///
 /// @param args The arguments of the target after the mark.
 fn keeps_the_contract(args: Vec<Arg>) {
-    let report = check(&Forked::new(args));
+    let report = check(&Forked::new(CoverageMode::Off, args));
     println!("{report}");
     report.assert_kept();
     assert_eq!(report.ran(), 38);
@@ -125,4 +133,26 @@ fn a_process_for_each_input_keeps_the_contract_with_standard_input() {
 #[test]
 fn a_process_for_each_input_keeps_the_contract_with_a_path() {
     keeps_the_contract(vec![Arg::InputPath]);
+}
+
+/// @brief Runs the battery on the instrumented target. It has to run every case.
+///
+/// @param args The arguments of the target after the mark.
+fn keeps_the_contract_with_coverage(args: Vec<Arg>) {
+    let coverage = CoverageMode::Guards { maximum: 1000 };
+    let report = check(&Forked::new(coverage, args));
+    println!("{report}");
+    report.assert_kept();
+    assert_eq!(report.ran(), 40);
+    assert_eq!(report.skipped(), [""; 0]);
+}
+
+#[test]
+fn the_counts_keep_the_contract_with_standard_input() {
+    keeps_the_contract_with_coverage(Vec::new());
+}
+
+#[test]
+fn the_counts_keep_the_contract_with_a_path() {
+    keeps_the_contract_with_coverage(vec![Arg::InputPath]);
 }

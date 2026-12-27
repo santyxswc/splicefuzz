@@ -9,7 +9,9 @@
 
 //! @brief The `fuzz` command.
 
-use splicefuzz::{Event, EventSink, FuzzOptions, StopOnSignal};
+use splicefuzz::{
+    CoverageMode, Error, Event, EventSink, ExecError, FuzzOptions, GreetingError, StopOnSignal,
+};
 
 use crate::args::{Format, FuzzArguments};
 use crate::exit::Exit;
@@ -49,6 +51,25 @@ impl EventSink for Progress {
     }
 }
 
+/// @brief Says what to do about a target that has no usable coverage.
+///
+/// @param error Why the campaign did not start.
+///
+/// @return What follows the error, or nothing if it is about something else.
+fn hint(error: &Error) -> &'static str {
+    let Error::Execution(ExecError::Greeting { source, .. }) = error else {
+        return "";
+    };
+    match source {
+        GreetingError::NotInstrumented { .. }
+        | GreetingError::TimedOut(_)
+        | GreetingError::Killed(_) => {
+            ". Build it with splicefuzz cc, or fuzz it without coverage with --blind"
+        }
+        _ => "",
+    }
+}
+
 /// @brief Fuzzes a target and writes the summary.
 ///
 /// @param arguments The arguments of the command.
@@ -68,6 +89,13 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         budget: arguments.budget,
         deterministic: arguments.deterministic,
         max_findings: arguments.max_findings,
+        coverage: if arguments.blind {
+            CoverageMode::Off
+        } else {
+            CoverageMode::Guards {
+                maximum: arguments.max_edges,
+            }
+        },
         buckets: arguments.buckets.into(),
         ..FuzzOptions::new(arguments.input, arguments.output, target)
     };
@@ -83,7 +111,8 @@ pub fn run(arguments: FuzzArguments) -> Exit {
     let report = match result {
         Ok(report) => report,
         Err(error) => {
-            output::complain(&output::chain(&error));
+            let hint = hint(&error);
+            output::complain(&format!("{}{hint}", output::chain(&error)));
             return error.class().into();
         }
     };

@@ -11,7 +11,7 @@
 
 use std::process::ExitCode;
 
-use splicefuzz::{ErrorClass, FuzzReport, ReproReport};
+use splicefuzz::{ErrorClass, FuzzReport, ReproReport, ShowmapReport};
 
 /// @brief How the program ends. The numbers are part of its interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,8 @@ pub enum Exit {
     /// @brief The arguments, the input, the seeds or the output directory were
     /// refused.
     Rejected = 2,
-    /// @brief The target is missing or cannot be executed here.
+    /// @brief The target is missing, cannot be executed here, or cannot say what
+    /// an input reaches.
     Environment = 3,
     /// @brief The system failed, or the result cannot be trusted.
     Infrastructure = 4,
@@ -46,11 +47,13 @@ Exit codes: the one of the compiler. If it could not do its work:
 /// @brief The same codes, for the help.
 pub const HELP: &str = "\
 Exit codes:
-  0  The command finished. For repro and fuzz: the target always ended by
-     itself, with any exit code, and that is not a finding
+  0  The command finished. For repro, showmap and fuzz: the target always
+     ended by itself, with any exit code, and that is not a finding
   1  There is a finding: the target crashed or did not end in time
   2  The arguments, the input, the seeds or the output directory were refused
-  3  The target is missing or cannot be executed
+  3  The target is missing or cannot be executed; for showmap, and for fuzz
+     without --blind, it was not built with splicefuzz cc or its coverage
+     cannot be read
   4  The system failed or a file could not be written; for repro, the verdict
      cannot be trusted: the target completed and left a sanitizer report; for
      lineage, the output directory contradicts itself";
@@ -95,6 +98,22 @@ impl From<&ReproReport> for Exit {
         if report.result.is_contradictory() {
             Self::Infrastructure
         } else if report.result.verdict.is_finding() {
+            Self::Finding
+        } else {
+            Self::Clean
+        }
+    }
+}
+
+impl From<&ShowmapReport> for Exit {
+    /// @brief Judges a run whose coverage was listed.
+    ///
+    /// @param report What is known about it.
+    ///
+    /// @return The code. Nobody read the standard error, so a sanitizer report
+    /// of a target that completed is not noticed.
+    fn from(report: &ShowmapReport) -> Self {
+        if report.verdict.is_finding() {
             Self::Finding
         } else {
             Self::Clean

@@ -18,6 +18,7 @@ use std::os::unix::ffi::OsStrExt as _;
 
 use splicefuzz_core::Escaped;
 use splicefuzz_engine::{Budget, CampaignConfig};
+use splicefuzz_exec::CoverageMode;
 use splicefuzz_monitor::json::{self, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
@@ -39,6 +40,10 @@ pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocCon
         Budget::Executions(u64::MAX) | Budget::Duration(_) => "none".to_owned(),
         Budget::Executions(executions) => executions.to_string(),
     };
+    let (coverage, max_edges) = match options.coverage {
+        CoverageMode::Off => ("blind", "none".to_owned()),
+        CoverageMode::Guards { maximum } => ("edges", maximum.to_string()),
+    };
     let mut text = String::from("splicefuzz-parameters 1\n");
     let mut line = |name: &str, value: String| {
         // Writing to a string does not fail.
@@ -50,6 +55,8 @@ pub fn describe(options: &FuzzOptions, config: &CampaignConfig, havoc: &HavocCon
     line("max-block", havoc.max_block.to_string());
     line("max-stack", havoc.max_stack.to_string());
     line("max-findings", config.max_findings_per_kind.to_string());
+    line("coverage", coverage.to_owned());
+    line("max-edges", max_edges);
     line("buckets", json::buckets(config.buckets).to_owned());
     line("calibration-runs", config.calibration_runs.to_string());
     line("budget-executions", executions);
@@ -91,7 +98,8 @@ mod tests {
             text,
             format!(
                 "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
-                 max-stack 64\nmax-findings 8\nbuckets v5\ncalibration-runs 5\n\
+                 max-stack 64\nmax-findings 8\n\
+                 coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
                  budget-executions 2000\ntimeout-us 1500000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
             )
@@ -101,5 +109,11 @@ mod tests {
             let text = describe(&options, &options.config(7).unwrap(), &havoc);
             assert!(text.contains("\nbudget-executions none\n"), "{text}");
         }
+        options.coverage = CoverageMode::Off;
+        let text = describe(&options, &options.config(7).unwrap(), &havoc);
+        assert!(
+            text.contains("\ncoverage blind\nmax-edges none\n"),
+            "{text}"
+        );
     }
 }

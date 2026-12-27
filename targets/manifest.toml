@@ -1,0 +1,18 @@
+# What each roadblock is, and what a campaign has to do about it. The tests in
+# crates/splicefuzz-cli/tests/suite/roadblocks.rs read it, so every value is one line.
+
+[[roadblock]]
+name = "magic-bytes"
+source = "roadblocks/magic-bytes.c"
+obstacle = "a word of four bytes, compared one byte at a time, each in its own branch"
+bug = "a line is copied over the address of a function that is called next"
+# How the bug ends the program, without a sanitizer: SIGSEGV.
+signal = 11
+# The only seed. No byte of it is the one of the word in the same position.
+seed = "AAAAAAAA"
+# Longest input. An entry that grows makes each position rare, and nothing
+# trims it yet.
+max-len = 48
+# Executions of a campaign. The slowest of ten with coverage needs less than a
+# quarter of them.
+budget = 150000

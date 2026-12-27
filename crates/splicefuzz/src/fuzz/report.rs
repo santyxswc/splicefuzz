@@ -14,9 +14,11 @@ use std::path::PathBuf;
 
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::Summary;
+use splicefuzz_exec::TargetGuards;
 use splicefuzz_monitor::json::{self, Coverage, Findings, escaped, microseconds};
 use splicefuzz_store::{Skipped, StoredFile};
 
+use crate::repro::LEFT_BEHIND;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -36,6 +38,8 @@ pub struct FuzzReport {
     pub deterministic: bool,
     /// @brief What the engine did.
     pub summary: Summary,
+    /// @brief What the target said about its guards. `None` in a blind campaign.
+    pub guards: Option<TargetGuards>,
     /// @brief Absolute path of the program that was executed.
     ///
     /// @warning Its name can hold anything. Escape it before it is shown.
@@ -97,11 +101,11 @@ impl FuzzReport {
                 "{more} more seeds are not used, and the log names them"
             ));
         }
+        if let Some(guards) = self.guards {
+            found.extend(about(guards).into_iter().map(str::to_owned));
+        }
         if !self.cleanup_complete {
-            found.push(
-                "not every process that the target left could be ended: some may still be running"
-                    .to_owned(),
-            );
+            found.push(LEFT_BEHIND.to_owned());
         } else if self.incomplete_sweeps > 0 {
             found.push(format!(
                 "after {} executions some process that the target left could not be ended at \
@@ -117,6 +121,28 @@ impl FuzzReport {
         }
         found
     }
+}
+
+/// @brief Says which edges of a target cannot be told apart.
+///
+/// @param guards What the target said.
+///
+/// @return One sentence for each reason.
+pub(crate) fn about(guards: TargetGuards) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    if guards.late_module {
+        found.push(
+            "the target loaded an instrumented library after its start: the edges of that library \
+             all count in position 0, and cannot be told apart",
+        );
+    }
+    if guards.unplaced {
+        found.push(
+            "some guards did not fit in the map: the target had more in an execution than it \
+             announced, or has too many instrumented libraries. They all count in position 0",
+        );
+    }
+    found
 }
 
 /// @brief The whole object.
@@ -142,6 +168,10 @@ struct Document {
     /// @brief What was reached. Left out without coverage.
     #[serde(skip_serializing_if = "Option::is_none")]
     coverage: Option<Coverage>,
+    /// @brief What the target said about its guards. Left out in a blind
+    /// campaign.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guards: Option<Guards>,
     /// @brief The program.
     target: String,
     /// @brief The output directory.
@@ -156,6 +186,32 @@ struct Document {
     log: LogState,
     /// @brief Sentences for a person.
     warnings: Vec<String>,
+}
+
+/// @brief What a target said about its guards.
+#[derive(Serialize)]
+pub(crate) struct Guards {
+    /// @brief How many it has. Each one has a position.
+    announced: u32,
+    /// @brief Most of them that an execution loaded late.
+    late: u32,
+    /// @brief Whether every other one had a position.
+    all_placed: bool,
+}
+
+impl From<TargetGuards> for Guards {
+    /// @brief Takes the numbers.
+    ///
+    /// @param guards What the target said.
+    ///
+    /// @return Its serialized form.
+    fn from(guards: TargetGuards) -> Self {
+        Self {
+            announced: guards.guards,
+            late: guards.late_guards,
+            all_placed: !guards.unplaced,
+        }
+    }
 }
 
 /// @brief What became of the directory of seeds.
@@ -194,6 +250,7 @@ impl Serialize for FuzzReport {
             first_timeout: json::first_timeout(summary.reproducibility),
             findings: json::findings(&summary.findings, summary.coverage.is_some()),
             coverage: summary.coverage.map(Into::into),
+            guards: self.guards.map(Into::into),
             target: escaped_path(&self.target),
             output: escaped_path(&self.output),
             seeds: SeedCounts {
@@ -235,6 +292,7 @@ mod tests {
                 coverage: None,
                 elapsed: Duration::ZERO,
             },
+            guards: None,
             target: "/target".into(),
             output: "out".into(),
             seeds_used: 1,
@@ -267,6 +325,44 @@ mod tests {
                 "stability_permille": 750,
             })
         );
+    }
+
+    #[test]
+    fn edges_that_share_a_position_are_a_warning() {
+        let mut report = report();
+        let json = serde_json::to_value(&report).unwrap();
+        assert!(!json.as_object().unwrap().contains_key("guards"));
+        for (late_module, unplaced, expected) in [
+            (false, false, &[][..]),
+            (true, false, &["the target loaded"]),
+            (false, true, &["some guards did not fit"]),
+            (
+                true,
+                true,
+                &["the target loaded", "some guards did not fit"],
+            ),
+        ] {
+            report.guards = Some(TargetGuards {
+                guards: 35,
+                late_guards: u32::from(late_module) * 4,
+                late_module,
+                unplaced,
+            });
+            let warnings = report.warnings();
+            assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
+            for (warning, start) in warnings.iter().zip(expected) {
+                assert!(warning.starts_with(start), "{warning}");
+            }
+            let json = serde_json::to_value(&report).unwrap();
+            assert_eq!(
+                json["guards"],
+                serde_json::json!({
+                    "announced": 35,
+                    "late": u32::from(late_module) * 4,
+                    "all_placed": !unplaced,
+                })
+            );
+        }
     }
 
     #[test]

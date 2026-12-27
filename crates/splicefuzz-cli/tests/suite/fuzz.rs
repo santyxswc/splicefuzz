@@ -269,7 +269,7 @@ fn the_target_gets_the_environment_and_the_standard_input() {
 }
 
 #[test]
-fn the_table_of_the_buckets_is_stored_and_changes_nothing_else_yet() {
+fn the_table_of_the_buckets_changes_nothing_in_a_blind_campaign() {
     let run = |name: &str, options: &str| {
         let place = Place::new(name, &SEEDS);
         let options = format!("--seed 4 --budget 200x --quiet {options}");
@@ -287,7 +287,7 @@ fn the_table_of_the_buckets_is_stored_and_changes_nothing_else_yet() {
     assert_eq!((&classic, &same), (&default, &tree));
     let (v5, same) = run("fuzz-buckets-v5", "--buckets v5");
     assert_eq!(v5, default.replace("\nbuckets classic\n", "\nbuckets v5\n"));
-    assert_eq!(same, tree, "the target reports no coverage");
+    assert_eq!(same, tree, "nobody looks at the coverage");
 }
 
 #[test]

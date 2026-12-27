@@ -17,4 +17,5 @@ mod limits;
 mod mutation;
 mod refusals;
 mod several;
+mod symbols;
 mod text;

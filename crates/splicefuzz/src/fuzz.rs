@@ -20,7 +20,8 @@ use splicefuzz_engine::{
     ProgressInterval, StopSignal, Uniform, campaign,
 };
 use splicefuzz_exec::{
-    CoreDumps, ExecError, ForkExec, SanitizerPolicy, Settings, SpawnError, TargetCommand,
+    CoreDumps, CoverageMode, ExecError, ForkExec, SanitizerPolicy, Settings, SpawnError,
+    TargetCommand,
 };
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_mutators::{Havoc, HavocConfig};
@@ -31,7 +32,7 @@ use crate::{Error, target};
 
 mod parameters;
 mod ports;
-mod report;
+pub(crate) mod report;
 
 pub use ports::StopOnSignal;
 pub use report::FuzzReport;
@@ -41,6 +42,13 @@ use ports::{Log, Stopwatch, Swept};
 /// @brief The largest [`FuzzOptions::max_len`]: 256 MiB, as much as all the
 /// seeds of a campaign can have together.
 pub const MAX_LEN: u32 = 1 << 28;
+
+/// @brief Most guards that a target may have by default: 1048576.
+///
+/// It is a limit and not a size: a campaign reserves one byte for each guard
+/// that the target has. With as many as this, reading and clearing the counts
+/// takes about a tenth of the time that a process needs to start and end.
+pub const MAX_EDGES: u32 = 1 << 20;
 
 /// @brief Executions between two reports of progress in a deterministic
 /// campaign.
@@ -81,9 +89,12 @@ pub struct FuzzOptions {
     pub deterministic: bool,
     /// @brief Most findings that are saved for each way of ending. 8 by default.
     pub max_findings: NonZeroUsize,
-    /// @brief How the counts of a trace are grouped, for an executor that reports
-    /// coverage. [`Buckets::Classic`] by default. The executor of this version
-    /// reports none, so it changes nothing yet.
+    /// @brief Whether the inputs that reach something new are kept, which needs a
+    /// target that [`cc`](crate::cc()) built. By default they are, with at most
+    /// [`MAX_EDGES`] guards. With [`CoverageMode::Off`] the campaign is blind.
+    pub coverage: CoverageMode,
+    /// @brief How the counts of a trace are grouped. [`Buckets::Classic`] by
+    /// default. It changes nothing in a blind campaign.
     pub buckets: Buckets,
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
@@ -119,6 +130,7 @@ impl FuzzOptions {
             budget: None,
             deterministic: false,
             max_findings: engine.max_findings_per_kind,
+            coverage: CoverageMode::Guards { maximum: MAX_EDGES },
             buckets: engine.buckets,
             capture_capacity: 1 << 20,
         }
@@ -151,7 +163,7 @@ impl FuzzOptions {
     }
 
     /// @brief Prepares the executor, and finds mistakes before anything is
-    /// written.
+    /// written. With coverage, the target answers a greeting here.
     ///
     /// @return The executor, and the absolute path of the program.
     ///
@@ -170,12 +182,13 @@ impl FuzzOptions {
             core_dumps: CoreDumps::Suppress,
             // Names cost another process for each crash. `repro` gives them.
             sanitizers: SanitizerPolicy::default(),
+            coverage: self.coverage,
         };
-        let executor = ForkExec::new(command, settings)?;
         file::check_program(&program).map_err(|source| ExecError::Start {
             program: program.clone(),
             source: SpawnError::Execute(source),
         })?;
+        let executor = ForkExec::new(command, settings)?;
         Ok((executor, program))
     }
 }
@@ -184,7 +197,8 @@ impl FuzzOptions {
 ///
 /// The seeds are run first. Then random changes of them are, and an input that
 /// makes the target crash or time out is saved in the output directory, with
-/// where it comes from. What decides the campaign is written there too, in
+/// where it comes from. An input that reaches something new is saved too, and is
+/// changed like a seed, unless the campaign is blind. What decides the campaign is written there too, in
 /// `splicefuzz/parameters`, and what happens in it, in `events.jsonl`. The
 /// layout is specified in `docs/output-directory.md`.
 ///
@@ -207,7 +221,8 @@ impl FuzzOptions {
 /// @retval `Err(Error::TargetNotFound(_))` The program is not in `PATH`.
 ///
 /// @retval `Err(Error::Execution(_))` The variables are not valid, or the
-/// program cannot be executed. Nothing was written.
+/// program cannot be executed. With [`ExecError::Greeting`], it is not
+/// instrumented or its coverage cannot be read. Nothing was written.
 ///
 /// @retval `Err(Error::TimeBudget)` A deterministic campaign has a budget that
 /// is a time.
@@ -233,7 +248,7 @@ impl FuzzOptions {
 /// @example
 ///
 /// ```
-/// use splicefuzz::{Budget, FuzzOptions, StopSignal, fuzz, lineage};
+/// use splicefuzz::{Budget, CoverageMode, FuzzOptions, StopSignal, fuzz, lineage};
 ///
 /// /// Lets the budget end the campaign.
 /// struct Never;
@@ -253,6 +268,8 @@ impl FuzzOptions {
 /// options.args = ["-c", "read line; case $line in h*) ;; *) kill -9 $$ ;; esac"]
 ///     .map(Into::into)
 ///     .to_vec();
+/// // A shell is not built with `splicefuzz cc`.
+/// options.coverage = CoverageMode::Off;
 /// options.budget = Some(Budget::Executions(200));
 /// options.seed = Some(1);
 /// # options.timeout = std::time::Duration::from_secs(120);
@@ -325,10 +342,12 @@ pub fn fuzz<T: StopSignal, V: EventSink>(
         error => Error::Campaign(Box::new(error)),
     })?;
     let Log { lines, skipped } = ports.events.0;
+    let guards = ports.executor.guards();
     Ok(FuzzReport {
         seed,
         deterministic: options.deterministic,
         summary,
+        guards,
         target: program,
         output: options.output,
         seeds_used,

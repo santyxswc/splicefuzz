@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use splicefuzz::fuzz::MAX_EDGES;
 use splicefuzz::{Buckets, Budget};
 
 use crate::{exit, value};
@@ -28,8 +29,7 @@ use crate::{exit, value};
 #[command(
     name = "splicefuzz",
     version,
-    about = "A fuzzer for C and C++ programs whose campaigns can be repeated exactly. This version \
-             is blind: it does not look at the coverage of the target yet",
+    about = "A coverage-guided fuzzer for C and C++ programs whose campaigns can be repeated exactly",
     after_help = exit::HELP
 )]
 pub struct Arguments {
@@ -57,8 +57,8 @@ pub enum Command {
     Cxx(CcArguments),
     /// @brief `splicefuzz fuzz`.
     #[command(
-        about = "Run a target on random changes of the seeds, and save the inputs that make it \
-                 crash or hang",
+        about = "Run a target on random changes of the seeds, keep the inputs that reach new code, \
+                 and save the ones that make it crash or hang",
         after_help = exit::HELP
     )]
     Fuzz(FuzzArguments),
@@ -73,7 +73,13 @@ pub enum Command {
         about = "Run a target once on an input, say how it ended and read its sanitizer report",
         after_help = exit::HELP
     )]
-    Repro(ReproArguments),
+    Repro(RunArguments),
+    /// @brief `splicefuzz showmap`.
+    #[command(
+        about = "Run a target once on an input, and list the edges of the program that it reaches",
+        after_help = exit::HELP
+    )]
+    Showmap(ShowmapArguments),
     /// @brief `splicefuzz doctor`.
     #[command(
         about = "Say what this host offers, and what splicefuzz does about it today",
@@ -157,14 +163,31 @@ pub struct FuzzArguments {
         help = "Save at most so many inputs for each way of ending: a timeout, or a signal"
     )]
     pub max_findings: NonZeroUsize,
+    /// @brief Whether the coverage is not looked at.
+    #[arg(
+        long,
+        conflicts_with = "max_edges",
+        help = "Do not look at the coverage: the target does not have to be built with splicefuzz \
+                cc, and only the seeds are changed"
+    )]
+    pub blind: bool,
+    /// @brief Most guards of the target.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = MAX_EDGES,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Refuse a target with more edges than this. A campaign reserves one byte for each \
+                edge that the target has"
+    )]
+    pub max_edges: u32,
     /// @brief How the counts of a trace are grouped.
     #[arg(
         long,
         value_enum,
         default_value_t = BucketTable::Classic,
         help = "Which counts of a position are the same behaviour: classic tells 2 from 3, and v5 \
-                tells 32 from 64. It changes nothing yet, because no target reports coverage in \
-                this version"
+                tells 32 from 64. It changes nothing with --blind"
     )]
     pub buckets: BucketTable,
     /// @brief Whether the progress is not shown.
@@ -260,9 +283,10 @@ pub struct LineageArguments {
     pub format: Format,
 }
 
-/// @brief The arguments of `splicefuzz repro`.
+/// @brief The arguments of the commands that run a target once: all the ones of
+/// `splicefuzz repro`.
 #[derive(Debug, Args)]
-pub struct ReproArguments {
+pub struct RunArguments {
     /// @brief The file with the input.
     #[arg(
         value_name = "INPUT",
@@ -296,10 +320,10 @@ pub struct ReproArguments {
                 sanitizers. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
-    /// @brief Whether reports keep their addresses.
+    /// @brief Whether addresses stay without names.
     #[arg(
         long,
-        help = "Do not look for llvm-symbolizer in PATH: reports have addresses and no names"
+        help = "Do not look for llvm-symbolizer: the output has addresses and no names"
     )]
     pub no_symbolize: bool,
     /// @brief Whether core dumps are suppressed.
@@ -320,6 +344,23 @@ pub struct ReproArguments {
                 input; without it, the input is the standard input"
     )]
     pub target: Vec<OsString>,
+}
+
+/// @brief The arguments of `splicefuzz showmap`.
+#[derive(Debug, Args)]
+pub struct ShowmapArguments {
+    /// @brief The input, the target and how to run it.
+    #[command(flatten)]
+    pub run: RunArguments,
+    /// @brief Most guards of the target.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = MAX_EDGES,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Refuse a target with more edges than this"
+    )]
+    pub max_edges: u32,
 }
 
 /// @brief The arguments of `splicefuzz doctor`.

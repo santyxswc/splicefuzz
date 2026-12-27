@@ -9,10 +9,13 @@
 
 //! @brief Runs every test program through the executor.
 
+mod coverage;
 mod crashes;
 mod descendants;
 mod environment;
 mod facade;
 mod failures;
+mod hostile_map;
 mod input;
 mod support;
+mod symbolizer;

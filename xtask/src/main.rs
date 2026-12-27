@@ -9,6 +9,7 @@
 
 //! @brief Development tasks of the workspace, run as `cargo xtask <subcommand>`.
 
+mod coverage_plot;
 mod doc_style;
 mod files;
 mod layers;
@@ -35,7 +36,10 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
       or check that it is up to date
   runtime
       check the C runtime: compile it with strict warnings, and run the static
-      analyzer of clang and clang-tidy on it";
+      analyzer of clang and clang-tidy on it
+  coverage-plot EVENTS SVG
+      draw the positions that a campaign saw over its executions, from its
+      events.jsonl";
 
 /// @brief A subcommand: takes the arguments after its name.
 type Subcommand = fn(&[String]) -> Result<(), String>;
@@ -52,6 +56,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "unsafe-ledger" => Some(unsafe_ledger::run),
         "proto-header" => Some(proto_header::run),
         "runtime" => Some(runtime::run),
+        "coverage-plot" => Some(coverage_plot::run),
         _ => None,
     }
 }

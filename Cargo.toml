@@ -69,7 +69,7 @@ external = ["libc", "rustix"]
 
 [workspace.metadata.layers.splicefuzz-exec]
 layer = "adapter"
-depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os"]
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os", "splicefuzz-proto", "splicefuzz-triage"]
 external = ["thiserror"]
 
 [workspace.metadata.layers.splicefuzz-store]

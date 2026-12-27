@@ -10,12 +10,18 @@
 //! @brief Executors: the ways in which the fuzzer runs a target.
 //!
 //! * [`ForkExec`] starts a new process for each input. It is slow, and no
-//!   execution can affect the next one through the memory of the process.
+//!   execution can affect the next one through the memory of the process. It
+//!   can count what each input reaches in a target built with `splicefuzz cc`.
 //! * [`sanitizer_options`] builds the options that make the sanitizers report
 //!   an error in a way that can be told from an ordinary exit.
+//! * [`LlvmSymbolizer`] asks another process for the names of addresses.
 
+mod coverage;
 mod fork_exec;
 pub mod sanitizer_options;
+mod symbolizer;
 
+pub use coverage::{CoverageMode, GreetingError, TargetGuards};
 pub use fork_exec::{Arg, ExecError, ForkExec, SanitizerPolicy, Settings, Step, TargetCommand};
 pub use splicefuzz_os::spawn::{CoreDumps, Protection, SpawnError, Sweep};
+pub use symbolizer::{LlvmSymbolizer, SymbolizerError};

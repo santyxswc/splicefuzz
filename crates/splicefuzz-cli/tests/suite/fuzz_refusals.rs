@@ -150,6 +150,8 @@ fn a_value_that_is_not_valid_names_its_option() {
         ("--timeout", "0"),
         ("--env", "NAME"),
         ("--format", "xml"),
+        ("--max-edges", "0"),
+        ("--max-edges", "4294967296"),
     ] {
         let mut command = splicefuzz();
         command.arg("fuzz").arg(format!("{option}={value}"));

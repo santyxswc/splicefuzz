@@ -50,6 +50,8 @@ max-len 1048576
 max-block 4096
 max-stack 64
 max-findings 4
+coverage blind
+max-edges none
 buckets classic
 calibration-runs 5
 budget-executions 2000
@@ -58,7 +60,7 @@ target target/planted-overflow
 argument @@
 ```
 
-`max-block` and `max-stack` are limits of the mutator that no option changes. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing if there is no coverage. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
+`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. **The values of the variables can be secrets**: look at this file before you share the directory. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
 
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number, so the records of an input form a **chain** that ends in a seed: a finding can come from entry 40, that one from entry 12, and that one from the seed 3. A reader refuses a record that names a later entry or the entry itself, a parent that is not there, and a finding that ends the chain itself. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
@@ -87,7 +89,7 @@ argument @@
 - `budget` and `progress` are `{"executions":N}` or `{"duration_us":N}`. `budget` is `null` if there is none.
 - `verdict` has the form that it has in [`repro`](cli.md#json), and `findings`, `stop` and `first_timeout` the one that they have in [`fuzz`](cli.md#summary-as-json).
 - Executions are counted from 1, and the runs of the seeds and of the calibration count.
-- **Without coverage, which is every campaign of `splicefuzz fuzz` in this version, there is no field `coverage` and no event `entry_added` or `entry_calibrated`.** They come from the engine, for an executor that reports coverage.
+- **Without coverage, which is with `--blind`, there is no field `coverage` and no event `entry_added` or `entry_calibrated`.**
 - `coverage` in `started` has `map_len` (positions of the map), `buckets` (`classic` or `v5`) and `calibration_runs`. In `progress` and `finished` it has the form that it has in [`fuzz`](cli.md#summary-as-json).
 - `novelty` is `new_position` if the input reached a position that no input that completed had, and `new_bucket` if it only reached a known one another number of times. `positions` is how many were reached up to there, by all the inputs that completed.
 - `reached` is how many positions some run of the entry reached, and `unstable` how many of them were not the same in all the runs. `outcome` is `stable`, `unstable`, `finding` if the last run crashed or timed out, or `unfinished` if the campaign ended before. Only with `finding` there is a `verdict`. The entry stays in the queue in every case.

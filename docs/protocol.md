@@ -4,7 +4,7 @@ A target that is built with [`splicefuzz cc`](cli.md#splicefuzz-cc) has a small 
 
 This is version 1 of the protocol. It has only shared memory: there is no channel for messages, and each execution is a new process. Messages are planned for v0.4.0.
 
-**`splicefuzz fuzz` does not use it yet.** The runtime, the memory and the decoders exist, and the tests put them together.
+On the side of the fuzzer, `ForkExec` uses it for [`fuzz`](cli.md#splicefuzz-fuzz) and [`showmap`](cli.md#splicefuzz-showmap).
 
 The one definition of every number here is the crate [`splicefuzz-proto`](../crates/splicefuzz-proto/src/layout.rs). `cargo xtask proto-header` writes the C header of the runtime from it, and CI fails if the two differ.
 
@@ -95,10 +95,10 @@ An address is not known if some file of the module was compiled with the guards 
 
 ## The order of events
 
-1. **The greeting.** The fuzzer starts the target with a coverage region of 4096 bytes. The runtime counts the guards of every module loaded at the start, writes the header and calls `_exit(0)`. **`main` does not run**, and no input is needed.
+1. **The greeting.** The fuzzer starts the target with a coverage region of 4096 bytes. The runtime counts the guards of every module loaded at the start, writes the header and calls `_exit(0)`. **`main` does not run**, and no input is needed. The fuzzer gives it a deadline and ends what it left running, as in an execution.
 2. If the fuzzer wants the table, it sends another greeting with a table of the right size.
 3. The fuzzer creates a region with a position for each guard, within a maximum of its own.
-4. For each execution it clears the region, starts the target with it, waits for the end, and takes the counts.
+4. For each execution it clears the region, starts the target with it, waits for the end, ends every process that the target left, and then takes the counts. It takes them also if the header is missing or damaged. If a process could not be ended, the next execution gets a new region, because the old one may still have a writer.
 
 Inside the target:
 
@@ -134,6 +134,7 @@ If the variable is there and the region cannot be used, the runtime writes one l
 | No guards | Only the link used `splicefuzz cc`, and no code was compiled with it |
 | More guards than the maximum | The program is too large for the limit of the fuzzer, or it lies |
 | A table for another number of guards, with too many modules, cut short, or with an address outside every module | The target wrote over it, or loads other modules each time |
+| A region with counts and no valid header, after an execution | The target wrote over the header. The counts are used as they are |
 
 ## Changes of the layout
 

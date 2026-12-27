@@ -1,6 +1,7 @@
 # Fuzz targets of the parsers that read hostile input, of the operations that
-# such input asks for, and of the map of the coverage that a target writes. A workspace of its own, because it needs the nightly
-# toolchain and links libFuzzer.
+# such input asks for, and of the map of the coverage that a target writes. A
+# workspace of its own, because it needs the nightly toolchain and links
+# libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
 version = "0.0.0"
@@ -50,6 +51,13 @@ bench = false
 [[bin]]
 name = "protocol"
 path = "fuzz_targets/protocol.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "symbols"
+path = "fuzz_targets/symbols.rs"
 test = false
 doc = false
 bench = false

@@ -1,6 +1,9 @@
 /*
  * @file hostile-map.c
  * @brief Attacks the memory that it shares with the fuzzer, in the way that its argument says.
+ * @details With the variable GUARDS it first answers the greetings like a
+ *          runtime with that many guards, so that the attack is on the memory
+ *          of an execution. The attacks "table-..." are on the second greeting.
  * @author Santiago Caicedo
  * @date 2026-12-26
  * @since 0.3.0
@@ -38,6 +41,39 @@ static void announce(struct splicefuzz_map_header *map, uint32_t guards) {
     map->magic = SPLICEFUZZ_MAP_MAGIC;
 }
 
+/* Fills memory with bytes that only have to be varied. */
+static void garbage(unsigned char *bytes, size_t size, uint32_t state) {
+    for (size_t i = 0; i < size; i++) {
+        state = state * 1103515245U + 12345U;
+        bytes[i] = (unsigned char)(state >> 16);
+    }
+}
+
+/* Answers a greeting, and attacks the table of addresses if it has to. */
+static int greet(struct splicefuzz_map_header *map, uint32_t guards, const char *attack) {
+    const char *variable = getenv(SPLICEFUZZ_TABLE_VARIABLE);
+    struct stat status;
+    if (variable != NULL && strcmp(attack, "table-other-guards") == 0) {
+        guards--;
+    } else if (variable != NULL && strcmp(attack, "table-garbage") == 0) {
+        if (fstat(atoi(variable), &status) != 0) {
+            return 96;
+        }
+        size_t size = (size_t)status.st_size;
+        unsigned char *bytes =
+            mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, atoi(variable), 0);
+        if (bytes == MAP_FAILED) {
+            return 95;
+        }
+        garbage(bytes, size, 1);
+        struct splicefuzz_table_header *table = (struct splicefuzz_table_header *)bytes;
+        table->magic = SPLICEFUZZ_TABLE_MAGIC;
+        table->version = SPLICEFUZZ_VERSION;
+    }
+    announce(map, guards);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *variable = getenv(SPLICEFUZZ_MAP_VARIABLE);
     struct stat status;
@@ -52,6 +88,11 @@ int main(int argc, char **argv) {
         return 98;
     }
     struct splicefuzz_map_header *map = (struct splicefuzz_map_header *)bytes;
+
+    const char *guards = getenv("GUARDS");
+    if (guards != NULL && size == SPLICEFUZZ_MAP_HEADER_LEN) {
+        return greet(map, (uint32_t)strtoul(guards, NULL, 0), attack);
+    }
 
     if (strcmp(attack, "resize") == 0) {
         report("shrink", ftruncate(region, 0));
@@ -76,12 +117,7 @@ int main(int argc, char **argv) {
     } else if (strcmp(attack, "announce") == 0 && argc > 2) {
         announce(map, (uint32_t)strtoul(argv[2], NULL, 0));
     } else if (strcmp(attack, "garbage") == 0) {
-        /* A generator is enough: only the variety of the bytes matters. */
-        uint32_t state = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1;
-        for (size_t i = 0; i < size; i++) {
-            state = state * 1103515245U + 12345U;
-            bytes[i] = (unsigned char)(state >> 16);
-        }
+        garbage(bytes, size, argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1);
         if (argc > 3) {
             /* The rest is believed only behind the right start. */
             map->magic = SPLICEFUZZ_MAP_MAGIC;
@@ -113,6 +149,15 @@ int main(int argc, char **argv) {
             usleep(100);
         }
         return child < 0;
+    } else if (strcmp(attack, "version") == 0) {
+        announce(map, 7);
+        map->version = SPLICEFUZZ_VERSION + 1;
+    } else if (strcmp(attack, "excuses") == 0) {
+        announce(map, 7);
+        map->flags |= SPLICEFUZZ_MAP_FLAG_LATE_MODULE | SPLICEFUZZ_MAP_FLAG_NO_ROOM;
+        map->late_guards = 5;
+    } else if (strcmp(attack, "silent") == 0) {
+        /* The memory stays as it was. */
     } else {
         return 97;
     }

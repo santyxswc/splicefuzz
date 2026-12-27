@@ -10,7 +10,9 @@
 //! @brief Runs instrumented programs, and hostile ones, over shared memory.
 //!
 //! The programs were compiled by the function behind `splicefuzz cc`. There is
-//! no fuzzer here: the tests do by hand what `docs/protocol.md` asks of it.
+//! no executor here: the tests do by hand what `docs/protocol.md` asks of the
+//! fuzzer, to look at what the executor does not show. What it does show is
+//! tested through it, in `testing/e2e`.
 
 mod callbacks;
 mod counts;

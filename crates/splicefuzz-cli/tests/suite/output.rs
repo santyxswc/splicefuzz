@@ -22,6 +22,7 @@ fn the_help_has_the_exit_codes_and_every_option() {
         &["repro", "--help"],
         &["doctor", "--help"],
         &["fuzz", "--help"],
+        &["showmap", "--help"],
         &["lineage", "--help"],
         &["help", "repro"],
     ] {
@@ -32,16 +33,19 @@ fn the_help_has_the_exit_codes_and_every_option() {
         // The tags of the source code are not for the user.
         assert!(!text.contains("@brief"), "{text}");
     }
-    let text = stdout(&splicefuzz().args(["repro", "-h"]).output().unwrap(), 0);
-    for option in [
-        "--timeout",
-        "--max-len",
-        "--env",
-        "--no-symbolize",
-        "--no-core",
-        "--format",
-    ] {
-        assert!(text.contains(option), "{option}");
+    for command in ["repro", "showmap"] {
+        let text = stdout(&splicefuzz().args([command, "-h"]).output().unwrap(), 0);
+        for option in [
+            "--timeout",
+            "--max-len",
+            "--env",
+            "--no-symbolize",
+            "--no-core",
+            "--format",
+        ] {
+            assert!(text.contains(option), "{command} {option}");
+        }
+        assert_eq!(text.contains("--max-edges"), command == "showmap");
     }
     let text = stdout(&splicefuzz().args(["fuzz", "-h"]).output().unwrap(), 0);
     for option in [
@@ -51,6 +55,8 @@ fn the_help_has_the_exit_codes_and_every_option() {
         "--budget",
         "--deterministic",
         "--max-findings",
+        "--blind",
+        "--max-edges",
         "--buckets",
         "--quiet",
         "--timeout",
