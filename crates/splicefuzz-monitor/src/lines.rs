@@ -14,9 +14,13 @@ use std::io::{self, Write};
 use std::num::NonZeroU32;
 
 use serde::Serialize;
-use splicefuzz_engine::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
+use splicefuzz_engine::{
+    Calibration, CalibrationOutcome, Event, EventSink, Origin, Summary, Trimming,
+};
 
-use crate::json::{self, Amount, Coverage, Ending, Findings, escaped, microseconds};
+use crate::json::{
+    self, Amount, Coverage, Ending, Findings, Queue, Scheduling, escaped, microseconds,
+};
 
 /// @brief Name and version of the format of a line.
 pub const SCHEMA: &str = "splicefuzz.event/1";
@@ -137,6 +141,31 @@ enum Body {
         /// @brief Positions that were reached so far, by any entry.
         positions: usize,
     },
+    /// @brief Shorter forms of an entry were tried.
+    EntryTrimmed {
+        /// @brief The entry.
+        entry: u32,
+        /// @brief The execution of the last attempt.
+        execution: u64,
+        /// @brief How many attempts there were.
+        executions: u32,
+        /// @brief Its length before.
+        before: usize,
+        /// @brief Its length now.
+        after: usize,
+    },
+    /// @brief The queue is gone through once more. Only some of the cycles have a
+    /// line.
+    CycleStarted {
+        /// @brief The number of the cycle.
+        cycle: u64,
+        /// @brief Executions before it.
+        executions: u64,
+        /// @brief Entries that can be mutated.
+        entries: usize,
+        /// @brief Those that are favored.
+        favored: usize,
+    },
     /// @brief How the campaign is going.
     Progress {
         /// @brief Executions so far.
@@ -148,6 +177,9 @@ enum Body {
         /// @brief What was reached. Left out without coverage.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Coverage>,
+        /// @brief How the queue was gone through. Left out without coverage.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queue: Option<Queue>,
         /// @brief The time in microseconds.
         elapsed_us: u64,
     },
@@ -166,6 +198,9 @@ enum Body {
         /// @brief What was reached. Left out without coverage.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Coverage>,
+        /// @brief How the queue was gone through. Left out without coverage.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queue: Option<Queue>,
         /// @brief The time in microseconds.
         elapsed_us: u64,
     },
@@ -180,6 +215,9 @@ struct Announced {
     buckets: &'static str,
     /// @brief How many times each entry is run when it enters.
     calibration_runs: u32,
+    /// @brief How the queue is gone through, and whether entries are trimmed.
+    #[serde(flatten)]
+    scheduling: Scheduling,
 }
 
 impl From<&Calibration> for Body {
@@ -209,6 +247,43 @@ impl From<&Calibration> for Body {
     }
 }
 
+impl From<&Trimming> for Body {
+    /// @brief Describes a trimming.
+    ///
+    /// @param trimming The trimming.
+    ///
+    /// @return What its line says.
+    fn from(trimming: &Trimming) -> Self {
+        Self::EntryTrimmed {
+            entry: trimming.entry.number(),
+            execution: trimming.execution,
+            executions: trimming.executions,
+            before: trimming.before,
+            after: trimming.after,
+        }
+    }
+}
+
+impl From<&Summary> for Body {
+    /// @brief Describes the end of a campaign.
+    ///
+    /// @param summary What it did.
+    ///
+    /// @return What its line says.
+    fn from(summary: &Summary) -> Self {
+        Self::Finished {
+            executions: summary.executions,
+            findings: json::findings(&summary.findings, summary.coverage.is_some()),
+            slow: summary.slow,
+            coverage: summary.coverage.map(Into::into),
+            queue: summary.coverage.map(|_| summary.queue.into()),
+            stop: json::stop(summary.stop),
+            first_timeout: json::first_timeout(summary.reproducibility),
+            elapsed_us: microseconds(summary.elapsed),
+        }
+    }
+}
+
 impl From<&Event> for Body {
     /// @brief Describes an event.
     ///
@@ -232,6 +307,7 @@ impl From<&Event> for Body {
                     map_len: *map_len,
                     buckets: json::buckets(config.buckets),
                     calibration_runs: config.calibration_runs.get(),
+                    scheduling: config.into(),
                 }),
             },
             Event::SeedRun {
@@ -282,28 +358,34 @@ impl From<&Event> for Body {
                 positions: *positions,
             },
             Event::Calibrated(calibration) => calibration.into(),
+            Event::EntryTrimmed(trimming) => trimming.into(),
+            Event::CycleStarted {
+                cycle,
+                executions,
+                entries,
+                favored,
+            } => Self::CycleStarted {
+                cycle: *cycle,
+                executions: *executions,
+                entries: *entries,
+                favored: *favored,
+            },
             Event::Progress {
                 executions,
                 findings,
                 slow,
                 coverage,
+                queue,
                 elapsed,
             } => Self::Progress {
                 executions: *executions,
                 findings: json::findings(findings, coverage.is_some()),
                 slow: *slow,
                 coverage: coverage.map(Into::into),
+                queue: coverage.map(|_| (*queue).into()),
                 elapsed_us: microseconds(*elapsed),
             },
-            Event::Finished(summary) => Self::Finished {
-                executions: summary.executions,
-                findings: json::findings(&summary.findings, summary.coverage.is_some()),
-                slow: summary.slow,
-                coverage: summary.coverage.map(Into::into),
-                stop: json::stop(summary.stop),
-                first_timeout: json::first_timeout(summary.reproducibility),
-                elapsed_us: microseconds(summary.elapsed),
-            },
+            Event::Finished(summary) => summary.into(),
         }
     }
 }

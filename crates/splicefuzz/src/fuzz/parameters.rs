@@ -19,7 +19,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use splicefuzz_core::Escaped;
 use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
 use splicefuzz_exec::CoverageMode;
-use splicefuzz_monitor::json::{self, microseconds};
+use splicefuzz_monitor::json::{self, Scheduling, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
 use super::{ExecutorKind, FuzzOptions};
@@ -51,6 +51,7 @@ pub fn describe(
         CoverageMode::Off => ("blind", "none".to_owned()),
         CoverageMode::Guards { maximum } => ("edges", maximum.to_string()),
     };
+    let scheduling = Scheduling::from(config);
     let mut text = String::from("splicefuzz-parameters 1\n");
     let mut line = |name: &str, value: String| {
         // Writing to a string does not fail.
@@ -66,6 +67,18 @@ pub fn describe(
     line("max-edges", max_edges);
     line("buckets", json::buckets(config.buckets).to_owned());
     line("calibration-runs", config.calibration_runs.to_string());
+    line("schedule", scheduling.schedule.to_owned());
+    line(
+        "favored",
+        if scheduling.favored { "on" } else { "off" }.to_owned(),
+    );
+    line("cost", scheduling.cost.unwrap_or("none").to_owned());
+    line(
+        "trim-executions",
+        scheduling
+            .trim_executions
+            .map_or_else(|| "none".to_owned(), |most| most.to_string()),
+    );
     line("budget-executions", executions);
     line("executor", executor.name().to_owned());
     line(
@@ -104,6 +117,7 @@ mod tests {
     use std::time::Duration;
 
     use splicefuzz_core::coverage::Buckets;
+    use splicefuzz_engine::Schedule;
 
     use super::*;
 
@@ -132,6 +146,7 @@ mod tests {
                 "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
                  max-stack 64\nmax-findings 8\n\
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
+                 schedule explore\nfavored on\ncost time\ntrim-executions 512\n\
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
                  timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
@@ -163,5 +178,15 @@ mod tests {
             text.contains("\ncoverage blind\nmax-edges none\n"),
             "{text}"
         );
+        // Without coverage there is nothing to choose by.
+        let uniform = "\nschedule uniform\nfavored off\ncost none\ntrim-executions none\n";
+        assert!(text.contains(uniform), "{text}");
+        options.coverage = CoverageMode::Guards { maximum: 1 };
+        options.schedule = Schedule::Fast;
+        options.favored = false;
+        options.trim = false;
+        let text = describe(&options, ExecutorKind::ForkExec);
+        let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions none\n";
+        assert!(text.contains(fast), "{text}");
     }
 }

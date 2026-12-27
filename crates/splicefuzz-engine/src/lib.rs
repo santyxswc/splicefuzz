@@ -27,7 +27,11 @@
 //! * [`Corpus`]: has the inputs that others are made from.
 //! * [`Feedback`]: says whether an execution reached something new.
 //!   [`CoverageFeedback`] is one.
-//! * [`Scheduler`]: chooses which one is mutated next. [`Uniform`] is one.
+//! * [`Scheduler`]: chooses which one is mutated next, and how often. [`Cycles`]
+//!   and [`Uniform`] are the two that there are, and [`Configured`] is the one that
+//!   a configuration names.
+//! * [`Stage`]: makes the inputs of an entry that was chosen. [`Random`] is the one
+//!   of a mutator.
 //! * [`Mutator`]: changes an input.
 //! * [`FindingSink`]: saves what was found.
 //! * [`EventSink`]: is told what happens.
@@ -62,23 +66,29 @@ mod policy;
 mod repro;
 mod scheduler;
 mod showmap;
+mod stage;
 
 pub use campaign::{
-    Budget, CampaignConfig, CampaignError, Coverage, Deadline, DeadlineRule, Ports, PortsError,
-    ProgressInterval, Reproducibility, StopReason, Summary, campaign,
+    Budget, CampaignConfig, CampaignError, Cost, Coverage, Deadline, DeadlineRule, Ports,
+    PortsError, ProgressInterval, QueueWork, Reproducibility, Schedule, StopReason, Summary,
+    Trimmed, campaign,
 };
 pub use cmin::{CminConfig, Fate, Reduced, cmin};
 pub use control::{Clock, StopSignal};
 pub use corpus::Corpus;
-pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin};
+pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin, Trimming};
 pub use executor::{Evidence, Execution, Executor, Standing};
 pub use feedback::{CoverageFeedback, Ending, Feedback, PositionCounts};
 pub use finding::{Finding, FindingKind, FindingSink};
 pub use mutator::Mutator;
 pub use policy::FindingCounts;
 pub use repro::{ReportOutcome, Reproduction, repro};
-pub use scheduler::{Scheduler, Uniform};
+pub use scheduler::{
+    Candidate, Choice, Configured, CycleState, Cycles, Favored, PathCounts, Power, Scheduler,
+    Uniform,
+};
 pub use showmap::{Place, Reached, Shown, Symbolizer, showmap};
+pub use stage::{Material, Random, Stage, Turn, Unreadable};
 
 /// @brief Compiles the example of the README with the other examples.
 #[cfg(doctest)]

@@ -119,6 +119,66 @@ impl DeadlineRule {
     }
 }
 
+/// @brief Which entry is mutated next, and how many inputs are made from it.
+///
+/// @see [`Configured`](crate::Configured), which is the scheduler of each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Schedule {
+    /// @brief The queue in cycles, with more energy for the entries that look good:
+    /// [`Power::Explore`](crate::Power::Explore).
+    #[default]
+    Explore,
+    /// @brief The queue in cycles, with more energy for the entries whose path is
+    /// rare: [`Power::Fast`](crate::Power::Fast).
+    Fast,
+    /// @brief Any entry with the same probability, and one input from it:
+    /// [`Uniform`](crate::Uniform). It is what version 0.4.0 did.
+    Uniform,
+}
+
+impl Schedule {
+    /// @brief Gives the name.
+    ///
+    /// @return `explore`, `fast` or `uniform`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Explore => "explore",
+            Self::Fast => "fast",
+            Self::Uniform => "uniform",
+        }
+    }
+}
+
+/// @brief What the effort of an execution is measured in.
+///
+/// The effort times the length is what an entry costs, and the cheapest entry
+/// that reaches a position is favored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Cost {
+    /// @brief In what the trace says: the sum of the smallest count of each bucket.
+    /// It stands for the time that the execution took, and it is the same each time
+    /// that the campaign is repeated.
+    #[default]
+    Work,
+    /// @brief In time: the shortest run of the entry. The choices of the campaign
+    /// depend on the machine then.
+    Time,
+}
+
+impl Cost {
+    /// @brief Gives the name.
+    ///
+    /// @return `work` or `time`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::Time => "time",
+        }
+    }
+}
+
 /// @brief What decides how a campaign runs, apart from its ports.
 ///
 /// @example
@@ -155,9 +215,38 @@ pub struct CampaignConfig {
     pub calibration_runs: NonZeroU32,
     /// @brief Where the deadline of an execution comes from.
     pub deadline: Deadline,
+    /// @brief Which entry is mutated next.
+    ///
+    /// The campaign asks the scheduler in its ports and does not look at this. It
+    /// is here so that one value says all that decides a campaign:
+    /// [`Configured::new`](crate::Configured::new) makes the scheduler of it.
+    pub schedule: Schedule,
+    /// @brief Whether the entries that are the cheapest ones for some position come
+    /// first. If not, every entry gets the same number of turns. It is for the
+    /// scheduler, like `schedule`, and decides nothing if that is
+    /// [`Schedule::Uniform`].
+    pub favored: bool,
+    /// @brief What the effort of an entry is measured in.
+    pub cost: Cost,
+    /// @brief Most executions that are used to make an entry shorter when it
+    /// enters. With `None` no entry is trimmed. Without coverage it decides
+    /// nothing.
+    ///
+    /// @note Each execution can add one operation to the lineage of the entry. The
+    /// limits of whoever reads the record have to allow for them.
+    pub trim: Option<NonZeroU32>,
 }
 
 impl CampaignConfig {
+    /// @brief Executions to trim an entry, if nothing else is said.
+    ///
+    /// If nothing can be removed, they are enough for blocks of 1/256 of the entry,
+    /// because the passes before that take 2 + 4 + ... + 256 = 510.
+    const TRIM_EXECUTIONS: NonZeroU32 = match NonZeroU32::new(512) {
+        Some(executions) => executions,
+        None => NonZeroU32::MIN,
+    };
+
     /// @brief Findings of each kind that are saved, if nothing else is said.
     const MAX_FINDINGS_PER_KIND: NonZeroUsize = match NonZeroUsize::new(8) {
         Some(limit) => limit,
@@ -188,8 +277,9 @@ impl CampaignConfig {
     /// @param budget When it ends.
     ///
     /// @return The configuration: progress every 1000 executions, at most 8
-    /// findings of each kind, the classic buckets, 5 runs of each entry, and the
-    /// deadline of the executor.
+    /// findings of each kind, the classic buckets, 5 runs of each entry, the
+    /// deadline of the executor, the schedule [`Schedule::Explore`] with favored
+    /// entries and without the clock, and up to 512 executions to trim an entry.
     #[must_use]
     pub const fn new(seed: u64, budget: Budget) -> Self {
         Self {
@@ -200,23 +290,53 @@ impl CampaignConfig {
             buckets: Buckets::Classic,
             calibration_runs: Self::CALIBRATION_RUNS,
             deadline: Deadline::Fixed,
+            schedule: Schedule::Explore,
+            favored: true,
+            cost: Cost::Work,
+            trim: Some(Self::TRIM_EXECUTIONS),
+        }
+    }
+
+    /// @brief Turns off what came after version 0.4.0.
+    ///
+    /// @return The same configuration with [`Schedule::Uniform`] and without
+    /// trimming. With the scheduler of it, a campaign saves the same inputs as one
+    /// of 0.4.0.
+    #[must_use]
+    pub const fn uniform(self) -> Self {
+        Self {
+            schedule: Schedule::Uniform,
+            trim: None,
+            ..self
         }
     }
 
     /// @brief Tells whether no decision of the campaign looks at the clock.
     ///
     /// @return `true` if both the budget and the progress are counted in
-    /// executions, and the deadline does not come from the time of the seeds.
+    /// executions, the deadline does not come from the time of the seeds, and the
+    /// scheduler is not told how long an entry takes.
     #[must_use]
     pub const fn is_deterministic(&self) -> bool {
-        matches!(
-            (self.budget, self.progress, self.deadline),
-            (
-                Budget::Executions(_),
-                ProgressInterval::Executions(_),
-                Deadline::Fixed
+        !self.schedule_has_clock()
+            && matches!(
+                (self.budget, self.progress, self.deadline),
+                (
+                    Budget::Executions(_),
+                    ProgressInterval::Executions(_),
+                    Deadline::Fixed
+                )
             )
-        )
+    }
+
+    /// @brief Tells whether the choice of the entries looks at the clock.
+    ///
+    /// Such a campaign cannot be repeated by its number of executions.
+    ///
+    /// @return Whether the cost is a time and the schedule has a use for it.
+    #[must_use]
+    pub const fn schedule_has_clock(&self) -> bool {
+        matches!(self.cost, Cost::Time) && !matches!(self.schedule, Schedule::Uniform)
     }
 }
 
@@ -232,10 +352,14 @@ pub enum StopReason {
 
 /// @brief Whether the findings of a campaign can be had again.
 ///
-/// Repeating means the same version, seed, corpus, mutator, executor and limit of
-/// findings, and a budget of [`Summary::executions`]. That works too for a
+/// Repeating means the same version, seed, corpus, stages, executor and
+/// configuration, and a budget of [`Summary::executions`]. That works too for a
 /// campaign that was stopped by the clock or by a request: neither changes what
 /// was done before.
+///
+/// @note This is about what was observed. If the configuration lets the clock
+/// choose the entries, [`CampaignConfig::schedule_has_clock`] says so, and the
+/// campaign does not repeat whatever this value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reproducibility {
     /// @brief Nothing that was observed depends on time.
@@ -293,6 +417,29 @@ impl Coverage {
     }
 }
 
+/// @brief What trimming did so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Trimmed {
+    /// @brief Executions that it took. They are part of all the executions.
+    pub executions: u64,
+    /// @brief Entries that are shorter now.
+    pub entries: u64,
+    /// @brief Bytes that were removed from all of them together.
+    pub bytes: u64,
+}
+
+/// @brief How the campaign has gone through its queue so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct QueueWork {
+    /// @brief The cycle, from 1. It is 0 before the first one, and always with a
+    /// scheduler that has none.
+    pub cycle: u64,
+    /// @brief Entries that are favored.
+    pub favored: usize,
+    /// @brief What trimming did.
+    pub trimmed: Trimmed,
+}
+
 /// @brief What a campaign did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
@@ -309,6 +456,8 @@ pub struct Summary {
     pub reproducibility: Reproducibility,
     /// @brief What it reached. `None` if the executor reports no coverage.
     pub coverage: Option<Coverage>,
+    /// @brief How it went through its queue.
+    pub queue: QueueWork,
     /// @brief What the clock said at the end. It is an observation, and it
     /// differs when the campaign is repeated.
     pub elapsed: Duration,

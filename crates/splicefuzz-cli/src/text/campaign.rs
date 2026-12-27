@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use splicefuzz::{
-    Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport, LineageReport, Reproducibility,
-    Signal, StopReason, signal_name,
+    Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport, LineageReport, QueueWork,
+    Reproducibility, Schedule, Signal, StopReason, signal_name,
 };
 
 use super::{bytes, path, tenths};
@@ -52,7 +52,8 @@ pub fn started(seed: u64, entries: u32, map_len: usize, executor: Option<Executo
 ///
 /// @param findings The findings so far.
 ///
-/// @param coverage What was reached so far, if the campaign has coverage.
+/// @param coverage What was reached so far, and how the queue was gone through, if
+/// the campaign has coverage.
 ///
 /// @param elapsed The time so far.
 ///
@@ -60,10 +61,16 @@ pub fn started(seed: u64, entries: u32, map_len: usize, executor: Option<Executo
 pub fn progress(
     executions: u64,
     findings: &Findings,
-    coverage: Option<&Coverage>,
+    coverage: Option<(&Coverage, &QueueWork)>,
     elapsed: Duration,
 ) -> String {
-    let coverage = coverage.map_or_else(String::new, |coverage| format!(", {}", reached(coverage)));
+    let coverage = coverage.map_or_else(String::new, |(coverage, queue)| {
+        let cycle = match queue.cycle {
+            0 => String::new(),
+            cycle => format!(", cycle {cycle} with {} favored", queue.favored),
+        };
+        format!(", {}{cycle}", reached(coverage))
+    });
     format!(
         "progress   {}, {}{coverage}\n",
         pace(executions, elapsed),
@@ -139,6 +146,7 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     }
     if let Some(coverage) = &summary.coverage {
         lines.push(format!("coverage   {}", reached(coverage)));
+        lines.extend(queue(report));
     }
     if summary.slow > 0 {
         lines.push(format!(
@@ -164,12 +172,19 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         report.timeout.as_millis(),
     ));
     let again = format!(
-        "--seed {} --budget {}x --executor {executor}",
-        report.seed, summary.executions
+        "--seed {} --budget {}x{} --executor {executor}",
+        report.seed,
+        summary.executions,
+        choices(report)
     );
     lines.push(match summary.reproducibility {
         // The program refuses a budget of zero.
         Reproducibility::Kept if summary.executions == 0 => "repeat     nothing was run".to_owned(),
+        _ if report.config.schedule_has_clock() => format!(
+            "repeat     {}: how long an entry takes decided how often it was changed. A campaign \
+             with --deterministic can be repeated",
+            style.paint(Tone::Attention, "not exactly")
+        ),
         Reproducibility::Kept => format!("repeat     {again}"),
         Reproducibility::Lost { execution } => format!(
             "repeat     {}: execution {execution} reached its deadline, and what follows it may \
@@ -186,6 +201,62 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     lines.push(format!("output     {}", path(&report.output)));
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// @brief Writes how the queue was gone through.
+///
+/// @param report A campaign with coverage.
+///
+/// @return One line for the schedule, and one for the trimming if there was any.
+fn queue(report: &FuzzReport) -> Vec<String> {
+    let QueueWork {
+        cycle,
+        favored,
+        trimmed,
+    } = report.summary.queue;
+    let schedule = report.config.schedule.name();
+    let mut lines = vec![match (cycle, report.config.favored) {
+        (0, _) => format!("queue      {schedule}"),
+        (_, true) => format!("queue      {schedule}, in cycle {cycle}, {favored} favored"),
+        (_, false) => format!("queue      {schedule}, in cycle {cycle}, none favored"),
+    }];
+    if report.config.trim.is_some() {
+        lines.push(format!(
+            "trimming   {} removed from {}, in {}",
+            plural(trimmed.bytes, "byte"),
+            if trimmed.entries == 1 {
+                "1 entry".to_owned()
+            } else {
+                format!("{} entries", trimmed.entries)
+            },
+            plural(trimmed.executions, "execution")
+        ));
+    }
+    lines
+}
+
+/// @brief Writes the options that decide which inputs a campaign makes.
+///
+/// @param report The campaign.
+///
+/// @return The options, each one after a space. Nothing in a blind campaign, which
+/// has no choice.
+fn choices(report: &FuzzReport) -> String {
+    let mut text = String::new();
+    if report.deterministic {
+        text.push_str(" --deterministic");
+    }
+    if report.summary.coverage.is_some() {
+        text.push_str(" --schedule ");
+        text.push_str(report.config.schedule.name());
+        if !report.config.favored && report.config.schedule != Schedule::Uniform {
+            text.push_str(" --no-favored");
+        }
+        if report.config.trim.is_none() {
+            text.push_str(" --no-trim");
+        }
+    }
+    text
 }
 
 /// @brief Lays out how an input was made.

@@ -55,7 +55,8 @@ pub fn campaign_ports(target: SyntheticTarget) -> MemoryPorts<SyntheticTarget, H
     ports(target, SEEDS, havoc())
 }
 
-/// @brief A configuration that ends after a number of executions.
+/// @brief A configuration that ends after a number of executions, with the uniform
+/// scheduler and without trimming.
 ///
 /// @param seed The seed.
 ///
@@ -63,7 +64,7 @@ pub fn campaign_ports(target: SyntheticTarget) -> MemoryPorts<SyntheticTarget, H
 ///
 /// @return The configuration.
 pub fn executions(seed: u64, executions: u64) -> CampaignConfig {
-    CampaignConfig::new(seed, Budget::Executions(executions))
+    CampaignConfig::new(seed, Budget::Executions(executions)).uniform()
 }
 
 /// @brief Names a crash.

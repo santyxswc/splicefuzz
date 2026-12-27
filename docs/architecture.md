@@ -222,8 +222,8 @@ The target counts how many times it passed through each of its edges, one byte f
 | `Executor` | How many positions its map has, and to run the target on an input and fill the trace with what it reached. It also says whether there is a [doubt](#what-is-believed) about the verdict, and takes another deadline |
 | `Corpus` | How many entries there are, the bytes of one, and to add one |
 | `Feedback` | How new what an execution reached is. It is not asked if the executor reports no coverage |
-| `Scheduler` | Which entry is mutated next. `Uniform` gives all the same probability |
-| `Mutator` | To change a copy of it |
+| `Scheduler` | Which entry has the next turn, and how many inputs are made in it: its *energy*. It is told about each entry that can be mutated, and what each input reached |
+| `Stage` | To make the inputs of a turn, one after another |
 | `FindingSink` | To save a finding with its lineage |
 | `EventSink` | Nothing: it is told what happens |
 | `Clock` | How long the campaign has been running |
@@ -232,8 +232,48 @@ The target counts how many times it passed through each of its edges, one byte f
 The engine defines one more port, `Symbolizer`, that only [`showmap`](#how-an-edge-gets-a-name) uses.
 
 1. Every seed is run once, in order. One that crashes or times out is a finding and is not mutated. Its lineage names its own entry as the parent, with no operations, so it can be compared with it like any other finding. If none is left, the campaign ends with an error.
-2. Until the budget is spent or a stop is requested, the scheduler chooses an entry, the mutator changes it, and the target runs on the result. A crash or a timeout is a finding. An input with which the target completes becomes an entry if it reached something new, and can be chosen from then on. Without coverage nothing says so, and it is forgotten.
+2. Until the budget is spent or a stop is requested, the scheduler gives an entry a turn, and the stages make inputs from it, on each of which the target runs. A crash or a timeout is a finding. An input with which the target completes becomes an entry if it reached something new, and can be chosen from then on. Without coverage nothing says so, and it is forgotten.
 3. The campaign returns a summary, which is also the last event.
+
+### Which entry has a turn
+
+`--schedule` chooses between three schedulers. `uniform` draws any entry with the same probability and makes one input from it. It is what 0.4.0 did: with it and `--no-trim`, a campaign saves the same inputs as one of 0.4.0, and a test holds that. `explore`, the default, and `fast` are one scheduler, `Cycles`, with two ways to compute the energy.
+
+**The favored entries.** For each position of the map there is one best entry: the cheapest one that reaches it, and the oldest one of those with the same cost. An entry that is the best one for something is *favored*. The idea is of `afl-fuzz` (M. Zalewski, [Technical "whitepaper" for afl-fuzz](https://github.com/google/AFL/blob/master/docs/technical_details.txt), section 4), where a second pass chooses a smaller set among the best ones. That pass is left out here. The set is updated when an entry is added, by one walk over its trace. So adding takes a time that depends on the map and not on the queue. This is what it took on the machine of [the other numbers](#what-a-campaign-costs), with 1 position of 20 reached:
+
+| Map | Each of the first 100 entries | Each of the last 100 of 5000 | To count a path, for each execution with `fast` |
+| --- | --- | --- | --- |
+| 4 KiB | 4.6 µs | 3.9 µs | 4.5 µs |
+| 64 KiB | 69 µs | 61 µs | 22 µs |
+| 1 MiB | 1.7 ms | 1.9 ms | 0.4 ms |
+
+An entry is added once in its life, and choosing one takes less than 0.1 µs. `cargo nextest run --cargo-profile release --package splicefuzz-synthetic --run-ignored only --success-output final` prints the table again.
+
+**What an entry costs** is its length times the effort of running it. The effort is the time of its quickest run, or, with `--deterministic`, its *work*: the sum of the smallest count of the bucket of each position that it reaches. The exact counts are not used, because they are gone when the trace is judged. Unstable positions are left out.
+
+**A cycle** gives a turn to each favored entry, in the order of the queue, and then goes through the others. Each of those gets a turn with a probability of 1 in 4 if it never had one, and of 1 in 20 if it had. Both numbers are the ones of `afl-fuzz`. One that was passed over 40 times in a row gets its turn in any case, so no entry waits for more than 41 cycles. With `--no-favored`, each entry has one turn in each cycle.
+
+**The energy** of `explore` is 128 inputs for an entry like the average of the queue. It is more for one that is quick, reaches many positions, is many entries away from a seed or had no turn yet, and less for one that is slow or reaches few. The table is in the documentation of [`Cycles`](../crates/splicefuzz-engine/src/scheduler/cycles.rs). `fast` is the schedule FAST of AFLFast (M. Böhme, V.-T. Pham and A. Roychoudhury, *Coverage-based Greybox Fuzzing as Markov Chain*, CCS 2016): the same number, doubled for each turn that the entry had, and divided by how many inputs took its path. The energy is always between 16 and 4096. The order in which AFLFast chooses the entries is not implemented.
+
+A *path* is a hash of 64 bits of the classified trace, without the unstable positions. The table of the counts has 2^18 places and never fills up: two paths with the same place are counted together, and look more common than they are. It takes 1 MiB, and only `fast` has it.
+
+No measurement chose these factors. [`roadblocks.md`](roadblocks.md#what-the-schedules-do) has what the schedules do on one small target.
+
+### What a turn does
+
+A `Stage` is told which entry has the turn, and then gives inputs until it has none left. Each one is the parent and the operations that were done to it, which is what the lineage needs. A pair of stages is a stage, so another kind of stage is one more element of the pair and no change in the loop. A stage can ask for the bytes of another entry, and it knows whether this is the first turn of the entry. The only one that ships is `Random`, which calls the `Mutator` as many times as the energy says. The documentation of the port has an example that walks over an entry once.
+
+Calibration and trimming are not behind this port. They run when an entry enters, and each of their steps depends on the trace of the one before.
+
+### Trimming
+
+A new entry is made shorter once, after its calibration. Blocks are removed from it, from half of its length down to 4 bytes, and each removal stays if the target still reaches **exactly the same**: every position has the same bucket as in the first run. The two traces are compared position by position, and no hash takes part. Unstable positions are left out of the comparison, so an entry that has some is trimmed too: they decide nothing anywhere else either. At most 512 executions are spent on an entry. They count for the budget, and the log and the summary say how many there were and what they removed.
+
+**Nothing that was saved is written again.** An input that reached something new is saved after it was trimmed, with the removals as the last operations of its lineage. A seed is saved already, so its shorter form is a new entry that comes from it, and is mutated in its place. The seed stays in `queue/` and has no turn.
+
+So a new entry reaches the disk some executions after it was found: at most 4 of calibration and 512 of trimming. If the fuzzer is killed with SIGKILL in between, that input is lost. An error or a request to stop does not lose it: what there is then is saved.
+
+An attempt that crashes or hangs is a finding, like any other execution. One that reaches its deadline ends the trimming of that entry. An attempt that reaches something new is not kept, and its trace is not merged, so the same is still new when a mutation reaches it.
 
 ### What is believed
 
@@ -261,13 +301,13 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 
 **Which findings are saved.** The same bug is found many times. Findings are put in buckets by how the execution ended: a timeout, a crash with a given signal, or a crash with a given signal that was not reproduced. A bucket takes each input once and 8 inputs by default, and the rest are counted and dropped. That counts too much, because different inputs can reach the same bug, and too little, because two bugs with the same signal share a bucket and the first can fill it. Grouping findings by cause is planned for the triage.
 
-**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. It chooses the [executor](#the-executors-of-a-campaign), for which the target is started once more. Then it calls `campaign` with it, the store, `CoverageFeedback`, `Uniform`, `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
+**What `splicefuzz fuzz` puts in the ports.** The function `fuzz` of the facade checks everything that can be refused before it creates the output directory. It chooses the [executor](#the-executors-of-a-campaign), for which the target is started once more. Then it calls `campaign` with it, the store, `CoverageFeedback`, the scheduler of `--schedule`, one stage with `Havoc`, the log, a clock, and a stop signal that the program sets when it gets SIGINT or SIGTERM. The handler of the signal only stores a flag, which is read before each execution. It works once: the same signal again has its usual effect. The line of progress for people is a second `EventSink`, in the program. An error of the log is reported at the end, because watching a campaign is no reason to lose it.
 
-**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds and of the calibration count, or a duration. The deadline can come from the seeds. If it does not, and both others are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
+**When the clock decides.** The budget and the pace of the progress events are each a number of executions, in which the runs of the seeds and of the calibration count, or a duration. The deadline can come from the seeds, and the cost of an entry can be the time that it takes. If neither is so, and both others are executions, no decision looks at the clock, and that is what `--deterministic` asks for. A timeout is the one verdict that depends on time. The first one is announced in an event, and the summary says from which execution on the campaign may not [repeat](reproducibility.md).
 
 ## How a campaign is stored
 
-`splicefuzz-store` implements two ports. `Campaign` is the `FindingSink`. `Queue`, which it gives, is the `Corpus`: it has the entries in memory, because one is read before each execution, and it is a value of its own because a campaign uses both ports at once. An entry that is added is written with its lineage before the campaign goes on, like a finding. The two values share the directory and the entries, so an entry can be the parent of a finding as soon as it is added. A test runs a whole campaign over the disk twice, compares the two directories, and rebuilds every finding. Another does it with coverage, and rebuilds the whole queue. The tests in `splicefuzz_contract::ports` run on this implementation and on the one in memory. The layout, and what a reader can rely on, are in [`output-directory.md`](output-directory.md).
+`splicefuzz-store` implements two ports. `Campaign` is the `FindingSink`. `Queue`, which it gives, is the `Corpus`: it has the entries in memory, because one is read in each turn, and it is a value of its own because a campaign uses both ports at once. An entry that is added is written with its lineage before the campaign goes on, like a finding. The two values share the directory and the entries, so an entry can be the parent of a finding as soon as it is added. A test runs a whole campaign over the disk twice, compares the two directories, and rebuilds every finding. Another does it with coverage, and rebuilds the whole queue. The tests in `splicefuzz_contract::ports` run on this implementation and on the one in memory. The layout, and what a reader can rely on, are in [`output-directory.md`](output-directory.md).
 
 **A kill leaves no half-written file.** `Directory::create_file` writes to a temporary name, syncs, and renames without replacing. A test kills a process 100 times while it stores findings and adds entries, and checks every file that has its final name. It does not simulate a power failure.
 
@@ -319,9 +359,9 @@ About three in ten of those executions crash, and a crash with AddressSanitizer 
 **What coverage adds.** These are from the same machine on 2026-12-26 and 2026-12-27, with clang 23, also with other programs running:
 
 - *In each execution*, the counts are taken from the shared memory: 0.36 µs for a map of 4 KiB, 4.9 µs for one of 64 KiB and 87 µs for one of 1 MiB ([above](#what-it-costs)). Starting a process takes hundreds of microseconds. With new processes, on the target of the [roadblocks](roadblocks.md#what-these-numbers-do-not-say), a campaign has about 8 % fewer executions per second than a blind one: 1870 against 2030, the medians of seven campaigns of each kind that took turns. That is about 40 µs for each execution. It was also about 40 µs in 0.3.0, where an execution took twice as long and the difference was 3 %.
-- *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget.
+- *For each new entry*, calibration: it is run 5 times in all, which are 4 executions more than the one that found it. They count for the budget. Then [trimming](#trimming), up to 512 more.
 - *Once*, the greeting, which is one more start of the target.
-- *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 3 entries besides the seed and one finding, leaves 15 files, which take 120 KiB.
+- *On the disk*, two files for each entry, the input and its lineage. The campaign of the [README](../README.md#try-it), with 4 entries besides the seed and one finding, leaves 17 files, which take 132 KiB.
 
 ## Layers
 

@@ -17,6 +17,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `splicefuzz-store` has `load_dictionary` and `CorpusDirectory`, and reads lineage records of up to 256 KiB and two bytes more for each byte of the maximum length of an input.
 - `splicefuzz-engine` has `cmin`.
 
+`splicefuzz fuzz` goes through its queue in cycles, with the cheapest entry for each edge first, and makes new entries shorter. **What to do:** add `--deterministic` to a campaign with coverage that has to be repeated, because by default the time of an entry decides how often it is changed. `--schedule uniform --no-trim` saves the same inputs as 0.4.0.
+
+#### Added in 0.5.0
+
+- `splicefuzz fuzz --schedule` with `explore`, the default, `fast`, after AFLFast, and `uniform`; `--no-favored`, which treats every entry the same; and `--no-trim`.
+- New entries are trimmed, with at most 512 executions for each one. A seed is not changed: its short form is a new entry.
+- The log has the events `entry_trimmed` and `cycle_started`. `started` and the parameters have the schedule, the cost and the trimming, and the progress and the summary have the cycle, the favored entries and what trimming removed.
+- In `splicefuzz-engine`, the port `Stage`, the schedulers `Cycles` and `Configured`, and the set `Favored`. In `splicefuzz-core`, `PathId`, `Work`, and the functions of a `Trace` without its unstable positions. A fuzz target compares the set with one that is computed from nothing.
+
+#### Changed in 0.5.0
+
+- **A campaign with coverage and without `--deterministic` does not repeat any more**, unless it has `--schedule uniform`. The line `repeat` says so.
+- The same seed gives other inputs than in 0.4.0, also with `--deterministic`.
+- A new entry is saved after it was calibrated and trimmed, and not before. If the fuzzer is killed with SIGKILL in between, it is lost.
+- The line `repeat` has the schedule, and `--deterministic` if the campaign had it.
+- In `splicefuzz-engine`, `Scheduler` has other methods and gives a `Choice`, `Ports` has `stages` in place of `mutator`, and `CampaignConfig`, `Event` and `Summary` have more. In `splicefuzz`, `FuzzOptions` and `FuzzReport` have more.
+
 ## [0.4.0] - 2026-12-27
 
 `splicefuzz fuzz` does not start a process for each input any more. The target is started once and makes a copy of itself for each input, or, if it is a harness of libFuzzer, one copy runs many. What a target that stays alive says about itself is not enough for a finding: every crash and every timeout is repeated in a new process, which has the last word.

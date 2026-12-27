@@ -16,9 +16,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Serialize, Serializer};
-use splicefuzz_engine::Summary;
+use splicefuzz_engine::{CampaignConfig, Summary};
 use splicefuzz_exec::{SessionError, TargetGuards};
-use splicefuzz_monitor::json::{self, Coverage, Findings, escaped, microseconds};
+use splicefuzz_monitor::json::{
+    self, Coverage, Findings, Queue, Scheduling, escaped, microseconds,
+};
 use splicefuzz_store::{Skipped, StoredFile};
 
 use super::ExecutorKind;
@@ -40,6 +42,8 @@ pub struct FuzzReport {
     pub seed: u64,
     /// @brief Whether the options said that nothing may depend on the clock.
     pub deterministic: bool,
+    /// @brief What the engine was told: the schedule and the trimming are here.
+    pub config: CampaignConfig,
     /// @brief How the inputs were run.
     pub executor: ExecutorKind,
     /// @brief Most inputs of one process. `None` if each one had its own.
@@ -189,6 +193,9 @@ struct Document {
     seed: String,
     /// @brief Whether nothing could depend on the clock.
     deterministic: bool,
+    /// @brief How the queue was gone through, and whether entries were trimmed.
+    #[serde(flatten)]
+    scheduling: Scheduling,
     /// @brief How the inputs were run.
     executor: &'static str,
     /// @brief Most inputs of one process.
@@ -214,6 +221,9 @@ struct Document {
     /// @brief What was reached. Left out without coverage.
     #[serde(skip_serializing_if = "Option::is_none")]
     coverage: Option<Coverage>,
+    /// @brief How the queue was gone through. Left out without coverage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queue: Option<Queue>,
     /// @brief What the target said about its guards. Left out in a blind
     /// campaign.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -290,6 +300,7 @@ impl Serialize for FuzzReport {
             schema: SCHEMA,
             seed: self.seed.to_string(),
             deterministic: self.deterministic,
+            scheduling: (&self.config).into(),
             executor: self.executor.name(),
             iterations: self.iterations,
             timeout_us: microseconds(self.timeout),
@@ -302,6 +313,7 @@ impl Serialize for FuzzReport {
             confirmations: self.confirmations,
             suspicious: self.suspicious,
             coverage: summary.coverage.map(Into::into),
+            queue: summary.coverage.map(|_| summary.queue.into()),
             guards: self.guards.map(Into::into),
             target: escaped_path(&self.target),
             output: escaped_path(&self.output),
@@ -323,7 +335,7 @@ impl Serialize for FuzzReport {
 
 #[cfg(test)]
 mod tests {
-    use splicefuzz_engine::{Reproducibility, StopReason};
+    use splicefuzz_engine::{Budget, QueueWork, Reproducibility, StopReason, Trimmed};
     use splicefuzz_store::{FileName, ReadError, SkipReason};
     use std::collections::BTreeMap;
 
@@ -334,6 +346,7 @@ mod tests {
         FuzzReport {
             seed: 7,
             deterministic: false,
+            config: CampaignConfig::new(7, Budget::Executions(3)),
             executor: ExecutorKind::ForkExec,
             iterations: None,
             timeout: Duration::from_millis(100),
@@ -347,6 +360,7 @@ mod tests {
                 stop: StopReason::StopRequested,
                 reproducibility: Reproducibility::Kept,
                 coverage: None,
+                queue: QueueWork::default(),
                 elapsed: Duration::ZERO,
             },
             guards: None,
@@ -364,7 +378,18 @@ mod tests {
     fn the_coverage_is_there_only_if_there_is_some() {
         let mut report = report();
         let json = serde_json::to_value(&report).unwrap();
-        assert!(!json.as_object().unwrap().contains_key("coverage"));
+        for name in ["coverage", "queue"] {
+            assert!(!json.as_object().unwrap().contains_key(name));
+        }
+        report.summary.queue = QueueWork {
+            cycle: 3,
+            favored: 2,
+            trimmed: Trimmed {
+                executions: 40,
+                entries: 1,
+                bytes: 17,
+            },
+        };
         report.summary.coverage = Some(splicefuzz_engine::Coverage {
             entries: 4,
             map_len: 64,
@@ -382,6 +407,19 @@ mod tests {
                 "stability_permille": 750,
             })
         );
+        assert_eq!(
+            json["queue"],
+            serde_json::json!({
+                "cycle": 3,
+                "favored": 2,
+                "trim_executions": 40,
+                "trimmed_entries": 1,
+                "trimmed_bytes": 17,
+            })
+        );
+        assert_eq!(json["schedule"], "explore");
+        assert_eq!(json["cost"], "work");
+        assert_eq!(json["trim_executions"], 512);
     }
 
     #[test]

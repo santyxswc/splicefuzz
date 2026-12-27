@@ -20,7 +20,7 @@ use std::time::Duration;
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
-use splicefuzz::{Buckets, Budget, ExecutorKind, ITERATIONS};
+use splicefuzz::{Buckets, Budget, ExecutorKind, ITERATIONS, Schedule};
 
 use crate::{exit, value};
 
@@ -162,8 +162,8 @@ pub struct FuzzArguments {
     /// @brief Whether nothing may depend on the clock.
     #[arg(
         long,
-        help = "Let nothing depend on the clock: refuse a budget that is a time, and report the \
-                progress by executions"
+        help = "Let nothing depend on the clock: refuse a budget that is a time, report the \
+                progress by executions, and do not measure how long an entry takes"
     )]
     pub deterministic: bool,
     /// @brief Findings of each kind that are saved.
@@ -203,6 +203,9 @@ pub struct FuzzArguments {
                 tells 32 from 64. It changes nothing with --blind"
     )]
     pub buckets: BucketTable,
+    /// @brief How the queue is gone through.
+    #[command(flatten)]
+    pub queue: QueueArguments,
     /// @brief Whether the progress is not shown.
     #[arg(long, help = "Do not write the progress on the standard error")]
     pub quiet: bool,
@@ -275,6 +278,33 @@ pub struct FuzzArguments {
     pub target: Vec<OsString>,
 }
 
+/// @brief The arguments of `splicefuzz fuzz` about the entries of the queue.
+#[derive(Debug, Args)]
+pub struct QueueArguments {
+    /// @brief Which entry is changed next.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = Order::Explore,
+        help = "Which entry of the queue is changed next, and how often. With --blind it is always \
+                uniform"
+    )]
+    pub schedule: Order,
+    /// @brief Whether no entry comes first.
+    #[arg(
+        long,
+        help = "Treat every entry the same, and not the cheapest one for each edge first. It \
+                changes nothing with --schedule uniform"
+    )]
+    pub no_favored: bool,
+    /// @brief Whether no entry is made shorter.
+    #[arg(
+        long,
+        help = "Keep a new entry as it is, and do not look for a shorter one that reaches the same"
+    )]
+    pub no_trim: bool,
+}
+
 /// @brief The values of `--executor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Executor {
@@ -302,6 +332,38 @@ impl Executor {
             Self::ForkExec => Some(ExecutorKind::ForkExec),
             Self::Forkserver => Some(ExecutorKind::Forkserver),
             Self::Persistent => Some(ExecutorKind::Persistent),
+        }
+    }
+}
+
+/// @brief The values of `--schedule`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Order {
+    /// @brief The queue in cycles, by how good an entry looks.
+    #[value(
+        help = "Go through the queue in cycles, and change quick, new and deep entries, and \
+                    those that reach much, more often"
+    )]
+    Explore,
+    /// @brief The queue in cycles, by how rare a path is.
+    #[value(help = "The same, with more for the entries whose path few inputs take")]
+    Fast,
+    /// @brief Any entry.
+    #[value(help = "Take any entry each time, and change it once, as version 0.4.0 did")]
+    Uniform,
+}
+
+impl From<Order> for Schedule {
+    /// @brief Gives the schedule of a name.
+    ///
+    /// @param order The value of the option.
+    ///
+    /// @return The schedule.
+    fn from(order: Order) -> Self {
+        match order {
+            Order::Explore => Self::Explore,
+            Order::Fast => Self::Fast,
+            Order::Uniform => Self::Uniform,
         }
     }
 }

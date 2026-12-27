@@ -1,8 +1,8 @@
 # Repeating a campaign
 
-**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.4.0.
+**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.5.0.
 
-It holds with coverage and with `--blind`. It holds with each [executor](#with-each-executor), if it is the same one. It does not hold if an execution reaches its deadline, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
+It holds with `--blind`, and with coverage if the campaign has `--deterministic` or `--schedule uniform`. By default a campaign with coverage gives [more turns to quick entries](#the-time-of-an-entry), and does not repeat. It holds with each [executor](#with-each-executor), if it is the same one. It does not hold if an execution reaches its deadline, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
 
 ## What is equal
 
@@ -20,8 +20,8 @@ The target is [`magic-bytes.c`](../targets/roadblocks/magic-bytes.c), the one of
 ./dev.sh cargo build --release --package splicefuzz-cli
 ./dev.sh target/release/splicefuzz cc -- -O2 -o target/magic-bytes targets/roadblocks/magic-bytes.c
 ./dev.sh sh -c 'mkdir -p target/letters && printf AAAAAAAA > target/letters/a'
-./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/first --seed 3 --max-len 48 --budget 10000x --deterministic -- target/magic-bytes
-./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/second --seed 3 --max-len 48 --budget 10000x --deterministic -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/first --seed 3 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/second --seed 3 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
 ./dev.sh diff -r -x events.jsonl -x diagnostics target/first target/second && echo equal
 ```
 
@@ -40,8 +40,8 @@ To compare with a directory that is on another machine, compute one checksum of 
 ```
 
 ```text
-fb0a05bf763b2b44bed5b1af1e458624a1ee2fe14ae1d5630e94f1bf3bb02934  -
-fb0a05bf763b2b44bed5b1af1e458624a1ee2fe14ae1d5630e94f1bf3bb02934  -
+cedeb573cfb91f475ba4c3f583024939c2de9e107d2a0dfbfd170f2140bcc3f9  -
+cedeb573cfb91f475ba4c3f583024939c2de9e107d2a0dfbfd170f2140bcc3f9  -
 ```
 
 The checksum covers the names too. With another build of clang the edges can have other numbers, and then the checksum can be another one, the same in both directories. `splicefuzz/parameters` is not in it because it has the version of splicefuzz and the path of the target.
@@ -52,12 +52,16 @@ Two tests do the same comparison in every change: `the_same_seed_leaves_the_same
 
 - **The seed**, `--seed`. If none is given, the system gives one. It is in the first line on the standard error, in the log, in the summary and in `splicefuzz/parameters`.
 - **The seed files**, with their names. The bytes of the names decide the order, and the order decides the number of each seed in the queue. Renaming a file can change the campaign. Their dates and permissions do not count, as long as they can be read.
-- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the budget, the executor and how many inputs one process runs, the deadlines, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
-- **A budget in executions.** A budget in time ends at a different execution in each run. What was done up to there still repeats: the line `repeat` of the summary gives the number of executions, and with it as the budget the campaign saves the same inputs. Only the line `budget-executions` of the parameters differs. The same is true of a campaign that was stopped with Ctrl-C.
+- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the schedule, what an entry costs, whether it is trimmed, the budget, the executor and how many inputs one process runs, the deadlines, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
+- **A budget in executions.** A budget in time ends at a different execution in each run. What was done up to there still repeats, if the time of an entry does not count either: the line `repeat` of the summary gives the number of executions, and with it as the budget the campaign saves the same inputs. Only the line `budget-executions` of the parameters differs. The same is true of a campaign that was stopped with Ctrl-C.
 - **The target.** What it does has to be a function of its input. A program that was compiled again with another compiler or another C library is another target.
 - **With coverage, how it was compiled.** The compiler, its version, its options and the sanitizers decide which edges there are and which number each one has. So the same source gives another campaign when it is built in another way, also if the program does the same. A library that it loads counts too, if it is instrumented. To repeat a campaign on another machine, take the compiled program and not only the source.
 
-`--deterministic` does not change which inputs are made. It refuses a budget in time and makes the progress depend on the number of executions, so that the log has the same events too. It also keeps the deadline at 1 s if there is no `--timeout`. Without `--deterministic` the deadline comes from how long the seeds took, so another run has another one. That changes nothing in the inputs as long as no execution reaches it.
+`--deterministic` refuses a budget in time and makes the progress depend on the number of executions, so that the log has the same events too. An entry then costs what its trace says and not the time that it takes, so with coverage it makes other inputs than a campaign without it. It also keeps the deadline at 1 s if there is no `--timeout`. Without `--deterministic` the deadline comes from how long the seeds took, so another run has another one. That changes nothing in the inputs as long as no execution reaches it.
+
+### The time of an entry
+
+With the schedules `explore` and `fast`, a campaign without `--deterministic` measures how long each entry takes, prefers the quick ones, and gives them more inputs. Two runs measure different times, so they make different inputs. The line `repeat` says so, and `cost` in the parameters is `time`. **To be able to repeat a campaign, start it with `--deterministic`.** In 0.4.0 that was not necessary. An input that was saved can be [rebuilt](#rebuild-one-input) in any case.
 
 ## Where it ends
 
@@ -83,7 +87,9 @@ What the target reaches decides which inputs are kept, and so what is made next.
 
 If some positions of the trace change between runs of one input, the campaign can differ from there on. Calibration looks for them: each entry is run 5 times when it enters, and the positions that were not the same are not judged any more. That makes the campaign depend less on them. It does not make it repeat, because a position counts until it is found out. The sign is the stability in the summary and in the log. With 100.0 % no such position was seen, and with less the campaign may not repeat.
 
-The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them.
+The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them. The same is true of the runs that [trim](architecture.md#trimming) an entry.
+
+With `--deterministic`, all the schedules repeat. The test `each_schedule_repeats_and_is_another_campaign` compares them in the engine, with a clock that goes at another speed the second time.
 
 ### With each executor
 
@@ -115,16 +121,16 @@ This is what is promised:
 | --- | --- |
 | The values of the random generator for a seed | They do not change. The test `pinned_values` in [`rng.rs`](../crates/splicefuzz-core/tests/suite/rng.rs) holds them |
 | What an operation in a lineage record means | It does not change. A later version can add operations |
-| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and so can what is kept with coverage. Two tests hold a known result, so that a change is never an accident |
+| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and so can the scheduler and what is kept with coverage. 0.5.0 has another default schedule than 0.4.0; with `--schedule uniform --no-trim` it saves the same inputs. Two tests hold a known result, so that a change is never an accident |
 | The layout of the output directory | Not promised before 1.0. If it changes, so does the number in `splicefuzz/format` |
 
 To repeat a campaign, use the version that is in its `splicefuzz/parameters`.
 
 ## How it is built
 
-**One seed, and one stream for each consumer.** The generator is xoshiro256++. The scheduler, which chooses what is mutated, and the mutator, which changes it, each have their own stream, derived from the seed. A change that makes one of them draw one more number does not alter what the other gets.
+**One seed, and one stream for each consumer.** The generator is xoshiro256++. The scheduler, which chooses what is mutated, and the stages, which change it, each have their own stream, derived from the seed. A change that makes one of them draw one more number does not alter what the other gets.
 
-**The engine cannot look at a clock or ask for randomness.** It is a crate without the standard library, so it has no function for either. What it needs comes through ports, which are traits that another crate implements. The CI builds it for a target that has no operating system, which fails if that changes. It does have a port for the clock: it uses it for the times in the events, and for decisions only if the budget or the pace of the progress is a time.
+**The engine cannot look at a clock or ask for randomness.** It is a crate without the standard library, so it has no function for either. What it needs comes through ports, which are traits that another crate implements. The CI builds it for a target that has no operating system, which fails if that changes. It does have a port for the clock: it uses it for the times in the events, and for decisions only if the budget or the pace of the progress is a time, the deadline comes from the seeds, or an entry costs the time that it takes.
 
 **Mutations are data.** The mutator does not only change the bytes: it records each operation with all its parameters. Performing a recorded operation needs no random number, and the same function does it in the campaign and when an input is rebuilt.
 
@@ -176,7 +182,7 @@ input      crashes/id:000005,sig:06, after 8 operations
 rebuilt    57 bytes, equal to the stored file
 ```
 
-It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. An input that comes from an entry that the campaign added has more steps, one for each entry on the way: the [README](../README.md#try-it) shows one with three. It does not run the target.
+It starts from the seed in `queue/`, performs the operations of each step, and compares the result of each step with its stored file. An input that comes from an entry that the campaign added has more steps, one for each entry on the way: the [README](../README.md#try-it) shows one with five. It does not run the target.
 
 **If they differ**, the exit code is 4 and the message names the input that does not agree. This is the same input with one byte added to its file:
 

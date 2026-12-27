@@ -27,7 +27,7 @@ fn it_finds_the_planted_bug_and_repro_repeats_it() {
     assert!(text.starts_with("seed       1\n"), "{text}");
     assert!(text.contains("  SIGABRT (signal 6): 8 saved, "), "{text}");
     assert!(
-        text.contains("\nrepeat     --seed 1 --budget 500x --executor forkexec\n"),
+        text.contains("\nrepeat     --seed 1 --budget 500x --deterministic --executor forkexec\n"),
         "{text}"
     );
 
@@ -178,6 +178,10 @@ fn the_summary_has_the_fields_of_the_document() {
             "schema": "splicefuzz.fuzz/1",
             "seed": "18446744073709551615",
             "deterministic": true,
+            // What a blind campaign has whatever the options say.
+            "schedule": "uniform",
+            "favored": false,
+            "trim_executions": null,
             "executor": "forkexec",
             "iterations": null,
             "timeout_us": 120_000_000,

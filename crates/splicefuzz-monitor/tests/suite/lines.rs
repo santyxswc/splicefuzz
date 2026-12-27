@@ -18,8 +18,9 @@ use splicefuzz_core::coverage::{Buckets, Novelty};
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{
-    Budget, Calibration, CalibrationOutcome, CampaignConfig, Coverage, Event, EventSink as _,
-    FindingCounts, FindingKind, Origin, ProgressInterval, Reproducibility, StopReason, Summary,
+    Budget, Calibration, CalibrationOutcome, CampaignConfig, Cost, Coverage, Event, EventSink as _,
+    FindingCounts, FindingKind, Origin, ProgressInterval, QueueWork, Reproducibility, StopReason,
+    Summary, Trimmed, Trimming,
 };
 use splicefuzz_monitor::{JsonLines, SCHEMA};
 
@@ -198,6 +199,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
             findings: findings.clone(),
             slow: 7,
             coverage: None,
+            queue: QueueWork::default(),
             elapsed: Duration::from_micros(1_234_567),
         }),
         expected(&format!(
@@ -211,6 +213,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: None,
+        queue: QueueWork::default(),
         elapsed: Duration::MAX,
     };
     assert_eq!(
@@ -238,7 +241,8 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
     assert!(
         started.ends_with(concat!(
             r#""deterministic":true,"coverage":{"map_len":4096,"buckets":"v5","#,
-            r#""calibration_runs":5}}"#
+            r#""calibration_runs":5,"schedule":"explore","favored":true,"cost":"work","#,
+            r#""trim_executions":512}}"#
         )),
         "{started}"
     );
@@ -249,7 +253,6 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
         map_len: 1,
     });
     assert!(started.contains(r#""buckets":"classic""#), "{started}");
-
     let coverage = Coverage {
         entries: 12,
         map_len: 4096,
@@ -271,14 +274,25 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
     );
     let reached = concat!(
         r#""coverage":{"entries":12,"map_len":4096,"positions":300,"unstable":1,"#,
-        r#""stability_permille":996}"#
+        r#""stability_permille":996},"queue":{"cycle":5,"favored":6,"#,
+        r#""trim_executions":70,"trimmed_entries":8,"trimmed_bytes":900}"#
     );
+    let queue = QueueWork {
+        cycle: 5,
+        favored: 6,
+        trimmed: Trimmed {
+            executions: 70,
+            entries: 8,
+            bytes: 900,
+        },
+    };
     assert_eq!(
         line(&Event::Progress {
             executions: 10,
             findings: findings.clone(),
             slow: 7,
             coverage: Some(coverage),
+            queue,
             elapsed: Duration::ZERO,
         }),
         expected(&format!(
@@ -292,12 +306,64 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: Some(coverage),
+        queue,
         elapsed: Duration::ZERO,
     };
     assert_eq!(
         line(&Event::Finished(summary)),
         expected(&format!(
             r#""event":"finished","executions":10,{known},"slow":7,"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
+        ))
+    );
+}
+
+#[test]
+fn the_first_event_says_how_the_queue_is_gone_through() {
+    let mut config = CampaignConfig::new(1, Budget::Executions(2000));
+    let started = line(&Event::Started {
+        config: config.uniform(),
+        entries: 3,
+        map_len: 1,
+    });
+    assert!(
+        started.ends_with(r#","schedule":"uniform","favored":false,"trim_executions":null}}"#),
+        "{started}"
+    );
+    config.cost = Cost::Time;
+    let started = line(&Event::Started {
+        config,
+        entries: 3,
+        map_len: 1,
+    });
+    assert!(started.contains(r#""deterministic":false"#), "{started}");
+    assert!(started.contains(r#""cost":"time""#), "{started}");
+}
+
+#[test]
+fn the_cycles_and_the_trimming_are_told() {
+    assert_eq!(
+        line(&Event::EntryTrimmed(Trimming {
+            entry: EntryId::new(9),
+            execution: 120,
+            executions: 14,
+            before: 80,
+            after: 12,
+        })),
+        expected(concat!(
+            r#""event":"entry_trimmed","entry":9,"execution":120,"executions":14,"#,
+            r#""before":80,"after":12"#
+        ))
+    );
+    assert_eq!(
+        line(&Event::CycleStarted {
+            cycle: 4,
+            executions: 9000,
+            entries: 30,
+            favored: 7,
+        }),
+        expected(concat!(
+            r#""event":"cycle_started","cycle":4,"executions":9000,"entries":30,"#,
+            r#""favored":7"#
         ))
     );
 }

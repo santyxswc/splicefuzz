@@ -11,7 +11,7 @@
 
 use std::num::NonZeroU32;
 
-use splicefuzz::{Signal, Summary, TargetGuards};
+use splicefuzz::{Budget, CampaignConfig, Cost, Signal, Summary, TargetGuards, Trimmed};
 
 use super::*;
 
@@ -38,6 +38,7 @@ fn report() -> FuzzReport {
     FuzzReport {
         seed: 7,
         deterministic: true,
+        config: CampaignConfig::new(7, Budget::Executions(2000)),
         executor: ExecutorKind::Persistent,
         iterations: NonZeroU32::new(50),
         timeout: Duration::from_millis(120),
@@ -51,6 +52,7 @@ fn report() -> FuzzReport {
             stop: StopReason::BudgetSpent,
             reproducibility: Reproducibility::Kept,
             coverage: None,
+            queue: QueueWork::default(),
             elapsed: Duration::from_millis(2543),
         },
         guards: None,
@@ -76,7 +78,7 @@ fn a_campaign_takes_a_few_lines_and_starts_with_its_seed() {
          \x20 signal 40: 1 saved, 0 repeated, 0 over the limit\n\
          \x20 timeout: 1 saved, 0 repeated, 1 over the limit\n\
          executor   persistent, with a deadline of 120 ms, and 41 inputs run again in a new process\n\
-         repeat     --seed 7 --budget 2000x --executor persistent --iterations 50\n\
+         repeat     --seed 7 --budget 2000x --deterministic --executor persistent --iterations 50\n\
          seeds      3 used, 0 skipped\n\
          target     /t\\x1b\n\
          output     out\\x0d\n"
@@ -125,7 +127,7 @@ fn what_was_doubtful_is_told() {
              slow       {words} needed more than the deadline and ended, and {verb} not saved\n\
              executor   forkserver, with a deadline of 120 ms, and 1 input run again in a new \
              process\n\
-             repeat     --seed 7 --budget 2000x --executor forkserver\n"
+             repeat     --seed 7 --budget 2000x --deterministic --executor forkserver\n"
         );
         assert!(text.contains(&expected), "{text}");
     }
@@ -176,6 +178,16 @@ fn a_campaign_with_coverage_says_what_it_reached() {
     };
     let mut report = report();
     report.summary.coverage = Some(coverage);
+    let mut queue = QueueWork {
+        cycle: 3,
+        favored: 5,
+        trimmed: Trimmed {
+            executions: 1,
+            entries: 1,
+            bytes: 170,
+        },
+    };
+    report.summary.queue = queue;
     report.guards = Some(TargetGuards {
         guards: 4095,
         late_guards: 0,
@@ -190,21 +202,84 @@ fn a_campaign_with_coverage_says_what_it_reached() {
             "\n  timeout: 1 saved, 0 repeated, 1 over the limit, 6 with nothing new\n\
              guards     4095 in the target\n\
              coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable\n\
+             queue      explore, in cycle 3, 5 favored\n\
+             trimming   170 bytes removed from 1 entry, in 1 execution\n\
              executor   persistent, "
         ),
+        "{text}"
+    );
+
+    assert!(
+        text.contains("2000x --deterministic --schedule explore --executor "),
         "{text}"
     );
 
     coverage.entries = 1;
     coverage.unstable = 0;
     assert_eq!(
-        progress(1, &Findings::new(), Some(&coverage), Duration::ZERO),
+        progress(
+            1,
+            &Findings::new(),
+            Some((&coverage, &queue)),
+            Duration::ZERO
+        ),
         "progress   1 execution in 0.0 s, no findings, \
-         1 entry, 1000 of 4096 positions seen, 100.0% stable\n"
+         1 entry, 1000 of 4096 positions seen, 100.0% stable, cycle 3 with 5 favored\n"
     );
+    queue.cycle = 0;
+    let text = progress(
+        1,
+        &Findings::new(),
+        Some((&coverage, &queue)),
+        Duration::ZERO,
+    );
+    assert!(text.ends_with("100.0% stable\n"), "{text}");
     assert_eq!(
         started(7, 2, 4096, Some(ExecutorKind::Forkserver)),
         "started    --seed 7, 2 seeds in the queue, 4096 positions in the map, forkserver \
          executor\n"
+    );
+}
+
+#[test]
+fn the_repeat_line_has_what_decides_the_inputs() {
+    let mut report = report();
+    report.summary.coverage = Some(Coverage {
+        entries: 1,
+        map_len: 1,
+        positions: 1,
+        unstable: 0,
+    });
+    report.summary.queue.cycle = 2;
+    report.summary.queue.trimmed.entries = 2;
+    report.config.schedule = Schedule::Fast;
+    report.config.favored = false;
+    let text = fuzz(&report, Style::PLAIN);
+    for part in [
+        "\nqueue      fast, in cycle 2, none favored\n",
+        "\ntrimming   0 bytes removed from 2 entries, in 0 executions\n",
+        "x --deterministic --schedule fast --no-favored --executor persistent",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+
+    report.config.schedule = Schedule::Uniform;
+    report.config.trim = None;
+    report.deterministic = false;
+    report.summary.queue.cycle = 0;
+    let text = fuzz(&report, Style::PLAIN);
+    assert!(text.contains("\nqueue      uniform\n"), "{text}");
+    assert!(!text.contains("trimming"), "{text}");
+    assert!(
+        text.contains("2000x --schedule uniform --no-trim --executor "),
+        "{text}"
+    );
+
+    report.config.schedule = Schedule::Explore;
+    report.config.cost = Cost::Time;
+    let text = fuzz(&report, Style::PLAIN);
+    assert!(
+        text.contains("\nrepeat     not exactly: how long an entry takes"),
+        "{text}"
     );
 }

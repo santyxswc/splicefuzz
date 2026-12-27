@@ -78,7 +78,7 @@ fn an_input_that_reaches_a_new_edge_is_kept_and_can_be_rebuilt() {
 #[test]
 fn the_same_seed_leaves_the_same_tree_with_coverage() {
     // The first program has entries that come from other entries, and the second
-    // one has crashes of two kinds and no other entry.
+    // one has crashes of two kinds and no other entry than the trimmed seed.
     for (program, options, code) in [
         ("magic-bytes", "--budget 1500x --max-len 48", 0),
         ("planted-coverage", "--budget 600x --max-findings 20", 1),
@@ -94,7 +94,7 @@ fn the_same_seed_leaves_the_same_tree_with_coverage() {
             }
             stdout(&finish(start(&mut command)), code);
             let grows = list(&place.out.join("queue")).len() > 1;
-            assert_eq!(grows, code == 0, "{program}");
+            assert!(grows, "{program}");
             place.tree()
         };
         let first = tree("first", 9);

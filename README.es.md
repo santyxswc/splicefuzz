@@ -11,7 +11,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 **splicefuzz 0.4.0 se guía por la cobertura y mantiene vivo el target de una entrada a la siguiente.** Lo que funciona hoy:
 
 - `splicefuzz cc` y `splicefuzz c++` compilan un programa, o un harness de libFuzzer, con el clang de serie para que informe de a cuáles de sus aristas llega una entrada. AddressSanitizer y UndefinedBehaviorSanitizer son opciones.
-- `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
+- `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Recorre su cola por ciclos, cambia más veces las entradas más prometedoras y acorta cada una de las nuevas. Con `--deterministic`, con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
 - El target se ejecuta de una de tres maneras. Un programa con su propio `main` arranca una vez y hace una copia de sí mismo por cada entrada (un *forkserver*). Un harness de libFuzzer procesa muchas entradas en un solo proceso (modo *persistente*). Con `--executor forkexec`, cada entrada tiene un proceso nuevo.
 - Lo que un target que sigue vivo dice de sí mismo no basta para dar algo por hallazgo: cada fallo y cada tiempo agotado se repite en un proceso nuevo, que tiene la última palabra. Un fallo que ahí no se repite se guarda aparte, con las entradas que lo precedieron.
 - `splicefuzz showmap` lista las aristas a las que llega una entrada, con función, archivo y línea.
@@ -21,7 +21,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
 
-Lo que todavía no hace: da la misma probabilidad a todas las entradas de la cola, no recorta ni minimiza las entradas, no usa diccionarios ni empalmes (*splicing*), aunque la biblioteca ya los tiene, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez. Todo eso está [previsto](#versiones).
+Lo que todavía no hace: `fuzz` no une dos entradas ni usa diccionarios, aunque la biblioteca ya tiene las dos cosas, no minimiza un fallo, no agrupa los fallos por causa y no mira las comparaciones, así que lo detiene una palabra que se compara de una sola vez. Todo eso está [previsto](#versiones).
 
 **El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 
@@ -41,29 +41,31 @@ Aquí solo hace falta Docker, porque el contenedor de desarrollo trae lo demás.
 ./dev.sh cargo build --release --package splicefuzz-cli
 ./dev.sh target/release/splicefuzz cc -- -O2 -o target/magic-bytes targets/roadblocks/magic-bytes.c
 ./dev.sh sh -c 'mkdir -p target/seeds && printf AAAAAAAA > target/seeds/a'
-./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/guided --seed 3 --max-len 48 --budget 10000x --deterministic -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/guided --seed 3 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
 ```
 
 ```text
 started    --seed 3, 1 seed in the queue, 9 positions in the map, forkserver executor
-progress   1000 executions in 0.2 s (4464 per second), no findings, 1 entry, 2 of 9 positions seen, 100.0% stable
+progress   1000 executions in 0.4 s (2386 per second), no findings, 3 entries, 3 of 9 positions seen, 100.0% stable, cycle 4 with 2 favored
 ...
-progress   10000 executions in 2.3 s (4310 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable
+progress   20000 executions in 10.2 s (1945 per second), 1 finding saved, 0 more not saved, 5 entries, 5 of 9 positions seen, 100.0% stable, cycle 42 with 4 favored
 seed       3
 ended      the budget is spent
-ran        10000 executions in 2.3 s (4310 per second)
+ran        20000 executions in 10.2 s (1945 per second)
 findings   1 finding saved, 0 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
-coverage   4 entries, 5 of 9 positions seen, 100.0% stable
+coverage   5 entries, 5 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 42, 4 favored
+trimming   48 bytes removed from 2 entries, in 5 executions
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
-repeat     --seed 3 --budget 10000x --executor forkserver
+repeat     --seed 3 --budget 20000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
 output     target/guided
 ```
 
-La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, porque el target tiene su propio `main`. Cada byte acertado de la palabra llega a una arista a la que no había llegado ninguna entrada, así que esa entrada se conserva y el byte siguiente se busca a partir de ella. El fallo llegó en la ejecución 7442, y un proceso nuevo lo repitió. Con otras semillas de azar hacen falta entre 2682 y 35 204 ejecuciones, como cuenta [`docs/roadblocks.md`](docs/roadblocks.md) (en inglés). Una campaña con hallazgos termina con el código de salida 1.
+La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, porque el target tiene su propio `main`. Cada byte acertado de la palabra llega a una arista a la que no había llegado ninguna entrada, así que esa entrada se conserva y el byte siguiente se busca a partir de ella. La primera entrada nueva es la semilla con la mitad de sus bytes, que llega a lo mismo. El fallo llegó en la ejecución 19 276, y un proceso nuevo lo repitió. Con las semillas de azar del 1 al 10 hacen falta entre 8712 y 181 438 ejecuciones, como cuenta [`docs/roadblocks.md`](docs/roadblocks.md) (en inglés). Una campaña con hallazgos termina con el código de salida 1.
 
 `lineage` reconstruye la entrada a partir de la semilla. Muestra las entradas del camino, cada una con sus operaciones, que aquí están cortadas:
 
@@ -73,20 +75,22 @@ La salida está cortada donde están los puntos. `fuzz` eligió el forkserver, p
 
 ```text
 seed       queue/id:000000
-input      queue/id:000001, after 32 operations
-  add u16be 6 -13
-  delete 5 1
+input      queue/id:000001, after 1 operation
+  delete 4 4
+input      queue/id:000002, after 12 operations
+  xor-byte 2 3b
+  add u16le 0 -4
 ...
-input      queue/id:000002, after 32 operations
-  set u32le 0 524288
-  add u8 4 -8
+input      queue/id:000003, after 4 operations
+  add u16le 1 +13
+  add u8 0 +26
 ...
-input      crashes/id:000000,sig:11, after 4 operations
-  overwrite-copy 5 0 4
-  set u8 24 10
-  flip-bit 3 1
-  add u64be 5 +32
-rebuilt    25 bytes, equal to the stored file
+input      queue/id:000004, after 1 operation
+  insert-copy 1 1 1
+input      crashes/id:000000,sig:11, after 2 operations
+  insert-run 3 31 4d
+  flip-bit 12 3
+rebuilt    36 bytes, equal to the stored file
 ```
 
 `repro` la ejecuta otra vez. Este target no tiene sanitizer, así que solo queda la señal:
@@ -98,7 +102,7 @@ rebuilt    25 bytes, equal to the stored file
 ```text
 verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.7 ms
-input      target/guided/crashes/id:000000,sig:11 (25 bytes)
+input      target/guided/crashes/id:000000,sig:11 (36 bytes)
 target     /work/target/magic-bytes
 report     no AddressSanitizer report
 standard error: empty
@@ -112,7 +116,7 @@ standard error: empty
 
 ```text
 verdict    crashed with SIGSEGV (signal 11)
-input      target/guided/crashes/id:000000,sig:11 (25 bytes)
+input      target/guided/crashes/id:000000,sig:11 (36 bytes)
 target     /work/target/magic-bytes
 reached    3 of 8 edges
 position  count  place
@@ -124,27 +128,27 @@ position  count  place
 **La misma campaña sin cobertura no encuentra nada** en el mismo número de ejecuciones. Además arranca un proceso nuevo por cada entrada, que es más lento. Termina con el código de salida 0:
 
 ```sh
-./dev.sh target/release/splicefuzz fuzz --blind -i target/seeds -o target/blind --seed 3 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz --blind -i target/seeds -o target/blind --seed 3 --max-len 48 --budget 20000x --deterministic --quiet -- target/magic-bytes
 ```
 
 ```text
 seed       3
 ended      the budget is spent
-ran        10000 executions in 7.2 s (1378 per second)
+ran        20000 executions in 19.4 s (1026 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
-repeat     --seed 3 --budget 10000x --executor forkexec
+repeat     --seed 3 --budget 20000x --deterministic --executor forkexec
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
 output     target/blind
 ```
 
-En [`docs/roadblocks.md`](docs/roadblocks.md) hay diez campañas de cada tipo, con un presupuesto 15 veces mayor: todas las que usan cobertura encuentran el error, y ninguna de las ciegas lo hace.
+En [`docs/roadblocks.md`](docs/roadblocks.md) hay diez campañas de cada tipo, con un presupuesto mayor: todas las que usan cobertura encuentran el error, y ninguna de las ciegas lo hace.
 
 Una campaña que se repite en otro directorio deja los mismos archivos. De la comparación solo quedan fuera el registro, que tiene tiempos, y lo que escribió el target, que puede tener direcciones de memoria. Primero sale el resumen, y después `diff` no encuentra diferencias:
 
 ```sh
-./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 3 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 3 --max-len 48 --budget 20000x --deterministic --quiet -- target/magic-bytes
 ./dev.sh diff -r -x events.jsonl -x diagnostics target/guided target/again && echo equal
 ```
 
@@ -164,19 +168,21 @@ equal
 ```text
 seed       1
 ended      the budget is spent
-ran        100000 executions in 18.8 s (5302 per second)
-findings   8 findings saved, 1641 more not saved
-  SIGABRT (signal 6): 8 saved, 0 repeated, 14 over the limit, 1627 with nothing new
+ran        100000 executions in 51.3 s (1945 per second)
+findings   8 findings saved, 4612 more not saved
+  SIGABRT (signal 6): 8 saved, 0 repeated, 16 over the limit, 4596 with nothing new
 guards     8 in the target
-coverage   28 entries, 8 of 9 positions seen, 100.0% stable
-executor   persistent, with a deadline of 1000 ms, and 1649 inputs run again in a new process
-repeat     --seed 1 --budget 100000x --executor persistent --iterations 1000
+coverage   29 entries, 8 of 9 positions seen, 100.0% stable
+queue      explore, in cycle 27, 4 favored
+trimming   32176 bytes removed from 24 entries, in 8321 executions
+executor   persistent, with a deadline of 1000 ms, and 4620 inputs run again in a new process
+repeat     --seed 1 --budget 100000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
 target     /work/target/echo-records
 output     target/persistent
 ```
 
-De las 100 000 entradas fallaron 1649. Cada una costó un proceso nuevo que la repitió y otro más para seguir, y por eso esto queda lejos de las [80 000 por segundo](docs/performance.md) (en inglés) de un harness que nunca falla. `repro` muestra el error en la segunda, cuyo registro dice medir 108 bytes y tiene 4. El resto del informe está cortado:
+De las 100 000 entradas fallaron 4620. Cada una costó un proceso nuevo que la repitió y otro más para seguir, y por eso esto queda lejos de las [80 000 por segundo](docs/performance.md) (en inglés) de un harness que nunca falla. `repro` muestra el error en la segunda, cuyo registro dice medir 101 bytes y tiene menos. El resto del informe está cortado:
 
 ```sh
 ./dev.sh target/release/splicefuzz repro --no-core target/persistent/crashes/id:000001,sig:06 -- target/echo-records
@@ -184,11 +190,11 @@ De las 100 000 entradas fallaron 1649. Cada una costó un proceso nuevo que la r
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    29.5 ms
-input      target/persistent/crashes/id:000001,sig:06 (13 bytes)
+elapsed    25.3 ms
+input      target/persistent/crashes/id:000001,sig:06 (589 bytes)
 target     /work/target/echo-records
 report     AddressSanitizer: heap-buffer-overflow
-access     read of 108 bytes at 0x7b38e1be001d
+access     read of 101 bytes at 0x7d1da61e02cd
 stack
   #0   __asan_memcpy /work/target/echo-records+0xdbb9f
   #1   answer /work/targets/harnesses/echo-records.c:31:5
@@ -202,7 +208,7 @@ En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y los có
 
 ### Velocidad
 
-En dos targets pequeños y con un solo procesador, el forkserver de splicefuzz alcanza más del 90 % de las ejecuciones por segundo del de AFL++. En modo persistente alcanza el 59 % en un target y el 38 % en el otro, donde sus entradas se alargan porque todavía nada las recorta. En [`docs/performance.md`](docs/performance.md) (en inglés) están la tabla, cómo se midió en una máquina que no estaba libre y lo que esos números no dicen.
+En dos targets pequeños y con un solo procesador, el forkserver de splicefuzz alcanza más del 90 % de las ejecuciones por segundo del de AFL++. En modo persistente alcanzaba el 59 % en un target y el 38 % en el otro con la 0.4.0. Con el planificador y el recorte que llegaron después alcanza el 52 % y el 61 %, medidos en una máquina ocupada. En [`docs/performance.md`](docs/performance.md) (en inglés) están la tabla, cómo se midió en una máquina que no estaba libre y lo que esos números no dicen.
 
 ### Versiones
 
@@ -264,7 +270,7 @@ No pretende ganarles. Para buscar errores en producción hoy, usa uno de estos:
 
 Lo que este proyecto quiere aportar son mediciones: cuánto vale cada mecanismo cuando se apaga, qué obstáculos detienen al fuzzer, y a qué distancia queda de AFL++ y por qué.
 
-Estos son objetivos para la 1.0. Solo se ha medido el O1, y se alcanza en parte: con el forkserver sí, y en modo persistente en uno de los dos targets ([los números](docs/performance.md#the-goal), en inglés).
+Estos son objetivos para la 1.0. Solo se ha medido el O1, y se alcanza en parte: con el forkserver sí, y en modo persistente en los dos targets solo desde que hay recorte, por poco y en una máquina ocupada ([los números](docs/performance.md#the-goal), en inglés).
 
 | Objetivo | Umbral |
 | --- | --- |

@@ -10,13 +10,13 @@
 //! @brief When a campaign ends, and with which error.
 
 use std::error::Error as _;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::rng::Rng;
 use splicefuzz_engine::{
-    Budget, CampaignConfig, CampaignError, Event, Ports, Scheduler, StopReason, campaign,
+    Budget, CampaignConfig, CampaignError, Choice, Event, Ports, Scheduler, StopReason, campaign,
 };
 use splicefuzz_synthetic::{
     Injected, ManualClock, MemoryCorpus, MemoryFindings, StopFlag, SyntheticTarget, ports,
@@ -220,8 +220,11 @@ impl Scheduler for OffByOne {
     /// @param _rng Not used.
     ///
     /// @return A position that does not exist.
-    fn choose(&mut self, parents: NonZeroUsize, _rng: &mut Rng) -> usize {
-        parents.get()
+    fn choose(&mut self, parents: NonZeroUsize, _rng: &mut Rng) -> Choice {
+        Choice {
+            position: parents.get(),
+            energy: NonZeroU32::MIN,
+        }
     }
 }
 
@@ -234,7 +237,7 @@ fn a_scheduler_with_a_bug_is_an_error_and_not_a_panic() {
         findings: usual.findings,
         feedback: usual.feedback,
         scheduler: OffByOne,
-        mutator: usual.mutator,
+        stages: usual.stages,
         events: (),
         clock: usual.clock,
         stop: usual.stop,

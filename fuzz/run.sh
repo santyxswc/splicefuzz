@@ -40,7 +40,8 @@ esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
 [ $# -gt 0 ] ||
-    set -- asan_report channel coverage_map dictionary lineage_record mutation_replay protocol \
+    set -- asan_report channel coverage_map dictionary favored_set lineage_record \
+        mutation_replay protocol \
         symbols
 
 log=$(mktemp)
@@ -84,6 +85,12 @@ for target in "$@"; do
                 { printf '\1' && cat "$fixture"; } \
                     >"$fuzz/corpus/$target/$(basename "$fixture" .txt)"
             done
+            ;;
+        favored_set)
+            # Binary too. A step has at most 42 bytes, so there is room for many
+            # entries.
+            seeds=
+            dictionary=
             max_len=2000
             ;;
         lineage_record)

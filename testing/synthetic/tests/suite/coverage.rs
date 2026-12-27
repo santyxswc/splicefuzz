@@ -22,7 +22,7 @@ use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{
     Budget, Calibration, CalibrationOutcome, CampaignConfig, CampaignError, Corpus as _, Coverage,
     CoverageFeedback, Ending, Event, Executor, Feedback, FindingKind, Origin, Ports,
-    PositionCounts, ProgressInterval, Reproducibility, StopReason, Summary, campaign,
+    PositionCounts, ProgressInterval, QueueWork, Reproducibility, StopReason, Summary, campaign,
 };
 use splicefuzz_mutators::Havoc;
 use splicefuzz_synthetic::{
@@ -131,7 +131,7 @@ fn coverage_solves_a_word_that_a_blind_campaign_does_not() {
     // More than four times what the slowest of these ten seeds needs, which is
     // 65 739 executions. A budget is a choice and not a guarantee: of 200 seeds
     // that were tried, half need less than 30 000 and the slowest 700 318. An
-    // entry that grew long is what makes a campaign slow: nothing trims it yet.
+    // entry that grew long is what makes a campaign slow: nothing trims it here.
     const BUDGET: u64 = 300_000;
     // Each campaign has a thread. What they do does not depend on it.
     let solve_all = |blind| {
@@ -260,6 +260,7 @@ fn the_beginning_is_in_order() {
         executions,
         findings: summary.findings.clone(),
         coverage: coverage(positions),
+        queue: QueueWork::default(),
         elapsed: Duration::ZERO,
     };
     assert_eq!(
@@ -727,8 +728,8 @@ fn with_feedback<B>(
     splicefuzz_synthetic::MemoryCorpus,
     splicefuzz_synthetic::MemoryFindings,
     B,
-    splicefuzz_engine::Uniform,
-    Havoc,
+    splicefuzz_engine::Configured,
+    splicefuzz_engine::Random<Havoc>,
     splicefuzz_synthetic::Recorder,
     ManualClock,
     StopFlag,
@@ -739,7 +740,7 @@ fn with_feedback<B>(
         findings: usual.findings,
         feedback,
         scheduler: usual.scheduler,
-        mutator: usual.mutator,
+        stages: usual.stages,
         events: usual.events,
         clock: usual.clock,
         stop: usual.stop,

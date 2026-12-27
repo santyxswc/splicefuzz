@@ -261,12 +261,14 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
                 findings,
                 slow,
                 coverage,
+                queue,
                 elapsed: _,
             } => Event::Progress {
                 executions,
                 findings,
                 slow,
                 coverage,
+                queue,
                 elapsed: Duration::ZERO,
             },
             Event::Finished(summary) => Event::Finished(Summary {
@@ -282,6 +284,8 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
             | Event::ReproducibilityLost { .. }
             | Event::EntryAdded { .. }
             | Event::Calibrated(_)
+            | Event::EntryTrimmed(_)
+            | Event::CycleStarted { .. }
             | Event::FindingRecorded { .. } => event,
         })
         .collect()

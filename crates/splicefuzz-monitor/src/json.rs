@@ -19,8 +19,8 @@ use serde::Serialize;
 use splicefuzz_core::coverage::{Buckets, Novelty};
 use splicefuzz_core::{Escaped, Signal, Verdict};
 use splicefuzz_engine::{
-    Budget, Coverage as Reached, FindingCounts, FindingKind, ProgressInterval, Reproducibility,
-    StopReason,
+    Budget, CampaignConfig, Coverage as Reached, FindingCounts, FindingKind, ProgressInterval,
+    QueueWork, Reproducibility, Schedule, StopReason,
 };
 use splicefuzz_os::probe::signal_name;
 
@@ -194,6 +194,72 @@ impl From<Reached> for Coverage {
             positions: coverage.positions,
             unstable: coverage.unstable,
             stability_permille: coverage.stability(),
+        }
+    }
+}
+
+/// @brief How a campaign with coverage has gone through its queue so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Queue {
+    /// @brief The cycle, from 1. It is 0 with the schedule `uniform`, which has
+    /// none.
+    pub cycle: u64,
+    /// @brief Entries that are the cheapest one for some position.
+    pub favored: usize,
+    /// @brief Executions that trimming took.
+    pub trim_executions: u64,
+    /// @brief Entries that trimming made shorter.
+    pub trimmed_entries: u64,
+    /// @brief Bytes that it removed from them.
+    pub trimmed_bytes: u64,
+}
+
+impl From<QueueWork> for Queue {
+    /// @brief Describes what the engine says.
+    ///
+    /// @param queue The numbers of the engine.
+    ///
+    /// @return Its serialized form.
+    fn from(queue: QueueWork) -> Self {
+        Self {
+            cycle: queue.cycle,
+            favored: queue.favored,
+            trim_executions: queue.trimmed.executions,
+            trimmed_entries: queue.trimmed.entries,
+            trimmed_bytes: queue.trimmed.bytes,
+        }
+    }
+}
+
+/// @brief Which entry is mutated next, and what is done to it when it enters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Scheduling {
+    /// @brief `explore`, `fast` or `uniform`.
+    pub schedule: &'static str,
+    /// @brief Whether the cheapest entry of each position comes first. Always
+    /// `false` with `uniform`.
+    pub favored: bool,
+    /// @brief `time` or `work`: what an entry costs. With `time` the choices depend
+    /// on the clock. Left out with `uniform`, which does not ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<&'static str>,
+    /// @brief Most executions to make an entry shorter. `null` without trimming.
+    pub trim_executions: Option<u32>,
+}
+
+impl From<&CampaignConfig> for Scheduling {
+    /// @brief Takes what decides it.
+    ///
+    /// @param config The configuration.
+    ///
+    /// @return Its serialized form.
+    fn from(config: &CampaignConfig) -> Self {
+        let cycles = config.schedule != Schedule::Uniform;
+        Self {
+            schedule: config.schedule.name(),
+            favored: cycles && config.favored,
+            cost: cycles.then(|| config.cost.name()),
+            trim_executions: config.trim.map(Into::into),
         }
     }
 }

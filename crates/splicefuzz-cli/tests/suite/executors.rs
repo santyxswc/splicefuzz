@@ -93,7 +93,7 @@ fn the_target_decides_and_the_choice_is_told_everywhere() {
         ("planted-harness", "--blind --executor forkexec", "forkexec"),
     ] {
         let place = Place::new("executor-choice", &SEEDS);
-        let options = format!("--seed 3 --budget 2x --iterations 70 {given}");
+        let options = format!("--seed 3 --budget 2x --deterministic --iterations 70 {given}");
         let output = run(&place, &options, &[program]);
         let text = stdout(&output, 0);
         let errors = String::from_utf8(output.stderr).unwrap();
@@ -103,7 +103,14 @@ fn the_target_decides_and_the_choice_is_told_everywhere() {
         assert!(line.ends_with(&format!(", {chosen} executor")), "{line}");
         assert!(text.contains(&format!("\nexecutor   {chosen}, ")), "{text}");
         let more = if persistent { " --iterations 70" } else { "" };
-        let line = format!("\nrepeat     --seed 3 --budget 2x --executor {chosen}{more}\n");
+        let schedule = if given.contains("--blind") {
+            ""
+        } else {
+            " --schedule explore"
+        };
+        let line = format!(
+            "\nrepeat     --seed 3 --budget 2x --deterministic{schedule} --executor {chosen}{more}\n"
+        );
         assert!(text.contains(&line), "{text}");
         let logged = event(&place, "executor_chosen").unwrap();
         assert_eq!(logged["executor"], chosen);
@@ -180,6 +187,19 @@ fn every_executor_gives_the_same_campaign() {
         ("magic-bytes", "--budget 1500x --max-len 48", 0, &ALIVE[..1]),
         ("planted-coverage", "--budget 600x", 1, &ALIVE[..1]),
         ("planted-harness", "--budget 1500x --max-len 48", 1, &ALIVE),
+        // The schedules and the trimming ask no clock and no process either.
+        (
+            "planted-harness",
+            "--budget 1500x --max-len 48 --schedule fast --no-favored",
+            1,
+            &ALIVE,
+        ),
+        (
+            "planted-harness",
+            "--budget 1500x --max-len 48 --schedule uniform --no-trim",
+            1,
+            &ALIVE,
+        ),
     ] {
         let campaign = |executor: &str, round: u32| {
             let place = Place::new(&format!("same-{program}-{executor}-{round}"), &SEEDS);

@@ -15,5 +15,6 @@ mod generate;
 mod lineage;
 mod mutation;
 mod rng;
+mod stable;
 mod untrusted;
 mod verdict;
