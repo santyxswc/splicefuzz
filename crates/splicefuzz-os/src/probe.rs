@@ -22,6 +22,8 @@ use rustix::io::Errno;
 use rustix::process::{PidfdFlags, Resource};
 use splicefuzz_core::Signal;
 
+use crate::spawn::Limits;
+
 mod cgroup;
 mod namespaces;
 
@@ -73,6 +75,18 @@ fn parse_core_pattern(bytes: &[u8]) -> CorePattern {
 #[must_use]
 pub fn core_limit_is_zero() -> bool {
     rustix::process::getrlimit(Resource::Core).maximum == Some(0)
+}
+
+/// @brief Reads the limits that no process without privileges can raise.
+///
+/// @return The hard limits of this process for what [`Limits`] has. `None` where
+/// there is none.
+#[must_use]
+pub fn hard_limits() -> Limits {
+    Limits {
+        file_size: rustix::process::getrlimit(Resource::Fsize).maximum,
+        address_space: rustix::process::getrlimit(Resource::As).maximum,
+    }
 }
 
 /// @brief Reads the release of the kernel, such as `6.12.3-1-generic`.

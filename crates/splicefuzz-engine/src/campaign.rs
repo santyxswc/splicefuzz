@@ -19,6 +19,7 @@ use core::mem;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 
+use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::{Classified, LengthMismatch, Novelty, Positions, Raw, Trace};
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_core::mutation::MutationOp;
@@ -73,7 +74,7 @@ pub type PortsError<X, C, F> =
 ///
 /// First every seed is run, in the order of the entries. One that crashes or
 /// times out is a finding, derived from its entry by no operations, and is not
-/// mutated. Then, until the budget is spent or a stop is requested, the
+/// mutated. One that is slow or goes over a limit is not mutated either. Then, until the budget is spent or a stop is requested, the
 /// scheduler chooses an entry, and the stages make inputs from it, on each of which
 /// the target is run. A crash or a timeout is a finding.
 ///
@@ -110,6 +111,10 @@ pub type PortsError<X, C, F> =
 /// treated as the new process says. An input that is only slow is counted, and it
 /// is no finding and no entry. See [`Standing`].
 ///
+/// **What goes over a limit** of the fuzzer, such as the size of a file, is counted in
+/// [`Summary::limited`]. It is no finding, because the target did not fail, and no
+/// entry, because what is made from it would do the same.
+///
 /// **What repeats.** The random decisions come from [`Streams`]: the scheduler
 /// has the stream `selection` and the stages have `mutation`. The clock is read
 /// for the times in the events, and it decides something only if the budget or
@@ -129,8 +134,8 @@ pub type PortsError<X, C, F> =
 /// @retval `Err(CampaignError::NoSeeds)` The corpus is empty. Nothing was run and
 /// no event was emitted.
 ///
-/// @retval `Err(CampaignError::NoUsableSeed)` Every seed was run and is a
-/// finding.
+/// @retval `Err(CampaignError::NoUsableSeed)` Every seed was run, and none
+/// completed in time.
 ///
 /// @retval `Err(CampaignError::Executor)` An execution did not take place.
 ///
@@ -186,6 +191,7 @@ where
         policy: FindingPolicy::new(config.max_findings_per_kind),
         executions: 0,
         slow: 0,
+        limited: 0,
         slowest: None,
         reproducibility: Reproducibility::Kept,
         last_progress: Duration::ZERO,
@@ -214,6 +220,7 @@ where
         executions: run.executions,
         findings: run.policy.counts(),
         slow: run.slow,
+        limited: run.limited,
         stop,
         reproducibility: run.reproducibility,
         coverage: run.coverage(),
@@ -236,6 +243,8 @@ struct Run<'a, X, C, F, B, S, G, V, K, T> {
     executions: u64,
     /// @brief Those that did not end at the deadline, and did later.
     slow: u64,
+    /// @brief Those in which the target went over a limit.
+    limited: u64,
     /// @brief The longest run that completed. It is only looked at after the seeds.
     slowest: Option<Duration>,
     /// @brief Whether there was a timeout.
@@ -302,6 +311,9 @@ enum Looked {
     Completed,
     /// @brief It completed, but not at the deadline. Its input is forgotten.
     Slow,
+    /// @brief It ended at a limit of the fuzzer, wherever it was then. Its input is
+    /// forgotten: what comes from it would use as much.
+    Limited,
     /// @brief It is a finding, which was dealt with.
     Finding(FindingKind),
 }
@@ -638,7 +650,8 @@ where
         // How long it took decides nothing but the deadline and the cost of an
         // entry, and only if the configuration says so.
         self.took = ended.elapsed;
-        if ended.standing != Standing::Slow && !ended.verdict.is_finding() {
+        let completed = matches!(ended.verdict, Verdict::Completed { .. });
+        if ended.standing != Standing::Slow && completed {
             self.slowest = self.slowest.max(Some(ended.elapsed));
         }
         Ok(ended)
@@ -679,11 +692,16 @@ where
         if let Standing::NotReproduced { signal } = standing {
             self.finding(FindingKind::NotReproduced { signal }, origin)?;
         }
+        let limited = matches!(verdict, Verdict::LimitReached { .. });
+        if limited {
+            self.limited = self.limited.saturating_add(1);
+        }
         match kind {
             Some(kind) => {
                 self.finding(kind, origin)?;
                 Ok(Looked::Finding(kind))
             }
+            None if limited => Ok(Looked::Limited),
             None if slow => Ok(Looked::Slow),
             None => Ok(Looked::Completed),
         }
@@ -808,6 +826,7 @@ where
             executions: self.executions,
             findings: self.policy.counts(),
             slow: self.slow,
+            limited: self.limited,
             coverage: self.coverage(),
             queue: self.queue_work(),
             elapsed,

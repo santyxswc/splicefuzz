@@ -12,7 +12,7 @@
 use std::error::Error as _;
 
 use splicefuzz_core::rng::Rng;
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{
     Minimized, Oracle, SameEdges, SameSignature, TminConfig, TminEnd, TminError, tmin,
 };
@@ -176,6 +176,12 @@ fn an_input_that_shows_nothing_or_not_always_the_same_is_refused() {
     // A report without a crash is no signature either.
     assert_eq!(refuse(b"~").0, TminError::Nothing { verdict: completed });
 
+    // A limit of the fuzzer is no crash.
+    let over = Verdict::LimitReached {
+        resource: Resource::FileSize,
+    };
+    assert_eq!(refuse(b"^").0, TminError::Nothing { verdict: over });
+
     let (error, runs) = refuse(b"%");
     let expected = TminError::Unstable {
         first,
@@ -192,7 +198,7 @@ fn an_input_that_shows_nothing_or_not_always_the_same_is_refused() {
     assert_eq!(error, TminError::Executor(std::fmt::Error));
     assert!(error.source().is_some());
 
-    for input in [&b"$"[..], b"?", b""] {
+    for input in [&b"$"[..], b"?", b"^", b""] {
         let mut target = Scripted::default();
         let error = tmin(&mut target, input, &SameEdges, TminConfig::default()).unwrap_err();
         assert!(matches!(error, TminError::Nothing { .. }), "{input:?}");
@@ -205,6 +211,17 @@ fn an_input_that_shows_nothing_or_not_always_the_same_is_refused() {
     };
     let error = tmin(&mut target, b"%", &SameEdges, TminConfig::default()).unwrap_err();
     assert!(matches!(error, TminError::Unstable { run: 2, .. }));
+}
+
+#[test]
+fn an_input_over_a_limit_is_never_a_smaller_one() {
+    // Without its first byte the crash is gone, and what is left goes over the limit.
+    let result = smaller(b"!^");
+    assert_eq!((result.bytes.as_slice(), result.accepted), (&b"!^"[..], 0));
+    let mut target = Scripted::default();
+    let oracle = SameSignature::default();
+    tmin(&mut target, b"!^", &oracle, TminConfig::default()).unwrap();
+    assert!(target.inputs.contains(&b"^".to_vec()));
 }
 
 #[test]

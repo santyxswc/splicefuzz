@@ -17,6 +17,7 @@ use splicefuzz_monitor::json::Ending;
 
 use super::{Kept, TminReport};
 use crate::TminEnd;
+use crate::limits::InPlace;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -49,6 +50,8 @@ struct Document<'a> {
     budget: u64,
     /// @brief Whether nothing more can be removed or replaced alone.
     fixed_point: bool,
+    /// @brief How much the target could use.
+    limits: InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Sentences for a person.
@@ -126,6 +129,7 @@ impl Serialize for TminReport {
             others: result.others,
             budget: self.budget,
             fixed_point: result.end == TminEnd::FixedPoint,
+            limits: (&self.limits).into(),
             cleanup_complete: self.cleanup_complete,
             warnings: self.warnings(),
         }

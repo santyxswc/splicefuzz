@@ -25,7 +25,7 @@ use std::time::Duration;
 use splicefuzz_exec::{CoreDumps, SpawnError};
 use splicefuzz_os::file::find_program;
 use splicefuzz_os::memfd::CappedCapture;
-use splicefuzz_os::spawn::{Exit, Launch, Supervisor};
+use splicefuzz_os::spawn::{Exit, Launch, Limits, Supervisor};
 
 use super::{Check, Status};
 use crate::cc::COVERAGE;
@@ -106,6 +106,7 @@ fn ask(program: &Path, arguments: &[&str], deadline: Duration) -> Result<Vec<u8>
             stderr: complaints.writer()?,
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
         })
         .map_err(Silence::Start)?;
     let ended = running.wait(deadline);

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use splicefuzz_e2e::program;
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::shared::SharedRegion;
-use splicefuzz_os::spawn::{CoreDumps, Launch, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Launch, Limits, Supervisor};
 use splicefuzz_proto::decode_greeting;
 use splicefuzz_proto::layout::{MAP_HEADER_LEN, MAP_VARIABLE, map_len};
 
@@ -67,6 +67,7 @@ fn run(
         stderr: CappedCapture::new(4096)?.writer()?,
         inherit,
         core_dumps: CoreDumps::Suppress,
+        limits: Limits::default(),
     })?;
     running.wait(Duration::from_secs(60))?;
     Ok(())

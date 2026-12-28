@@ -176,6 +176,8 @@ enum Body {
         findings: Vec<Findings>,
         /// @brief Inputs that needed more than the deadline, and ended.
         slow: u64,
+        /// @brief Inputs with which the target went over a limit.
+        limited: u64,
         /// @brief What was reached. Left out without coverage.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Coverage>,
@@ -193,6 +195,8 @@ enum Body {
         findings: Vec<Findings>,
         /// @brief Inputs that needed more than the deadline, and ended.
         slow: u64,
+        /// @brief Inputs with which the target went over a limit.
+        limited: u64,
         /// @brief Why it ended.
         stop: &'static str,
         /// @brief The execution from which on it may not repeat.
@@ -234,6 +238,7 @@ impl From<&Calibration> for Body {
             CalibrationOutcome::Unstable => ("unstable", None),
             CalibrationOutcome::Finding(kind) => ("finding", Some(kind.into())),
             CalibrationOutcome::Slow => ("slow", None),
+            CalibrationOutcome::Limited => ("limited", None),
             CalibrationOutcome::Unfinished => ("unfinished", None),
         };
         Self::EntryCalibrated {
@@ -277,6 +282,7 @@ impl From<&Summary> for Body {
             executions: summary.executions,
             findings: json::findings(&summary.findings, summary.coverage.is_some()),
             slow: summary.slow,
+            limited: summary.limited,
             coverage: summary.coverage.map(Into::into),
             queue: summary.coverage.map(|_| summary.queue.into()),
             stop: json::stop(summary.stop),
@@ -377,6 +383,7 @@ impl From<&Event> for Body {
                 executions,
                 findings,
                 slow,
+                limited,
                 coverage,
                 queue,
                 elapsed,
@@ -384,6 +391,7 @@ impl From<&Event> for Body {
                 executions: *executions,
                 findings: json::findings(findings, coverage.is_some()),
                 slow: *slow,
+                limited: *limited,
                 coverage: coverage.map(Into::into),
                 queue: coverage.map(|_| (*queue).into()),
                 elapsed_us: microseconds(*elapsed),

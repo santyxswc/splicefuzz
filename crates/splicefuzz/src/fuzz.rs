@@ -24,17 +24,19 @@ use splicefuzz_engine::{
     campaign,
 };
 use splicefuzz_exec::{
-    Candidate, Confirming, CoreDumps, CoverageMode, ExecError, ForkExec, Forkserver, Launched,
-    Persistent, Retrying, SanitizerPolicy, SessionError, SessionSettings, Settings, SpawnError,
-    Tally, TargetCommand, TargetGuards,
+    Candidate, Confirming, CoreDumps, CoverageMode, ExecError, ForkExec, Forkserver, GreetingError,
+    Launched, Persistent, ResourceLimits, Retrying, SanitizerPolicy, SessionError, SessionSettings,
+    Settings, SpawnError, Tally, TargetCommand, TargetGuards,
 };
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_mutators::{HavocConfig, stages};
+use splicefuzz_os::probe::{self, CorePattern};
 use splicefuzz_os::{file, random};
 use splicefuzz_store::{
     Campaign, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
 };
 
+use crate::limits::LimitOptions;
 use crate::{Error, target};
 
 mod parameters;
@@ -67,6 +69,11 @@ const PROGRESS_TIME: Duration = Duration::from_secs(1);
 /// @brief How long an execution may take, if nobody chose it, until the seeds were
 /// run. In a deterministic campaign it stays.
 const FIRST_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// @brief The warning about crashes that start a program of the host.
+const CORES: &str = "the kernel starts a program for each crash of the target, and it cannot be \
+                     stopped here, because the hard limit of this process on core dumps is 0. \
+                     Start splicefuzz with a hard limit that is not 0";
 
 /// @brief Inputs that one process runs by default, if it runs many: 1000.
 pub const ITERATIONS: NonZeroU32 = NonZeroU32::new(1000).unwrap();
@@ -181,6 +188,8 @@ pub struct FuzzOptions {
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
     pub capture_capacity: u64,
+    /// @brief How much it may use. [`LimitOptions::default`] by default.
+    pub limits: LimitOptions,
 }
 
 impl FuzzOptions {
@@ -224,6 +233,7 @@ impl FuzzOptions {
             dictionaries: Vec::new(),
             mutations: engine.mutations,
             capture_capacity: 1 << 20,
+            limits: LimitOptions::default(),
         }
     }
 
@@ -316,6 +326,39 @@ impl FuzzOptions {
         Ok((Dictionary::new(tokens), above_level))
     }
 
+    /// @brief Reads the seeds.
+    ///
+    /// @return At least one seed, and the entries that are not used.
+    ///
+    /// @retval `Err(Error::Seeds(_))` The directory cannot be read.
+    ///
+    /// @retval `Err(Error::NoSeeds { .. })` It has no file that can be used.
+    fn load_seeds(&self) -> Result<Seeds, Error> {
+        let limits = SeedLimits {
+            max_input_len: self.max_len,
+            ..SeedLimits::default()
+        };
+        let found = load_seeds(&self.seeds, &limits)?;
+        if found.seeds.is_empty() {
+            return Err(Error::NoSeeds {
+                path: self.seeds.clone(),
+                skipped: found.skipped,
+            });
+        }
+        Ok(found)
+    }
+
+    /// @brief Gives the limits of the output directory.
+    ///
+    /// @return The limits.
+    fn store_limits(&self) -> StoreLimits {
+        StoreLimits {
+            max_input_len: self.max_len,
+            max_diagnostics_len: usize::try_from(self.capture_capacity).unwrap_or(usize::MAX),
+            ..StoreLimits::default()
+        }
+    }
+
     /// @brief Gives the deadline of the first execution.
     ///
     /// @return The given one, or 1 second.
@@ -355,10 +398,16 @@ impl FuzzOptions {
     ///
     /// @param command The target.
     ///
+    /// @param limits How much it may use.
+    ///
     /// @return The executor.
     ///
     /// @retval `Err(_)` The errors of [`fuzz`] about the target.
-    fn fork_exec(&self, command: &TargetCommand) -> Result<ForkExec, Error> {
+    fn fork_exec(
+        &self,
+        command: &TargetCommand,
+        limits: ResourceLimits,
+    ) -> Result<ForkExec, Error> {
         let settings = Settings {
             timeout: self.first_timeout(),
             capture_capacity: self.capture_capacity,
@@ -368,6 +417,7 @@ impl FuzzOptions {
             // Names cost another process for each crash. `repro` gives them.
             sanitizers: SanitizerPolicy::default(),
             coverage: self.coverage,
+            limits,
         };
         Ok(ForkExec::new(command.clone(), settings)?)
     }
@@ -377,8 +427,10 @@ impl FuzzOptions {
     ///
     /// @param has_log Whether the target is asked what it compares.
     ///
+    /// @param limits How much it may use.
+    ///
     /// @return The settings.
-    fn session(&self, has_log: bool) -> SessionSettings {
+    fn session(&self, has_log: bool, limits: ResourceLimits) -> SessionSettings {
         let default = SessionSettings::default();
         SessionSettings {
             startup: default.startup.max(self.first_timeout()),
@@ -388,6 +440,7 @@ impl FuzzOptions {
             core_dumps: CoreDumps::Suppress,
             sanitizers: SanitizerPolicy::default(),
             has_log,
+            limits,
         }
     }
 
@@ -398,7 +451,7 @@ impl FuzzOptions {
     ///
     /// @param guards What it said about its guards. `None` in a blind campaign.
     ///
-    /// @param has_log Whether it is asked what it compares.
+    /// @param session The settings, if it stays alive.
     ///
     /// @return The executor.
     ///
@@ -409,12 +462,12 @@ impl FuzzOptions {
         &self,
         command: &TargetCommand,
         guards: Option<TargetGuards>,
-        has_log: bool,
+        session: SessionSettings,
     ) -> Result<ExecutorKind, Error> {
         let Some(guards) = guards.filter(|_| self.executor != Some(ExecutorKind::ForkExec)) else {
             return Ok(ExecutorKind::ForkExec);
         };
-        let greeted = Launched::start(command, guards.guards, self.session(has_log))
+        let greeted = Launched::start(command, guards.guards, session)
             .and_then(Launched::greet)
             .map_err(|source| Error::Forkserver {
                 program: command.program.clone(),
@@ -462,7 +515,7 @@ impl FuzzOptions {
 ///
 /// @retval `Err(Error::TargetNotFound(_))` The program is not in `PATH`.
 ///
-/// @retval `Err(Error::Execution(_))` The variables are not valid, or the
+/// @retval `Err(Error::Execution(_))` The variables or the limits are not valid, or the
 /// program cannot be executed. With [`ExecError::Greeting`], it is not
 /// instrumented or its coverage cannot be read. Nothing was written.
 ///
@@ -494,7 +547,7 @@ impl FuzzOptions {
 ///
 /// @retval `Err(Error::NoSeeds { .. })` It has no file that can be used.
 ///
-/// @retval `Err(Error::NoUsableSeed { .. })` Every seed is a finding.
+/// @retval `Err(Error::NoUsableSeed { .. })` The target completed in time with no seed.
 ///
 /// @retval `Err(Error::Output(_))` The output directory was refused or cannot be
 /// written.
@@ -558,35 +611,26 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let config = options.config(seed)?;
     let (words, words_above_level) = options.words()?;
     let command = options.command()?;
-    let clean = options.fork_exec(&command)?;
+    let limits = options.limits.resolve(&command.program);
+    let clean = options.fork_exec(&command, limits)?;
     let config = known(config, &words, clean.guards());
-    let executor = options.choose(&command, clean.guards(), config.compares())?;
-    let limits = SeedLimits {
-        max_input_len: options.max_len,
-        ..SeedLimits::default()
-    };
-    let Seeds { seeds, skipped } = load_seeds(&options.seeds, &limits)?;
-    if seeds.is_empty() {
-        return Err(Error::NoSeeds {
-            path: options.seeds,
-            skipped,
-        });
-    }
-
+    let session = options.session(config.compares(), limits);
+    let executor = options.choose(&command, clean.guards(), session.clone())?;
+    let Seeds { seeds, skipped } = options.load_seeds()?;
     let seeds_used = seeds.len();
     let havoc = HavocConfig {
         max_len: options.max_len,
         blocks: options.mutations.blocks,
         ..HavocConfig::default()
     };
-    let limits = StoreLimits {
-        max_input_len: options.max_len,
-        max_diagnostics_len: usize::try_from(options.capture_capacity).unwrap_or(usize::MAX),
-        ..StoreLimits::default()
-    };
-    let parameters = parameters::describe(&options, &config, &havoc, &words, executor);
-    let store = Campaign::create_with_parameters(&options.output, seeds, limits, &parameters)
-        .map_err(Error::Output)?;
+    let parameters = parameters::describe(&options, &config, &havoc, &words, executor, &limits);
+    let store = Campaign::create_with_parameters(
+        &options.output,
+        seeds,
+        options.store_limits(),
+        &parameters,
+    )
+    .map_err(Error::Output)?;
     let iterations = options.iterations_of(executor);
     let log = Log {
         lines: JsonLines::new(store.create_log().map_err(Error::Output)?),
@@ -595,9 +639,18 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         iterations,
     };
     watcher.chosen(executor);
+    if hands_over_cores(
+        probe::core_pattern().ok().as_ref(),
+        probe::core_limit_is_zero(),
+    ) {
+        watcher.warned(CORES);
+    }
 
+    let program = command.program.clone();
     let around = Around {
         options: &options,
+        program: program.clone(),
+        limits,
         config,
         havoc,
         words,
@@ -609,10 +662,8 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     };
     let guards = around.clean.guards().map_or(0, |known| known.guards);
     let timeout = options.first_timeout();
-    let session = options.session(config.compares());
-    let program = command.program.clone();
     let done = match executor {
-        ExecutorKind::ForkExec => around.run(options.fork_exec(&command)?),
+        ExecutorKind::ForkExec => around.run(options.fork_exec(&command, limits)?),
         ExecutorKind::Forkserver => around.run(Retrying::new(Forkserver::new(
             command, guards, timeout, session,
         ))),
@@ -646,8 +697,21 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         skipped: done.log.skipped,
         incomplete_sweeps: tally.incomplete_sweeps,
         cleanup_complete: !tally.left_behind,
+        limits,
+        no_room: done.no_room,
         log_error: done.log.lines.finish().err(),
     })
+}
+
+/// @brief Tells whether each crash of a campaign starts a program of the host.
+///
+/// @param pattern What the kernel does with a core dump, if it is known.
+///
+/// @param limit_is_zero Whether the hard limit of this process is zero.
+///
+/// @return Whether the kernel gives the dumps to a program and nobody here can stop it.
+const fn hands_over_cores(pattern: Option<&CorePattern>, limit_is_zero: bool) -> bool {
+    limit_is_zero && matches!(pattern, Some(CorePattern::Pipe(_)))
 }
 
 /// @brief Completes a configuration with what only the files and the target say.
@@ -693,6 +757,10 @@ fn save_words(store: &Campaign, words: &[CarriedBytes]) -> Result<(), StoreError
 struct Around<'a, T, V> {
     /// @brief What to fuzz.
     options: &'a FuzzOptions,
+    /// @brief The program.
+    program: PathBuf,
+    /// @brief How much it may use.
+    limits: ResourceLimits,
     /// @brief The configuration of the engine.
     config: CampaignConfig,
     /// @brief The one of the mutator.
@@ -725,6 +793,8 @@ struct Done {
     tally: Tally,
     /// @brief The log.
     log: Log<File>,
+    /// @brief The limit under which a sanitizer could not start.
+    no_room: Option<u64>,
 }
 
 impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
@@ -762,12 +832,20 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             words: stage.learned().len(),
             error: save_words(&ports.findings, stage.learned()).err(),
         });
-        let summary = ended.map_err(|error| match error {
-            CampaignError::NoUsableSeed { seeds } => Error::NoUsableSeed {
+        // Without coverage nobody asked the target before whether it can start.
+        let no_room = self.limits.hides_sanitizer(ports.executor.diagnostics());
+        let summary = ended.map_err(|error| match (error, no_room) {
+            (CampaignError::NoUsableSeed { .. }, Some(limit)) => {
+                Error::Execution(ExecError::Greeting {
+                    program: self.program,
+                    source: GreetingError::NoAddressSpace(limit),
+                })
+            }
+            (CampaignError::NoUsableSeed { seeds }, None) => Error::NoUsableSeed {
                 seeds,
                 output: self.options.output.clone(),
             },
-            error => Error::Campaign(Box::new(error)),
+            (error, _) => Error::Campaign(Box::new(error)),
         })?;
         let mut executor = ports.executor;
         executor.stop();
@@ -778,6 +856,22 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             comparisons,
             tally: executor.into_tally(),
             log: ports.events.0,
+            no_room,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_program_that_cannot_be_stopped_gets_the_cores() {
+        let pipe = CorePattern::Pipe("/bin/collect".into());
+        let file = CorePattern::File("core".into());
+        assert!(hands_over_cores(Some(&pipe), true));
+        assert!(!hands_over_cores(Some(&pipe), false));
+        assert!(!hands_over_cores(Some(&file), true));
+        assert!(!hands_over_cores(None, true));
     }
 }

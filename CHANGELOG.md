@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Every command that runs a target limits what it can use.** `--file-size-limit` is for each file that it writes, and `--memory-limit` for its memory: the address space, or each single allocation if the target has AddressSanitizer, MemorySanitizer, ThreadSanitizer or HWAddressSanitizer. `none` turns one off. [`docs/cli.md`](docs/cli.md#limits) says what they do not limit.
+- **A verdict for a target that goes over the limit on the size of a file.** It is no finding. `fuzz` counts these inputs in the line `over limit` and in `limited`, and warns if they are more than half. `cmin` and `triage` list them.
+- `--oom-is-bug`: an allocation that a sanitizer refuses ends the target with a report. By default `malloc` gives a null pointer, as before.
+- The output says which limits were in place: the line `limits` of `fuzz`, `repro` and `triage`, the object `limits` in the JSON of every command that runs a target except `triage`, and four lines in `splicefuzz/parameters`.
+- `fuzz` warns once at its start if the kernel gives core dumps to a program and splicefuzz cannot stop it, because its own hard limit is 0. `doctor` now says what to do about it, and has two more checks, `file_size_limit` and `memory_limit`.
+
+### Changed
+
+- **The limits are on by default: 1 GiB for a file and 2 GiB for memory.** A target that needs more has to be given `--file-size-limit` or `--memory-limit`. **A script or another program that starts one with AddressSanitizer needs `--memory-limit none`**, because its own file does not show the sanitizer. The messages say so.
+- **`repro` and `showmap` have a new exit code, 5**, for a target that ended at a limit.
+- `--env ASAN_OPTIONS=max_allocation_size_mb=...` is refused if it is not what `--memory-limit` says. A target with MemorySanitizer, ThreadSanitizer or HWAddressSanitizer gets `allocator_may_return_null` and `max_allocation_size_mb` in the variable of that sanitizer.
+- `fuzz` and `tmin` say in other words that no seed is left and that there is nothing to keep, because a limit is one more reason.
+- In the libraries: `Verdict` has the variant `LimitReached`, with a `Resource`. `Launch`, `Settings`, `SessionSettings`, the options and the reports have fields for the limits, and `Summary` and the event `Progress` have `limited`. `CalibrationOutcome`, `ExecError` and `GreetingError` have new variants. `Watcher` has the function `warned`, which does nothing by default.
+
+### Security
+
+- A target cannot write a file of any size any more, or without a sanitizer reserve any amount of memory. **With a sanitizer, many small allocations still have no limit**, and nothing limits the number of files or of processes. The target is still not confined ([threat model](docs/threat-model.md#what-the-limits-leave-open)).
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

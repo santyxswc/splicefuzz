@@ -155,9 +155,10 @@ where
             self.report_progress();
             trimmed = match calibration.outcome {
                 CalibrationOutcome::Stable | CalibrationOutcome::Unstable => self.trim(limit),
-                // It crashes or is late now and then, or there is no time left.
+                // It crashes, is late or uses too much now and then, or there is no time left.
                 CalibrationOutcome::Finding(_)
                 | CalibrationOutcome::Slow
+                | CalibrationOutcome::Limited
                 | CalibrationOutcome::Unfinished => Ok((None, *stop)),
             };
         }
@@ -330,7 +331,7 @@ where
         Ok(match self.look(execution, self.derived())? {
             Looked::Finding(FindingKind::TimedOut) | Looked::Slow => Attempt::Late,
             // A process died with it, even if another one did not.
-            Looked::Finding(_) => Attempt::Different,
+            Looked::Finding(_) | Looked::Limited => Attempt::Different,
             Looked::Completed if execution.standing != Standing::Firm => Attempt::Different,
             Looked::Completed => {
                 let same = self

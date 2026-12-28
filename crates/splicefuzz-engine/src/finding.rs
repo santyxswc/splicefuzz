@@ -58,7 +58,7 @@ impl FindingKind {
     #[must_use]
     pub const fn of(verdict: Verdict) -> Option<Self> {
         match verdict {
-            Verdict::Completed { .. } => None,
+            Verdict::Completed { .. } | Verdict::LimitReached { .. } => None,
             Verdict::Crashed { signal } => Some(Self::Crashed { signal }),
             Verdict::TimedOut => Some(Self::TimedOut),
         }

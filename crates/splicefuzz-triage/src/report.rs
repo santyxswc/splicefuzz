@@ -364,7 +364,7 @@ impl TriageReport {
         self.not_reproduced.push(NotReproduced {
             name: Text::new(name, self.limits.max_name_len),
             verdict: diagnosis.verdict,
-            contradictory: matches!(diagnosis.verdict, Verdict::Completed { .. })
+            contradictory: !diagnosis.verdict.is_finding()
                 && diagnosis.report != ReportOutcome::None,
         });
         Ok(Added::NotReproduced)

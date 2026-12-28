@@ -44,8 +44,9 @@ use thiserror::Error;
 use crate::comparison_log::LogRegion;
 use crate::coverage::{CoverageMap, TargetGuards};
 use crate::fork_exec::{
-    ExecError, SanitizerPolicy, Step, TargetCommand, descriptor, during, environment,
+    ExecError, SanitizerPolicy, Step, TargetCommand, check_capture, descriptor, during, environment,
 };
+use crate::limits::ResourceLimits;
 
 /// @brief Inputs of one persistent child between two searches for processes that
 /// it left. There is another search whenever a child ends.
@@ -75,12 +76,14 @@ pub struct SessionSettings {
     /// built with it, as [`TargetGuards::has_log`] says. It records nothing before
     /// it is asked to.
     pub has_log: bool,
+    /// @brief How much it may use. Each child inherits it, and has it for itself.
+    pub limits: ResourceLimits,
 }
 
 impl Default for SessionSettings {
     /// @brief Gives ten seconds to start, 1 MiB for an input and for the standard
     /// error, an empty environment, no core dumps, the options of the sanitizers,
-    /// and no comparison log.
+    /// no comparison log, and no limits.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -92,6 +95,7 @@ impl Default for SessionSettings {
             core_dumps: CoreDumps::default(),
             sanitizers: SanitizerPolicy::default(),
             has_log: false,
+            limits: ResourceLimits::default(),
         }
     }
 }
@@ -678,8 +682,8 @@ impl Launched {
     ///
     /// @return The target, which has not answered.
     ///
-    /// @retval `Err(SessionError::Start(_))` The environment is wrong, or the
-    /// program cannot be started.
+    /// @retval `Err(SessionError::Start(_))` The environment or a limit is wrong, or
+    /// the program cannot be started.
     ///
     /// @retval `Err(SessionError::System { .. })` There are no descriptors or no
     /// memory left, or the capacity for inputs is zero.
@@ -692,7 +696,8 @@ impl Launched {
         guards: u32,
         settings: SessionSettings,
     ) -> Result<Self, SessionError> {
-        let env = environment(settings.env, &settings.sanitizers)?;
+        check_capture(&settings.limits, settings.capture_capacity)?;
+        let env = environment(settings.env, &settings.sanitizers, &settings.limits)?;
         let supervisor = Supervisor::install().map_err(during(Step::Supervise))?;
         let channel = Channel::new().map_err(failed(Step::Talk))?;
         let known = TargetGuards {
@@ -749,6 +754,7 @@ impl Launched {
                 stderr: writer.try_clone().map_err(failed(Step::Capture))?,
                 inherit,
                 core_dumps: settings.core_dumps,
+                limits: settings.limits.of_process(),
             })
             .map_err(|source| ExecError::Start {
                 program: command.program.clone(),

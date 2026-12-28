@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use splicefuzz_core::coverage::{Buckets, Novelty};
-use splicefuzz_core::{Escaped, Signal, Verdict};
+use splicefuzz_core::{Escaped, Resource, Signal, Verdict};
 use splicefuzz_engine::{
     Budget, CampaignConfig, Coverage as Reached, FindingCounts, FindingKind, ProgressInterval,
     QueueWork, Reproducibility, Schedule, StopReason,
@@ -69,6 +69,11 @@ pub enum Ending {
     },
     /// @brief It was killed at the deadline.
     TimedOut,
+    /// @brief It went over a limit of the fuzzer, and the kernel ended it.
+    LimitReached {
+        /// @brief What the limit was about.
+        resource: &'static str,
+    },
     /// @brief A signal ended a process of the target, and a new process did not
     /// die with the same input.
     NotReproduced {
@@ -104,6 +109,11 @@ impl From<Verdict> for Ending {
             Verdict::Completed { exit_code } => Self::Completed { exit_code },
             Verdict::Crashed { signal } => Self::crashed(signal),
             Verdict::TimedOut => Self::TimedOut,
+            Verdict::LimitReached { resource } => Self::LimitReached {
+                resource: match resource {
+                    Resource::FileSize => "file_size",
+                },
+            },
         }
     }
 }

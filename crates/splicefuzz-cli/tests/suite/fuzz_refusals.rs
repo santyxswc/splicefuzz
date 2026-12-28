@@ -71,7 +71,9 @@ fn seeds_that_are_all_findings_are_refused_and_saved() {
     let place = Place::new("bad-seeds", &[("a", b"\xff"), ("b", b"\x80")]);
     let line = complaint(&place.run("--budget 10x --quiet", "planted-signal"), 2);
     assert!(
-        line.contains("no seed is left to mutate: all 2 made the target crash or time out"),
+        line.contains(
+            "no seed is left to mutate: all 2 made the target crash, time out or go over a limit"
+        ),
         "{line}"
     );
     assert_eq!(place.saved().len(), 4);
@@ -211,7 +213,8 @@ fn a_directory_that_cannot_be_written_is_a_failure_of_the_system() {
 
 #[test]
 fn a_log_that_cannot_be_written_does_not_end_the_campaign() {
-    // No file may have more than 1 MiB. Only the log needs more: it names all
+    // No file may have more than 1025 KiB, which is a little more than what is
+    // kept of the standard error. Only the log needs more: it names all
     // the seeds that are not used, with five bytes for each one of a name.
     let place = Place::new("fuzz-log-full", &SEEDS);
     for number in 0..900 {
@@ -220,7 +223,7 @@ fn a_log_that_cannot_be_written_does_not_end_the_campaign() {
         fs::create_dir(place.seeds.join(OsStr::from_bytes(&name))).unwrap();
     }
     let mut command = Command::new("/bin/bash");
-    command.args(["-c", "trap '' XFSZ; ulimit -f 1024; exec \"$0\" \"$@\""]);
+    command.args(["-c", "trap '' XFSZ; ulimit -f 1025; exec \"$0\" \"$@\""]);
     command.arg(binary());
     let options = "--seed 1 --budget 100x --quiet";
     command.args(place.fuzz(options).get_args());
@@ -233,7 +236,7 @@ fn a_log_that_cannot_be_written_does_not_end_the_campaign() {
         "{errors}"
     );
     let log = fs::read(place.out.join("events.jsonl")).unwrap();
-    assert_eq!(log.len(), 1 << 20);
+    assert_eq!(log.len(), 1025 << 10);
     // The findings are saved all the same.
     assert!(place.saved().len() > SEEDS.len());
     assert!(

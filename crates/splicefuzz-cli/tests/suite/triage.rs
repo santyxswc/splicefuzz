@@ -168,7 +168,8 @@ impl Planted {
         Self { bugs, found }
     }
 
-    /// @brief The target.
+    /// @brief The target. Its first file does not show that the others have a sanitizer, so
+    /// there can be no limit on the memory.
     ///
     /// @return The words after `--`.
     fn target(&self) -> Vec<PathBuf> {
@@ -208,7 +209,7 @@ impl Planted {
 #[test]
 fn every_planted_bug_has_one_group_of_its_own_in_the_three_forms() {
     let planted = Planted::new("triage-planted");
-    let output = planted.triage("");
+    let output = planted.triage("--memory-limit none");
     let text = stdout(&output, 1);
     assert_eq!(
         output.stderr,
@@ -277,7 +278,7 @@ fn every_planted_bug_has_one_group_of_its_own_in_the_three_forms() {
 #[test]
 fn the_package_of_each_group_reproduces_with_the_command_that_it_names() {
     let planted = Planted::new("triage-packages");
-    stdout(&planted.triage(""), 1);
+    stdout(&planted.triage("--memory-limit none"), 1);
     let object = planted.found.json();
     let directory = Path::new(env!("CARGO_BIN_EXE_splicefuzz"))
         .parent()
@@ -306,7 +307,9 @@ fn the_package_of_each_group_reproduces_with_the_command_that_it_names() {
         let mut lines = page.lines().filter_map(|line| line.strip_prefix("    "));
         let command = lines.next().unwrap();
         assert_eq!(lines.next(), None);
-        assert!(command.starts_with("splicefuzz repro --timeout 120000ms --no-core input -- /"));
+        assert!(command.starts_with(
+            "splicefuzz repro --timeout 120000ms --no-core --memory-limit none input -- /"
+        ));
         let mut path = std::ffi::OsString::from(directory);
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap());
@@ -342,7 +345,7 @@ fn the_other_forms_go_to_the_standard_output() {
 #[test]
 fn the_policy_is_an_option_and_is_recorded() {
     let planted = Planted::new("triage-policy");
-    let output = planted.triage("--signature-frames 0 --signature-by line");
+    let output = planted.triage("--signature-frames 0 --signature-by line --memory-limit none");
     let text = stdout(&output, 1);
     assert!(text.contains("\nsignature  0-lines\n"), "{text}");
     let object = planted.found.json();

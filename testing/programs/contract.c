@@ -18,6 +18,7 @@
  *          T           The same, ignoring SIGTERM
  *          W...        Write the rest of the input and exit with 0
  *          R...        Write the rest of the input and call abort
+ *          F           Write to a file until a write fails, or 4 MiB, and exit with 0
  *          M...        Try to change the input and exit with 0
  *          D<how><end> Leave a child, plain (p) or in its own session (s), write
  *                      "ready", and exit with 0 (e), abort (c) or hang (h)
@@ -37,6 +38,7 @@
  * @copyright Apache-2.0
  */
 
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
@@ -46,7 +48,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-enum { UNKNOWN = 97, TOO_LONG = 96, NO_INPUT = 95, NO_CHILD = 94 };
+enum { UNKNOWN = 97, TOO_LONG = 96, NO_INPUT = 95, NO_CHILD = 94, NO_FILE = 93 };
 
 /* The battery counts on this size to know how much of a long text is kept. */
 enum { BLOCK = 4096 };
@@ -182,6 +184,21 @@ static int descend(unsigned char how, unsigned char end) {
 }
 
 /**
+ * @brief Writes to a file in memory until a write fails, or 4 MiB.
+ * @return The exit code.
+ */
+static int fill(void) {
+    int file = memfd_create("contract", MFD_CLOEXEC);
+    if (file < 0) {
+        return NO_FILE;
+    }
+    for (int blocks = 0; blocks < 1024 && write(file, input, BLOCK) > 0; blocks++) {
+    }
+    close(file);
+    return 0;
+}
+
+/**
  * @brief Does what the input says.
  * @param[in] length Length of the input.
  * @param[in] path   Path of its file.
@@ -216,6 +233,8 @@ static int behave(size_t length, const char *path) {
     case 'R':
         report(input + 1, length - 1);
         abort();
+    case 'F':
+        return length == 1 ? fill() : UNKNOWN;
     case 'M':
         tamper(path);
         return 0;

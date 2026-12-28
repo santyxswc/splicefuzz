@@ -21,7 +21,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - `fuzz` also takes dictionaries (`-x`), and joins the start of one input with the end of another when its queue gives nothing new. Each mechanism has a switch, and [`docs/ablation.md`](docs/ablation.md) has what each one is worth, also where it is worth nothing that could be measured.
 - `splicefuzz cmin` copies to a new directory a few files of a corpus that together reach exactly what all of them do.
 - `splicefuzz lineage` rebuilds a saved input from the seed it comes from, and shows each operation.
-- `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer it left.
+- `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal, timeout or a limit) and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer it left.
 - `splicefuzz triage` runs the crashes and the hangs of a campaign again and puts the ones that are probably the same bug in one group. It writes a report in Markdown, JSON and SARIF, and for each group a directory with an input and the command that runs it again. A group is a guess, and [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) says where it fails.
 - `splicefuzz tmin` makes one input smaller while it shows the same bug, or while it reaches the same edges.
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
@@ -29,7 +29,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 What it does not do yet: `fuzz` does not group or minimize the crashes by itself, `triage` and `tmin` do it afterwards. It only gets through a comparison if the program compares the bytes of the input as they are. A value that is changed first, such as a number in decimal, or a change that needs a new checksum, still stops it ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy)).
 
-**The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
+**The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It has limits on the memory it takes and on the size of each file it writes, and [they leave gaps](docs/cli.md#limits). It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
 
 ### Requirements
 
@@ -65,6 +65,7 @@ coverage   4 entries, 5 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 14, 4 favored
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 9 --budget 10000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -111,6 +112,7 @@ verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
+limits     1GiB for a file, 2GiB of address space
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -144,6 +146,7 @@ ended      the budget is spent
 ran        10000 executions in 6.4 s (1539 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 9 --budget 10000x --deterministic --executor forkexec
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -183,6 +186,7 @@ queue      explore, in cycle 39, 1 favored
 dictionary 8 words
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 25 inputs run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore -x targets/roadblocks/whole-word.dict --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/whole-word
@@ -208,6 +212,7 @@ coverage   1 entry, 2 of 6 positions seen, 100.0% stable
 queue      explore, in cycle 38, 1 favored
 compared   1 entry: 2 inputs from comparisons, 2 words learned
 executor   forkserver, with a deadline of 1000 ms, and 139 inputs run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --cmp --auto-dictionary --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -234,6 +239,7 @@ coverage   1 entry, 2 of 6 positions seen, 100.0% stable
 queue      explore, in cycle 39, 1 favored
 compared   nothing: neither --cmp nor --auto-dictionary was given
 executor   forkserver, with a deadline of 1000 ms
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -261,6 +267,7 @@ coverage   27 entries, 8 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 4, 4 favored
 compared   nothing: the target was built without --cmp
 executor   persistent, with a deadline of 1000 ms, and 1696 inputs run again in a new process
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 repeat     --seed 1 --budget 20000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
 target     /work/target/echo-records
@@ -278,6 +285,7 @@ verdict    crashed with SIGABRT (signal 6)
 elapsed    26.6 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     AddressSanitizer: heap-buffer-overflow
 access     read of 101 bytes at 0x7c1df69e005b
 stack
@@ -300,6 +308,7 @@ signature  3-functions
 names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     target/triage
 ```
 

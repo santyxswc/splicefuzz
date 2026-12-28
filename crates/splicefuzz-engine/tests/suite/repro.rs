@@ -13,7 +13,7 @@ use std::fmt;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor, ReportOutcome, repro};
 use splicefuzz_triage::{ErrorKind, HeaderPart, LimitKind, Limits, ParseError, UbsanKind};
 
@@ -85,11 +85,17 @@ impl Executor for Fake {
 type Expected = fn(&ReportOutcome) -> bool;
 
 #[test]
-fn only_a_completed_target_with_a_report_is_contradictory() {
+fn only_a_target_that_did_not_fail_and_has_a_report_is_contradictory() {
     let signal = Signal::new(6).unwrap();
     let verdicts = [
         (Verdict::Completed { exit_code: 0 }, true),
         (Verdict::Completed { exit_code: 1 }, true),
+        (
+            Verdict::LimitReached {
+                resource: Resource::FileSize,
+            },
+            true,
+        ),
         (Verdict::Crashed { signal }, false),
         (Verdict::TimedOut, false),
     ];
@@ -114,7 +120,7 @@ fn only_a_completed_target_with_a_report_is_contradictory() {
             *report == ReportOutcome::Malformed(ParseError::MalformedHeader { part })
         }),
     ];
-    for (verdict, completed) in verdicts {
+    for (verdict, no_failure) in verdicts {
         for (diagnostics, present, expected) in reports {
             let mut target = Fake::new(Some(verdict), diagnostics);
             let result = repro(&mut target, b"input", &Limits::default()).unwrap();
@@ -123,10 +129,10 @@ fn only_a_completed_target_with_a_report_is_contradictory() {
             assert_eq!(result.elapsed, ELAPSED);
             assert_eq!(result.diagnostics, diagnostics);
             assert!(expected(&result.report), "{:?}", result.report);
-            assert_eq!(result.cause().is_none(), completed);
+            assert_eq!(result.cause().is_none(), no_failure);
             assert_eq!(
                 result.is_contradictory(),
-                completed && present,
+                no_failure && present,
                 "{verdict:?}, {:?}",
                 result.report
             );

@@ -47,7 +47,7 @@ mod untrusted;
 mod verdict;
 
 pub use untrusted::Escaped;
-pub use verdict::{Signal, Verdict};
+pub use verdict::{Resource, Signal, Verdict};
 
 /// @brief Compiles the examples of the README with the other examples.
 #[cfg(doctest)]

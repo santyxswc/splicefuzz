@@ -1,13 +1,13 @@
 /*
  * @file sanitizer_options.rs
- * @brief Builds the options of AddressSanitizer and UndefinedBehaviorSanitizer.
+ * @brief Builds the options of the sanitizers.
  * @author Santiago Caicedo
  * @date 2026-12-25
  * @since 0.1.0
  * @copyright Apache-2.0
  */
 
-//! @brief Builds the options of AddressSanitizer and UndefinedBehaviorSanitizer.
+//! @brief Builds the options of the sanitizers.
 //!
 //! By default a program that AddressSanitizer stops exits with the code 1, like
 //! any program that rejects its input, and one with undefined behavior prints a
@@ -31,8 +31,18 @@ pub const ASAN_OPTIONS: &str = "ASAN_OPTIONS";
 /// @brief The variable that UndefinedBehaviorSanitizer reads.
 pub const UBSAN_OPTIONS: &str = "UBSAN_OPTIONS";
 
-/// @brief Options that AddressSanitizer needs, besides those about symbols.
-const ASAN: [(&str, &str); 4] = [
+/// @brief The variable that MemorySanitizer reads.
+pub const MSAN_OPTIONS: &str = "MSAN_OPTIONS";
+
+/// @brief The variable that ThreadSanitizer reads.
+pub const TSAN_OPTIONS: &str = "TSAN_OPTIONS";
+
+/// @brief The variable that HWAddressSanitizer reads.
+pub const HWASAN_OPTIONS: &str = "HWASAN_OPTIONS";
+
+/// @brief Options that AddressSanitizer needs, besides those about symbols and
+/// about its allocator.
+const ASAN: [(&str, &str); 3] = [
     // SIGABRT instead of the exit code 1.
     ("abort_on_error", "1"),
     // The parser reads the last report of a capture. It is the one that matters
@@ -40,8 +50,6 @@ const ASAN: [(&str, &str); 4] = [
     ("halt_on_error", "1"),
     // A leak is not a memory error, and the search for them needs ptrace.
     ("detect_leaks", "0"),
-    // An enormous allocation fails as it would without the sanitizer.
-    ("allocator_may_return_null", "1"),
 ];
 
 /// @brief Options that UndefinedBehaviorSanitizer needs, besides those about
@@ -75,6 +83,45 @@ pub enum Symbolize {
     Off,
     /// @brief This program, which the target starts when it writes a report.
     External(PathBuf),
+}
+
+/// @brief What the allocator of a sanitizer does with an allocation that it cannot
+/// make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allocator {
+    /// @brief The largest single allocation in MiB. `None` for the limit of the
+    /// sanitizer itself. Zero means the same to it.
+    pub maximum_mb: Option<u32>,
+    /// @brief Whether `malloc` then returns a null pointer, as it would without the
+    /// sanitizer. If not, there is a report and the program ends.
+    pub may_return_null: bool,
+}
+
+impl Default for Allocator {
+    /// @brief Gives no limit, and a null pointer.
+    ///
+    /// @return The options.
+    fn default() -> Self {
+        Self {
+            maximum_mb: None,
+            may_return_null: true,
+        }
+    }
+}
+
+impl Allocator {
+    /// @brief Gives the options that say so. The sanitizers with an allocator share
+    /// them.
+    ///
+    /// @return Name and value of each one.
+    fn options(self) -> Vec<(&'static str, Vec<u8>)> {
+        let null = if self.may_return_null { "1" } else { "0" };
+        let mut options = vec![("allocator_may_return_null", null.into())];
+        if let Some(maximum) = self.maximum_mb {
+            options.push(("max_allocation_size_mb", maximum.to_string().into()));
+        }
+        options
+    }
 }
 
 /// @brief Why the options cannot be built.
@@ -118,6 +165,8 @@ pub enum OptionsError {
 ///
 /// @param symbolize Who turns addresses into names.
 ///
+/// @param allocator What happens to an allocation that is too large.
+///
 /// @return The options of the user and then the required ones.
 ///
 /// @retval `Err(OptionsError::Conflict { .. })` The user contradicts a required
@@ -131,19 +180,51 @@ pub enum OptionsError {
 /// @example
 ///
 /// ```
-/// use splicefuzz_exec::sanitizer_options::{Symbolize, asan};
+/// use splicefuzz_exec::sanitizer_options::{Allocator, Symbolize, asan};
 ///
-/// let options = asan("quarantine_size_mb=16".as_ref(), &Symbolize::Off)?;
+/// let allocator = Allocator::default();
+/// let options = asan("quarantine_size_mb=16".as_ref(), &Symbolize::Off, allocator)?;
 /// assert_eq!(
 ///     options,
 ///     "quarantine_size_mb=16:abort_on_error=1:halt_on_error=1:detect_leaks=0:\
 ///      allocator_may_return_null=1:symbolize=0"
 /// );
-/// assert!(asan("detect_leaks=1".as_ref(), &Symbolize::Off).is_err());
+/// assert!(asan("detect_leaks=1".as_ref(), &Symbolize::Off, allocator).is_err());
 /// # Ok::<(), splicefuzz_exec::sanitizer_options::OptionsError>(())
 /// ```
-pub fn asan(user: &OsStr, symbolize: &Symbolize) -> Result<OsString, OptionsError> {
-    build(ASAN_OPTIONS, user, &ASAN, symbolize)
+pub fn asan(
+    user: &OsStr,
+    symbolize: &Symbolize,
+    allocator: Allocator,
+) -> Result<OsString, OptionsError> {
+    let mut wanted = fixed(&ASAN);
+    wanted.extend(allocator.options());
+    wanted.extend(symbols(symbolize));
+    build(ASAN_OPTIONS, user, wanted)
+}
+
+/// @brief Builds the value of the variable of another sanitizer with an allocator.
+/// Nothing but the allocator is decided.
+///
+/// @param variable The variable, such as [`MSAN_OPTIONS`].
+///
+/// @param user The options of the user, which can be empty.
+///
+/// @param allocator What happens to an allocation that is too large.
+///
+/// @return The options of the user and then the required ones.
+///
+/// @retval `Err(OptionsError::Conflict { .. })` The user contradicts a required
+/// option.
+///
+/// @retval `Err(OptionsError::Malformed { .. })` The sanitizer would not accept
+/// the text.
+pub fn allocation(
+    variable: &'static str,
+    user: &OsStr,
+    allocator: Allocator,
+) -> Result<OsString, OptionsError> {
+    build(variable, user, allocator.options())
 }
 
 /// @brief Builds the value of `UBSAN_OPTIONS`.
@@ -162,7 +243,39 @@ pub fn asan(user: &OsStr, symbolize: &Symbolize) -> Result<OsString, OptionsErro
 ///
 /// @retval `Err(OptionsError::SymbolizerPath)` The path cannot be written.
 pub fn ubsan(user: &OsStr, symbolize: &Symbolize) -> Result<OsString, OptionsError> {
-    build(UBSAN_OPTIONS, user, &UBSAN, symbolize)
+    let mut wanted = fixed(&UBSAN);
+    wanted.extend(symbols(symbolize));
+    build(UBSAN_OPTIONS, user, wanted)
+}
+
+/// @brief Copies options that never change.
+///
+/// @param options The options.
+///
+/// @return Name and value of each one.
+fn fixed(options: &[(&'static str, &str)]) -> Vec<(&'static str, Vec<u8>)> {
+    options
+        .iter()
+        .map(|(key, value)| (*key, value.as_bytes().to_vec()))
+        .collect()
+}
+
+/// @brief Gives the options about symbols.
+///
+/// @param symbolize Who turns addresses into names.
+///
+/// @return Name and value of each one.
+fn symbols(symbolize: &Symbolize) -> Vec<(&'static str, Vec<u8>)> {
+    match symbolize {
+        Symbolize::Off => vec![("symbolize", b"0".to_vec())],
+        Symbolize::External(path) => vec![
+            ("symbolize", b"1".to_vec()),
+            (
+                "external_symbolizer_path",
+                path.as_os_str().as_bytes().to_vec(),
+            ),
+        ],
+    }
 }
 
 /// @brief Joins the options of the user with the required ones.
@@ -171,9 +284,7 @@ pub fn ubsan(user: &OsStr, symbolize: &Symbolize) -> Result<OsString, OptionsErr
 ///
 /// @param user The options of the user.
 ///
-/// @param required The required options.
-///
-/// @param symbolize Who turns addresses into names.
+/// @param wanted The required options.
 ///
 /// @return The joined options.
 ///
@@ -181,21 +292,8 @@ pub fn ubsan(user: &OsStr, symbolize: &Symbolize) -> Result<OsString, OptionsErr
 fn build(
     variable: &'static str,
     user: &OsStr,
-    required: &[(&'static str, &str)],
-    symbolize: &Symbolize,
+    wanted: Vec<(&'static str, Vec<u8>)>,
 ) -> Result<OsString, OptionsError> {
-    let mut wanted: Vec<(&'static str, &[u8])> = required
-        .iter()
-        .map(|(key, value)| (*key, value.as_bytes()))
-        .collect();
-    match symbolize {
-        Symbolize::Off => wanted.push(("symbolize", b"0")),
-        Symbolize::External(path) => {
-            wanted.push(("symbolize", b"1"));
-            wanted.push(("external_symbolizer_path", path.as_os_str().as_bytes()));
-        }
-    }
-
     for (key, given) in parse(variable, user.as_bytes())? {
         let found = wanted.iter().find(|(name, _)| name.as_bytes() == key);
         if let Some((key, required)) = found
@@ -205,7 +303,7 @@ fn build(
                 variable,
                 key,
                 given: given.to_vec(),
-                required: required.to_vec(),
+                required: required.clone(),
             });
         }
     }
@@ -220,7 +318,7 @@ fn build(
         }
         text.extend_from_slice(key.as_bytes());
         text.push(b'=');
-        text.extend_from_slice(&quote(value)?);
+        text.extend_from_slice(&quote(&value)?);
     }
     Ok(OsString::from_vec(text))
 }

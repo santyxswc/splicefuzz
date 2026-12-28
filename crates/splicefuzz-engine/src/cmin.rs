@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use splicefuzz_core::coverage::{Buckets, Classified, Trace};
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 
 use crate::Executor;
 
@@ -61,6 +61,12 @@ pub enum Fate {
     /// @brief The target did not end in time in one of its runs. It is treated as a
     /// crash.
     TimedOut,
+    /// @brief The target went over a limit of the fuzzer in one of its runs. What it
+    /// reached ends there, so it is not kept and not counted either.
+    LimitReached {
+        /// @brief What the limit was about.
+        resource: Resource,
+    },
 }
 
 /// @brief The result of reducing a set of inputs.
@@ -192,6 +198,7 @@ const fn after(verdict: Verdict) -> Fate {
         Verdict::Completed { .. } => Fate::Covered,
         Verdict::Crashed { signal } => Fate::Crashed { signal },
         Verdict::TimedOut => Fate::TimedOut,
+        Verdict::LimitReached { resource } => Fate::LimitReached { resource },
     }
 }
 

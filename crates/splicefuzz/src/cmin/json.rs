@@ -19,6 +19,7 @@ use splicefuzz_monitor::json::{Ending, escaped};
 
 use super::CminReport;
 use crate::fuzz::report::Guards;
+use crate::limits::InPlace;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -53,6 +54,8 @@ struct Document {
     unstable: Vec<String>,
     /// @brief The entries that were not used.
     skipped: Vec<NotUsed>,
+    /// @brief How much the target could use.
+    limits: InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Sentences for a person.
@@ -114,6 +117,13 @@ impl Serialize for CminReport {
             name: name.to_string(),
             verdict: Verdict::TimedOut.into(),
         });
+        let limited = self.limited.iter().map(|(name, resource)| NotCompleted {
+            name: name.to_string(),
+            verdict: (Verdict::LimitReached {
+                resource: *resource,
+            })
+            .into(),
+        });
         Document {
             schema: SCHEMA,
             input: Folder {
@@ -144,7 +154,7 @@ impl Serialize for CminReport {
                     size: file.size,
                 })
                 .collect(),
-            not_completed: crashed.chain(timed_out).collect(),
+            not_completed: crashed.chain(timed_out).chain(limited).collect(),
             unstable: self.unstable.iter().map(ToString::to_string).collect(),
             skipped: self
                 .skipped
@@ -154,6 +164,7 @@ impl Serialize for CminReport {
                     reason: escaped(entry.reason.to_string().as_bytes()),
                 })
                 .collect(),
+            limits: (&self.limits).into(),
             cleanup_complete: self.cleanup_complete,
             warnings: self.warnings(),
         }

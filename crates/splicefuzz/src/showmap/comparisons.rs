@@ -19,9 +19,10 @@ use splicefuzz_triage::Text;
 
 use super::json::{Asked, Input};
 use super::{Prepared, ShowmapOptions, about_names, explained, prepare};
+use crate::limits::InPlace;
 use crate::repro::{self, Symbolizer};
 use crate::target::escaped_path;
-use crate::{Error, Escaped, Verdict};
+use crate::{Error, Escaped, ResourceLimits, Verdict, limits};
 
 /// @brief Name and version of the format.
 const SCHEMA: &str = "splicefuzz.comparisons/1";
@@ -62,6 +63,8 @@ pub struct ComparisonsReport {
     /// @brief Whether every process that the target left was ended. If not, some
     /// may still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl ComparisonsReport {
@@ -128,6 +131,7 @@ impl ComparisonsReport {
             ));
         }
         found.extend(about_names(&self.symbolizer, &self.modules, &self.unnamed));
+        found.extend(limits::about(&self.limits));
         if !self.cleanup_complete {
             found.push(repro::LEFT_BEHIND.to_owned());
         }
@@ -160,6 +164,7 @@ pub fn comparisons(options: ShowmapOptions) -> Result<ComparisonsReport, Error> 
         modules,
         symbolizer,
         mut lookup,
+        limits,
         ..
     } = prepare(options)?;
     if !executor.guards().is_some_and(|known| known.has_log) {
@@ -182,6 +187,7 @@ pub fn comparisons(options: ShowmapOptions) -> Result<ComparisonsReport, Error> 
         unnamed: explained(unnamed),
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+        limits,
     })
 }
 
@@ -198,6 +204,8 @@ struct Document {
     input: Input,
     /// @brief The program.
     target: String,
+    /// @brief How much the target could use.
+    limits: InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Who was asked for names.
@@ -352,6 +360,7 @@ impl Serialize for ComparisonsReport {
             finding: self.verdict.is_finding(),
             input: Input::new(&self.input, self.input_len),
             target: escaped_path(&self.target),
+            limits: (&self.limits).into(),
             cleanup_complete: self.cleanup_complete,
             symbolizer: (&self.symbolizer).into(),
             refused: match &self.log {

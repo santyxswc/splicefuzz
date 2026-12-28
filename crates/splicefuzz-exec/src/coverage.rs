@@ -17,7 +17,7 @@ use std::io;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_os::shared::SharedRegion;
 use splicefuzz_proto::layout::{MAP_FIELDS_LEN, MAP_HEADER_LEN, map_len};
 use splicefuzz_proto::{MapHeader, ProtoError, decode_greeting};
@@ -68,10 +68,32 @@ pub enum GreetingError {
         .0.number()
     )]
     Killed(Signal),
+    /// @brief A sanitizer in it could not reserve its memory under the limit of this
+    /// many bytes. The program has none of the names that would have told it.
+    #[error(
+        "it has a sanitizer, which cannot start with a limit of {} MiB on memory, and the file does \
+         not show it: use `--memory-limit none`",
+        .0.div_ceil(1 << 20)
+    )]
+    NoAddressSpace(u64),
+    /// @brief The kernel ended it because it used too much.
+    #[error("it went over {} before it could answer", described(*.0))]
+    LimitReached(Resource),
     /// @brief It answered, and the answer is refused: it has no guards, or too
     /// many, or another version of the layout, or it makes no sense.
     #[error(transparent)]
     Answer(ProtoError),
+}
+
+/// @brief Names a limit.
+///
+/// @param resource What it is about.
+///
+/// @return A few words.
+const fn described(resource: Resource) -> &'static str {
+    match resource {
+        Resource::FileSize => "the limit on the size of a file",
+    }
 }
 
 /// @brief What is known about the guards of a target.
@@ -258,6 +280,7 @@ pub(crate) fn judge(
         Verdict::Completed { exit_code } => exit_code,
         Verdict::Crashed { signal } => return Err(GreetingError::Killed(signal)),
         Verdict::TimedOut => return Err(GreetingError::TimedOut(timeout)),
+        Verdict::LimitReached { resource } => return Err(GreetingError::LimitReached(resource)),
     };
     let copy = copy_of(region);
     decode_greeting(&copy, maximum)

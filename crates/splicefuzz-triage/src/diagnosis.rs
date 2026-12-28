@@ -150,12 +150,14 @@ impl<'a> Cause<'a> {
     ///
     /// @param report The last report in what it wrote.
     ///
-    /// @return The cause. `None` if the target completed: there is nothing to explain,
-    /// also if there is a report, which then contradicts the verdict.
+    /// @return The cause. `None` if the target completed or reached a limit: there is
+    /// nothing to explain, also if there is a report, which then contradicts the
+    /// verdict.
     #[must_use]
     pub fn of(verdict: Verdict, report: &'a ReportOutcome) -> Option<Self> {
         let signal = match verdict {
-            Verdict::Completed { .. } => return None,
+            // The limit is of the fuzzer, so there is no error to explain either.
+            Verdict::Completed { .. } | Verdict::LimitReached { .. } => return None,
             Verdict::TimedOut => return Some(Self::Timeout),
             Verdict::Crashed { signal } => signal,
         };

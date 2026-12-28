@@ -74,6 +74,7 @@ The archive of a release has them.
 | 2 | The arguments, the input, the seeds or the output directory were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
 | 3 | The target is missing or cannot be executed. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that its coverage cannot be read |
 | 4 | The system failed, or a file or the output could not be written. For `repro`, also that the verdict cannot be trusted; for `triage`, that this is so and there is no group; for `lineage`, also that the output directory contradicts itself |
+| 5 | For `repro` and `showmap`: the target went over a limit of splicefuzz, such as `--file-size-limit`. It did not fail |
 
 `cc` and `c++` end with the code of the compiler.
 

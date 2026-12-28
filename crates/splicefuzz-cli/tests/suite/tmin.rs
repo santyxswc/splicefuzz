@@ -119,7 +119,12 @@ fn the_object_and_the_same_result_twice() {
         "schema": "splicefuzz.tmin/1",
         "input": { "path": reduction.input, "size": 33 },
         "output": { "path": reduction.small, "size": bytes.len() },
-        "target": program("bug-heap-write"),
+        "limits": {
+                "file_size": 1_073_741_824,
+                "memory": {"kind": "single_allocation", "bytes": 2_147_483_648_u64},
+                "oom_is_bug": false,
+            },
+            "target": program("bug-heap-write"),
         "verdict": { "kind": "crashed", "signal": 6, "signal_name": "SIGABRT" },
         "kept": {
             "what": "signature",

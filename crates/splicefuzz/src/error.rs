@@ -124,11 +124,11 @@ pub enum Error {
         /// @brief What is in it, and why it is not used.
         skipped: Vec<Skipped>,
     },
-    /// @brief Every seed made the target crash or needed more than the deadline, so
-    /// there is nothing to change. The ones that crash or hang were saved.
+    /// @brief Every seed made the target crash, needed more than the deadline or went
+    /// over a limit, so there is nothing to change. The ones that crash or hang were saved.
     #[error(
-        "no seed is left to mutate: all {seeds} made the target crash or time out, and the \
-         findings were saved in {}",
+        "no seed is left to mutate: all {seeds} made the target crash, time out or go over a \
+         limit, and the findings were saved in {}",
         Escaped::truncated(output.as_os_str().as_bytes(), SHOWN)
     )]
     NoUsableSeed {
@@ -199,11 +199,11 @@ pub enum Error {
     /// @brief A report could not be turned into JSON.
     #[error("cannot serialize the report")]
     Serialize(#[source] io::Error),
-    /// @brief The target completed with an input that was to be made smaller, and there
-    /// is no signature to keep.
+    /// @brief The target completed or went over a limit with an input that was to be made
+    /// smaller, and there is no signature to keep.
     #[error(
-        "the target completed with {}, so there is no signature to keep: to keep what it reaches, \
-         ask for --keep edges",
+        "the target did not fail with {}, so there is no signature to keep: to keep what it \
+         reaches, ask for --keep edges",
         Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
     )]
     NoSignature(PathBuf),
@@ -292,6 +292,7 @@ fn no_seeds(path: &Path, skipped: &[Skipped]) -> String {
 fn execution_class(error: &ExecError) -> ErrorClass {
     match error {
         ExecError::Options(_)
+        | ExecError::FileSizeLimit { .. }
         | ExecError::VariableName(_)
         | ExecError::ReservedVariable(_)
         | ExecError::Start {
@@ -481,6 +482,20 @@ mod tests {
         for (error, class) in cases {
             assert_eq!(error.class(), class, "{error:?}");
         }
+    }
+
+    #[test]
+    fn a_limit_that_is_too_low_is_an_argument_and_a_hidden_sanitizer_is_the_target() {
+        let low = Error::from(ExecError::FileSizeLimit {
+            limit: 1,
+            capacity: 1,
+        });
+        assert_eq!(low.class(), ErrorClass::Rejected);
+        let hidden = Error::from(ExecError::Greeting {
+            program: "/a".into(),
+            source: GreetingError::NoAddressSpace(1),
+        });
+        assert_eq!(hidden.class(), ErrorClass::Environment);
     }
 
     #[test]

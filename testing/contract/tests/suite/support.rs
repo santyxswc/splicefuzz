@@ -19,6 +19,7 @@ use splicefuzz_synthetic::{Injected, ManualClock, SyntheticTarget};
 pub const LIMITS: Limits = Limits {
     input: 1 << 20,
     diagnostics: 1 << 16,
+    file_size: Some(1 << 17),
 };
 
 /// @brief Why it skips the cases about processes.

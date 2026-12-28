@@ -12,7 +12,8 @@
 use std::num::NonZeroU32;
 
 use splicefuzz::{
-    BlockSizes, Budget, CampaignConfig, Cost, Mutations, Signal, Summary, TargetGuards, Trimmed,
+    BlockSizes, Budget, CampaignConfig, Cost, MemoryLimit, Mutations, ResourceLimits, Signal,
+    TargetGuards, Trimmed,
 };
 
 use super::*;
@@ -51,6 +52,7 @@ fn report() -> FuzzReport {
             executions: 2000,
             findings: findings(),
             slow: 0,
+            limited: 0,
             stop: StopReason::BudgetSpent,
             reproducibility: Reproducibility::Kept,
             coverage: None,
@@ -67,6 +69,12 @@ fn report() -> FuzzReport {
         skipped: Vec::new(),
         incomplete_sweeps: 0,
         cleanup_complete: true,
+        limits: ResourceLimits {
+            file_size: Some(1 << 30),
+            memory: MemoryLimit::AddressSpace(2 << 30),
+            ..ResourceLimits::default()
+        },
+        no_room: None,
         log_error: None,
     }
 }
@@ -83,6 +91,7 @@ fn a_campaign_takes_a_few_lines_and_starts_with_its_seed() {
          \x20 signal 40: 1 saved, 0 repeated, 0 over the limit\n\
          \x20 timeout: 1 saved, 0 repeated, 1 over the limit\n\
          executor   persistent, with a deadline of 120 ms, and 41 inputs run again in a new process\n\
+         limits     1GiB for a file, 2GiB of address space\n\
          repeat     --seed 7 --budget 2000x --deterministic --executor persistent --iterations 50\n\
          seeds      3 used, 0 skipped\n\
          target     /t\\x1b\n\
@@ -132,6 +141,7 @@ fn what_was_doubtful_is_told() {
              slow       {words} needed more than the deadline and ended, and {verb} not saved\n\
              executor   forkserver, with a deadline of 120 ms, and 1 input run again in a new \
              process\n\
+             limits     1GiB for a file, 2GiB of address space\n\
              repeat     --seed 7 --budget 2000x --deterministic --executor forkserver\n"
         );
         assert!(text.contains(&expected), "{text}");

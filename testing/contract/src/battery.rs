@@ -16,7 +16,8 @@ use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{ComparisonLog, Execution, Executor};
 
 use crate::table::{
-    BLOCK, exits, hangs, raises, reports, sums, tampers, writes_bytes, writes_nothing, writes_text,
+    BLOCK, exits, fills, hangs, raises, reports, sums, tampers, writes_bytes, writes_nothing,
+    writes_text,
 };
 use crate::{
     Breach, Broken, Case, Limits, Outcome, Point, Processes, Program, Report, Row, Subject, marked,
@@ -219,7 +220,10 @@ fn missing<S: Subject>(subject: &S) -> Result<(), Broken> {
 /// @retval `Err(_)` The first one with another verdict.
 fn mixed<S: Subject>(subject: &S) -> Result<(), Broken> {
     let mut executor = start(subject, MIXED)?;
-    let rows = [raises(11), sums(4096), hangs(), exits(1)];
+    let mut rows = vec![raises(11), sums(4096), hangs(), exits(1)];
+    if subject.limits().file_size.is_some() {
+        rows.push(fills());
+    }
     for row in rows.iter().cycle().take(REPETITIONS * rows.len()) {
         let execution = run(&mut executor, row)?;
         same_verdict(row, execution)?;
@@ -237,7 +241,10 @@ fn mixed<S: Subject>(subject: &S) -> Result<(), Broken> {
 /// @retval `Err(_)` The first execution with the verdict, the diagnostics or the
 /// trace of another.
 fn own<S: Subject>(subject: &S) -> Result<(), Broken> {
-    let rows = [exits(0), raises(11), writes_text(), exits(1), reports()];
+    let mut rows = vec![exits(0), raises(11), writes_text(), exits(1), reports()];
+    if subject.limits().file_size.is_some() {
+        rows.push(fills());
+    }
     let mut expected = Vec::new();
     for row in &rows {
         let mut trace = Trace::new();

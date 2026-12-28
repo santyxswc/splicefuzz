@@ -17,7 +17,7 @@ use splicefuzz_e2e::program;
 use splicefuzz_os::channel::{Channel, Received};
 use splicefuzz_os::memfd::CappedCapture;
 use splicefuzz_os::shared::InputRegion;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Running, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Running, Supervisor};
 use splicefuzz_proto::channel::{Command, Mode, Refusal, Report};
 use splicefuzz_proto::layout::{
     CONTROL_VARIABLE, INPUT_VARIABLE, MESSAGE_KIND_AT, MESSAGE_LEN, STATUS_VARIABLE,
@@ -69,6 +69,7 @@ impl Bare {
                 .map(|(_, end)| end)
                 .collect::<Vec<OwnedFd>>(),
             core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
         };
         let running = Supervisor::install().unwrap().spawn(launch).unwrap();
         let mut bare = Self {

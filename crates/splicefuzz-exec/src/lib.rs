@@ -19,12 +19,15 @@
 //!   new process before a crash or a timeout is believed.
 //! * [`sanitizer_options`] builds the options that make the sanitizers report
 //!   an error in a way that can be told from an ordinary exit.
+//! * [`ResourceLimits`] says how much the target may use, and [`Runtimes`] which
+//!   sanitizers it has, on which the limit on its memory depends.
 //! * [`LlvmSymbolizer`] asks another process for the names of addresses.
 
 mod comparison_log;
 mod confirm;
 mod coverage;
 mod fork_exec;
+mod limits;
 pub mod sanitizer_options;
 mod served;
 mod session;
@@ -35,6 +38,7 @@ pub use confirm::{
 };
 pub use coverage::{CoverageMode, GreetingError, TargetGuards};
 pub use fork_exec::{Arg, ExecError, ForkExec, SanitizerPolicy, Settings, Step, TargetCommand};
+pub use limits::{MemoryLimit, ResourceLimits, Runtimes};
 pub use served::{Forkserver, Persistent, REMEMBERED};
 pub use session::{
     Forking, Greeted, Launched, Outcome, Persisting, Run, SWEEP_INTERVAL, Session, SessionError,

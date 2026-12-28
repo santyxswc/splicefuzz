@@ -11,7 +11,7 @@
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::{Execution, Executor};
-use splicefuzz_exec::ForkExec;
+use splicefuzz_exec::{ForkExec, ResourceLimits};
 
 use crate::ExecError;
 
@@ -21,6 +21,13 @@ pub(crate) struct Watched {
     pub(crate) executor: ForkExec,
     /// @brief Whether some process could not be ended.
     pub(crate) left_behind: bool,
+    /// @brief How much the target may use.
+    pub(crate) limits: ResourceLimits,
+    /// @brief The limit on memory, if a sanitizer said in the first run that it could
+    /// not start under it.
+    pub(crate) no_room: Option<u64>,
+    /// @brief Whether there was a run.
+    ran: bool,
 }
 
 impl Watched {
@@ -28,11 +35,16 @@ impl Watched {
     ///
     /// @param executor The executor.
     ///
+    /// @param limits The limits that it was given.
+    ///
     /// @return It, with nothing left behind.
-    pub(crate) const fn new(executor: ForkExec) -> Self {
+    pub(crate) const fn new(executor: ForkExec, limits: ResourceLimits) -> Self {
         Self {
             executor,
             left_behind: false,
+            limits,
+            no_room: None,
+            ran: false,
         }
     }
 }
@@ -58,6 +70,10 @@ impl Executor for Watched {
         let result = self.executor.run(input, trace);
         let sweep = self.executor.last_sweep();
         self.left_behind |= sweep.is_some_and(|sweep| !sweep.complete);
+        if !self.ran {
+            self.ran = true;
+            self.no_room = self.limits.hides_sanitizer(self.executor.diagnostics());
+        }
         result
     }
 

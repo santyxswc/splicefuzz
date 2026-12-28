@@ -38,19 +38,19 @@ impl Reproduction {
     /// @brief Tells whether the verdict and the report contradict each other.
     ///
     /// With the options that the fuzzer sets, a process that a sanitizer stops
-    /// ends by a signal. If the target completed and there is a report,
-    /// even a malformed one, the options did not take effect, or the target
-    /// wrote the text itself.
+    /// ends by a signal of its own. If the target completed or went over a limit, and
+    /// there is a report, even a malformed one, the options did not take effect, or
+    /// the target wrote the text itself.
     ///
     /// @return Whether the verdict cannot be taken to mean that there is no bug.
     #[must_use]
     pub fn is_contradictory(&self) -> bool {
-        matches!(self.verdict, Verdict::Completed { .. }) && self.report != ReportOutcome::None
+        !self.verdict.is_finding() && self.report != ReportOutcome::None
     }
 
     /// @brief Says what ended the run.
     ///
-    /// @return The cause, or `None` if the target completed.
+    /// @return The cause, or `None` if the target completed or went over a limit.
     ///
     /// @see [`Cause::of`]
     #[must_use]

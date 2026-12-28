@@ -24,7 +24,7 @@ use std::{fmt, io, ptr};
 use rustix::io::FdFlags;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 
-use super::{CoreDumps, Launch};
+use super::{CoreDumps, Launch, Limits};
 
 /// @brief The only core size limit that stops a dump to a program.
 const NO_CORE_DUMP: Rlimit = Rlimit {
@@ -49,16 +49,22 @@ pub enum Protection {
     CoreDumps,
     /// @brief It has no descriptor other than the ones it was given.
     Descriptors,
+    /// @brief It can write no file that is larger than its limit.
+    FileSize,
+    /// @brief It can reserve no more memory than its limit.
+    AddressSpace,
 }
 
 impl Protection {
     /// @brief Every protection. The position plus one is its number in a
     /// report.
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 6] = [
         Self::ParentDeath,
         Self::NoNewPrivileges,
         Self::CoreDumps,
         Self::Descriptors,
+        Self::FileSize,
+        Self::AddressSpace,
     ];
 }
 
@@ -74,6 +80,8 @@ impl fmt::Display for Protection {
             Self::NoNewPrivileges => "no new privileges",
             Self::CoreDumps => "no core dumps",
             Self::Descriptors => "no inherited descriptors",
+            Self::FileSize => "the limit on the size of a file",
+            Self::AddressSpace => "the limit on memory",
         })
     }
 }
@@ -168,6 +176,9 @@ pub(super) struct Child {
     parent: Pid,
     /// @brief Limit of the core size, or `None` to keep the current one.
     core_limit: Option<Rlimit>,
+    /// @brief The limits that were asked for: the largest file and the most
+    /// memory.
+    limits: Limits,
     /// @brief Path of the program.
     program: CString,
     /// @brief The arguments, the name of the program included.
@@ -206,6 +217,7 @@ impl Child {
         Ok(Self {
             parent,
             core_limit: suppress.then_some(NO_CORE_DUMP),
+            limits: launch.limits,
             program,
             arguments: Strings::new(arguments),
             environment: Strings::new(environment),
@@ -252,6 +264,24 @@ impl Child {
         if let Some(limit) = self.core_limit {
             rustix::process::setrlimit(Resource::Core, limit)
                 .map_err(|error| failed(Protection::CoreDumps)(error.into()))?;
+        }
+        for (resource, maximum, protection) in [
+            (Resource::Fsize, self.limits.file_size, Protection::FileSize),
+            (
+                Resource::As,
+                self.limits.address_space,
+                Protection::AddressSpace,
+            ),
+        ] {
+            // The hard limit too, or the target could raise its own.
+            if maximum.is_some() {
+                let limit = Rlimit {
+                    current: maximum,
+                    maximum,
+                };
+                rustix::process::setrlimit(resource, limit)
+                    .map_err(|error| failed(protection)(error.into()))?;
+            }
         }
 
         // The descriptors that this program opens are closed by exec. The ones
@@ -340,6 +370,12 @@ mod tests {
         }
     }
 
+    /// @brief Limits that no test of this process reaches, because they stay.
+    const LIMITS: Limits = Limits {
+        file_size: Some(1 << 40),
+        address_space: Some(1 << 46),
+    };
+
     /// @brief Describes a launch whose program does not exist.
     fn launch() -> Launch {
         Launch {
@@ -351,6 +387,7 @@ mod tests {
             stderr: File::open("/dev/null").unwrap().into(),
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,
+            limits: LIMITS,
         }
     }
 
@@ -376,6 +413,18 @@ mod tests {
         );
         assert!(rustix::thread::no_new_privs().unwrap());
         assert_eq!(rustix::process::getrlimit(Resource::Core), NO_CORE_DUMP);
+        // Soft and hard, or the target could raise them.
+        for (resource, maximum) in [
+            (Resource::Fsize, LIMITS.file_size),
+            (Resource::As, LIMITS.address_space),
+        ] {
+            let current = maximum;
+            assert_eq!(
+                rustix::process::getrlimit(resource),
+                Rlimit { current, maximum }
+            );
+        }
+        assert_eq!(crate::probe::hard_limits(), LIMITS);
         let flags = |descriptor| rustix::io::fcntl_getfd(descriptor).unwrap();
         assert_eq!(flags(&inherit[0]), FdFlags::empty());
         assert_eq!(flags(&OwnedFd::from(stray)), FdFlags::CLOEXEC);

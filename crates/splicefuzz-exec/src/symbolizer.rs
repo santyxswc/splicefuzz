@@ -122,6 +122,7 @@ impl LlvmSymbolizer {
             stderr: complaints.writer()?,
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,
+            limits: splicefuzz_os::spawn::Limits::default(),
         };
         let start = Instant::now();
         let running = self

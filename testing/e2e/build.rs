@@ -36,7 +36,9 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 34] = [
+const PROGRAMS: [(&str, &str, &[&str]); 36] = [
+    ("resources", "resources", &[]),
+    ("resources-asan", "resources", ASAN),
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -80,7 +82,7 @@ const LIBRARY: &str = "libcoverage-library.so";
 /// @brief Programs that `splicefuzz cc` builds: name, source without extension,
 /// whether they have AddressSanitizer and UndefinedBehaviorSanitizer, and more
 /// arguments. The library comes first, because another one is linked with it.
-const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
+const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 26] = [
     (
         LIBRARY,
         "coverage-library",
@@ -102,6 +104,7 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
     ),
     ("coverage-late", "coverage-late", false, false, &[]),
     ("contract-coverage", "contract", false, false, &[]),
+    ("resources-coverage", "resources", false, false, &[]),
     (
         "contract-harness",
         "contract",
