@@ -46,9 +46,16 @@ on:
 
 permissions: {}
 
+# A publication waits for the one before it and is never stopped. Only one run
+# can wait in a group: a newer one takes its place. So the check of a pull
+# request has a group of its own, or it would cancel a publication that waits
+# for its turn. Two publications that wait still do that to each other: start
+# one, and the next one when it has ended.
 concurrency:
-  group: publish-crates
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && 'publish-crates'
+    || format('publish-crates-check-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 defaults:
   run:
