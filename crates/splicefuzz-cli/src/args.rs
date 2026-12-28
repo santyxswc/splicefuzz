@@ -20,6 +20,7 @@ use std::time::Duration;
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
+use splicefuzz::triage::{Precision, SignaturePolicy};
 use splicefuzz::{BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, Schedule};
 
 use crate::{exit, value};
@@ -86,6 +87,19 @@ pub enum Command {
         after_help = exit::HELP
     )]
     Cmin(CminArguments),
+    /// @brief `splicefuzz triage`.
+    #[command(
+        about = "Run the crashes and the hangs of a campaign again, and say which ones are \
+                 probably the same bug",
+        after_help = exit::HELP
+    )]
+    Triage(TriageArguments),
+    /// @brief `splicefuzz tmin`.
+    #[command(
+        about = "Make an input smaller while it shows the same bug, or reaches the same",
+        after_help = exit::HELP
+    )]
+    Tmin(TminArguments),
     /// @brief `splicefuzz doctor`.
     #[command(
         about = "Say what this host offers, and what splicefuzz does about it today",
@@ -745,6 +759,300 @@ pub struct CminArguments {
                 input; without it, the input is the standard input"
     )]
     pub target: Vec<OsString>,
+}
+
+/// @brief The arguments about how a signature is made.
+#[derive(Debug, Args)]
+pub struct SignatureArguments {
+    /// @brief Most frames of the stack.
+    #[arg(
+        id = "frames",
+        long = "signature-frames",
+        value_name = "N",
+        default_value = "3",
+        value_parser = clap::value_parser!(u8).range(0..=64),
+        help = "How many frames of the stack are part of a signature, from 0 to 64. With more, one \
+                bug has more signatures"
+    )]
+    pub frames: u8,
+    /// @brief What a frame is known by.
+    #[arg(
+        id = "precision",
+        long = "signature-by",
+        value_name = "WHAT",
+        value_enum,
+        default_value_t = By::Function,
+        help = "What a frame of a signature is known by"
+    )]
+    pub precision: By,
+}
+
+impl From<SignatureArguments> for SignaturePolicy {
+    /// @brief Gives the policy of the options.
+    ///
+    /// @param arguments The options.
+    ///
+    /// @return The policy.
+    fn from(arguments: SignatureArguments) -> Self {
+        Self {
+            frames: arguments.frames.into(),
+            precision: match arguments.precision {
+                By::Function => Precision::Function,
+                By::Line => Precision::Line,
+            },
+        }
+    }
+}
+
+/// @brief The values of `--signature-by`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum By {
+    /// @brief Its function.
+    #[value(help = "Its function. Two bugs of the same kind in one function are one")]
+    Function,
+    /// @brief Its function and its line.
+    #[value(help = "Its function and its line. One bug that is reached at two lines is two")]
+    Line,
+}
+
+/// @brief The arguments of `splicefuzz triage`.
+#[derive(Debug, Args)]
+pub struct TriageArguments {
+    /// @brief The output directory of the campaign.
+    #[arg(
+        value_name = "DIRECTORY",
+        help = "The output directory of a campaign. Nothing in it is changed"
+    )]
+    pub directory: PathBuf,
+    /// @brief The directory for the report.
+    #[arg(
+        long,
+        value_name = "REPORT",
+        help = "Write the report in all its forms to this directory, with an example of each \
+                group and how to run it. It must not exist, or be empty"
+    )]
+    pub report: Option<PathBuf>,
+    /// @brief The directory with the source code.
+    #[arg(
+        long,
+        value_name = "SOURCE",
+        help = "The directory with the source code, as the compiler saw it. The files in SARIF are \
+                relative to it, and one outside it has no place there"
+    )]
+    pub source_root: Option<PathBuf>,
+    /// @brief How the signatures are made.
+    #[command(flatten)]
+    pub signature: SignatureArguments,
+    /// @brief Most inputs.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value = "10000",
+        value_parser = value::count,
+        help = "Look at no more inputs than this: first the crashes and then the hangs, the \
+                smallest ones first. The others are counted"
+    )]
+    pub max_findings: NonZeroUsize,
+    /// @brief Most groups.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value = "1000",
+        value_parser = value::count,
+        help = "Make no more groups than this. A finding that would need another one is listed"
+    )]
+    pub max_groups: NonZeroUsize,
+    /// @brief How long the target may run.
+    #[arg(
+        long,
+        value_name = "TIME",
+        default_value = "5s",
+        value_parser = value::duration,
+        help = "How long the target may run with one input: 5s, 250ms, or a number of seconds"
+    )]
+    pub timeout: Duration,
+    /// @brief How long it may run with a hang.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = value::duration,
+        help = "The same for the inputs that did not end in time. By default it is the other \
+                deadline, and it cannot be shorter"
+    )]
+    pub hang_timeout: Option<Duration>,
+    /// @brief Largest input.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "1MiB",
+        value_parser = value::length,
+        help = "Do not run a larger input: 64KiB, 1MiB, or a number of bytes, up to 256MiB"
+    )]
+    pub max_len: u32,
+    /// @brief Variables of the target.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        value_parser = OsStringValueParser::new().try_map(value::variable),
+        help = "Set a variable of the target. It gets no other, apart from the options of the \
+                sanitizers. Can be repeated"
+    )]
+    pub env: Vec<(OsString, OsString)>,
+    /// @brief Whether addresses stay without names.
+    #[arg(
+        long,
+        help = "Do not look for llvm-symbolizer: it is faster, and the signatures are made of \
+                addresses, which change with each build"
+    )]
+    pub no_symbolize: bool,
+    /// @brief Whether core dumps are suppressed.
+    #[arg(
+        long,
+        help = "Suppress the core dumps of the target. By default your own limits apply"
+    )]
+    pub no_core: bool,
+    /// @brief How to write the result.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = ReportFormat::Text,
+        help = "Format of the output"
+    )]
+    pub format: ReportFormat,
+    /// @brief The target and its arguments.
+    #[arg(
+        last = true,
+        required = true,
+        value_name = "TARGET",
+        help = "The program and its arguments. The argument @@ is replaced with the path of the \
+                input; without it, the input is the standard input"
+    )]
+    pub target: Vec<OsString>,
+}
+
+/// @brief Formats of the report of a triage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ReportFormat {
+    /// @brief A short text for people.
+    #[value(help = "A line for each group, for people")]
+    Text,
+    /// @brief A page in Markdown.
+    #[value(help = "The whole report, in Markdown")]
+    Md,
+    /// @brief One JSON object.
+    #[value(help = "One JSON object for programs")]
+    Json,
+    /// @brief A log of SARIF.
+    #[value(help = "A log in SARIF 2.1.0, for code scanning")]
+    Sarif,
+}
+
+/// @brief The arguments of `splicefuzz tmin`.
+#[derive(Debug, Args)]
+pub struct TminArguments {
+    /// @brief The file with the input.
+    #[arg(
+        value_name = "INPUT",
+        help = "File with the input. It must be a regular file and not a link"
+    )]
+    pub input: PathBuf,
+    /// @brief The file for the result.
+    #[arg(
+        short = 'o',
+        long,
+        value_name = "MINIMAL",
+        help = "Write the smaller input to this file, which must not exist"
+    )]
+    pub output: PathBuf,
+    /// @brief What is kept.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "WHAT",
+        default_value_t = ToKeep::Signature,
+        help = "What the smaller input has in common with the first one"
+    )]
+    pub keep: ToKeep,
+    /// @brief Most smaller inputs that are run.
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Run at most so many smaller inputs. It can be 0. By default 10000, or 200 if the \
+                input makes the target hang, because each one can take the whole deadline"
+    )]
+    pub budget: Option<u64>,
+    /// @brief How the signatures are made.
+    #[command(flatten)]
+    pub signature: SignatureArguments,
+    /// @brief Most guards of the target.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = MAX_EDGES,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "With --keep edges, refuse a target with more edges than this"
+    )]
+    pub max_edges: u32,
+    /// @brief How long the target may run.
+    #[arg(
+        long,
+        value_name = "TIME",
+        default_value = "5s",
+        value_parser = value::duration,
+        help = "How long the target may run with one input: 5s, 250ms, or a number of seconds"
+    )]
+    pub timeout: Duration,
+    /// @brief Largest input.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "1MiB",
+        value_parser = value::size,
+        help = "Refuse a larger input: 64KiB, 1MiB, or a number of bytes"
+    )]
+    pub max_len: u64,
+    /// @brief Variables of the target.
+    #[arg(
+        long,
+        value_name = "NAME=VALUE",
+        value_parser = OsStringValueParser::new().try_map(value::variable),
+        help = "Set a variable of the target. It gets no other, apart from the options of the \
+                sanitizers. Can be repeated"
+    )]
+    pub env: Vec<(OsString, OsString)>,
+    /// @brief Whether addresses stay without names.
+    #[arg(
+        long,
+        help = "Do not look for llvm-symbolizer: each run of a crash is faster, and the signature \
+                is made of addresses"
+    )]
+    pub no_symbolize: bool,
+    /// @brief How to write the result.
+    #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
+    pub format: Format,
+    /// @brief The target and its arguments.
+    #[arg(
+        last = true,
+        required = true,
+        value_name = "TARGET",
+        help = "The program and its arguments. The argument @@ is replaced with the path of the \
+                input; without it, the input is the standard input"
+    )]
+    pub target: Vec<OsString>,
+}
+
+/// @brief The values of `--keep`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ToKeep {
+    /// @brief The signature.
+    #[value(help = "The signature of the crash or of the hang, so that it is the same bug")]
+    Signature,
+    /// @brief The edges.
+    #[value(
+        help = "The edges that it reaches, however often. The target has to complete, and to be \
+                built with splicefuzz cc"
+    )]
+    Edges,
 }
 
 /// @brief The arguments of `splicefuzz doctor`.

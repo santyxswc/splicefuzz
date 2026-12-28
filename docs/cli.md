@@ -1,8 +1,8 @@
 # The command line
 
-There are eight commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches, or with `--cmp` what the target compares. `splicefuzz cmin` copies the few files of a corpus that reach what all of them do. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input, and `splicefuzz doctor` describes the host.
+There are ten commands. `splicefuzz cc` and `splicefuzz c++` compile a target. `splicefuzz fuzz` runs a target on random changes of some seeds, keeps the inputs that reach new edges of it, and saves those that make it crash or hang. `splicefuzz showmap` lists the edges that one input reaches, or with `--cmp` what the target compares. `splicefuzz cmin` copies the few files of a corpus that reach what all of them do. `splicefuzz lineage` rebuilds one of those inputs from its seed. `splicefuzz repro` runs a target once on an input. `splicefuzz triage` runs the findings of a campaign again and puts them in groups, and `splicefuzz tmin` makes one of them smaller. `splicefuzz doctor` describes the host.
 
-**A target has to be compiled with `splicefuzz cc`** for `fuzz`, `showmap` and `cmin`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
+**A target has to be compiled with `splicefuzz cc`** for `fuzz`, `showmap`, `cmin` and `tmin --keep edges`. `fuzz --blind` takes any program, and only finds the bugs that are close to the seeds.
 
 ```text
 splicefuzz cc [--asan] [--ubsan] [--driver] [--cmp] -- <ARGUMENTS OF clang...>
@@ -31,6 +31,18 @@ splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
                  -- <TARGET> [ARGUMENTS... @@]
+splicefuzz triage <DIRECTORY> [--report <REPORT>] [--source-root <SOURCE>]
+                  [--signature-frames 3] [--signature-by function|line]
+                  [--max-findings 10000] [--max-groups 1000]
+                  [--timeout 5s] [--hang-timeout TIME] [--max-len 1MiB]
+                  [--env NAME=VALUE]... [--no-symbolize] [--no-core]
+                  [--format text|md|json|sarif]
+                  -- <TARGET> [ARGUMENTS... @@]
+splicefuzz tmin <INPUT> -o <MINIMAL> [--keep signature|edges] [--budget 10000]
+                [--signature-frames 3] [--signature-by function|line]
+                [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
+                [--env NAME=VALUE]... [--no-symbolize] [--format text|json]
+                -- <TARGET> [ARGUMENTS... @@]
 splicefuzz doctor [--format text|json]
 ```
 
@@ -40,15 +52,15 @@ splicefuzz doctor [--format text|json]
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones |
-| 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete |
-| 2 | The arguments, the input, the seeds or the output directory were refused |
-| 3 | The target is missing or cannot be executed. For `showmap` and `cmin`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
-| 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `lineage`, also that the output directory contradicts itself |
+| 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones. For `triage`, no input made the target fail again. For `tmin`, the result was written |
+| 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete. For `triage`, there is at least one group |
+| 2 | The arguments, the input, the seeds or the output directory were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
+| 3 | The target is missing or cannot be executed. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
-**Links.** The path of the seeds, of the output directory and of the input of `repro` and `showmap` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
+**Links.** The path of the seeds, of the output directory and of the input of `repro`, `showmap` and `tmin` must not end in a symbolic link: it is refused, with the code 2. The directories on the way to it can be links. For `lineage`, the input, the directory it is in and the output directory must not be links. Inside a directory that splicefuzz reads, no link is followed. The target can be a link, like any program.
 
 `cc` and `c++` end with the code of the compiler, which can be any of these with another meaning. [Their section](#splicefuzz-cc) says which codes are of the wrapper.
 
@@ -994,6 +1006,201 @@ With `--format json` the output is one object. This is another run of the same c
 - `warnings` has sentences for people. Programs should read the other fields.
 
 Every string is printable ASCII, also after a JSON reader has undone its own escapes. A name that is too long ends in `\[N bytes omitted]`, which the target cannot write.
+
+## `splicefuzz triage`
+
+It runs the crashes and the hangs of a campaign again, each one once and in a new process, and puts together the ones that are probably the same bug. `DIRECTORY` is the [output directory](output-directory.md) of the campaign. Nothing in it is changed. How the groups are made, and what they do not tell, is in [`triage.md`](triage.md).
+
+**The target need not be the one of the campaign.** It can be another build of the same program: a campaign without a sanitizer is faster, and a triage with `--asan` says more. An input that does not make that build fail is listed as such.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--report DIR` | none | Writes the report in its three forms, and a [package](#the-report-directory) for each group. The directory must not exist, or be empty |
+| `--source-root DIR` | none | The directory with the source code, as the compiler saw it. Without it, SARIF only has the paths that are relative already |
+| `--signature-frames N` | `3` | How many frames are part of a [signature](triage.md#signatures), from 0 to 64 |
+| `--signature-by WHAT` | `function` | `function`, or `line` for the function and the line |
+| `--max-findings N` | `10000` | Inputs over it are counted and not looked at |
+| `--max-groups N` | `1000` | A finding that would need one more group is listed without one |
+| `--timeout TIME` | `5s` | How long the target may run with one input |
+| `--hang-timeout TIME` | the other one | The same for the inputs of `hangs/`. It cannot be shorter |
+| `--max-len SIZE` | `1MiB` | A larger input is not run, and is listed. Up to `256MiB` |
+| `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
+| `--no-symbolize` | off | Does not look for names. It is faster, and the signatures are then made of offsets |
+| `--no-core` | off | Suppresses the core dumps. Without it your own limits apply, and there can be one for each input |
+| `--format FORMAT` | `text` | `text`, `md`, `json` or `sarif`: what is printed. It does not change what `--report` writes |
+
+`TARGET`, `@@`, the standard input and the environment are as in [`repro`](#splicefuzz-repro).
+
+**What is run.** First `crashes/` and then `hangs/`, in each one the smallest input first. So the first input of a group is its smallest crash, and it is the example of the group. Only a regular file with the name of a saved input is run. A link, a directory, a FIFO, a device or another name is listed with the reason and never opened. A file that grows while it is read is read up to `--max-len`. A directory of findings with more than 65,536 entries is refused.
+
+**What counts.** An input of `crashes/` is a finding if the target crashes, with any signal: a build with a sanitizer ends with SIGABRT where another one ends with SIGSEGV. An input of `hangs/` is one if the target reaches its deadline. Any other ending is listed under `not again`, with what happened. A crash that depends on chance can be there, because each input is run once.
+
+**`not-reproduced/` is not run.** The campaign already ran those inputs alone in a new process, and they did not crash. They are listed.
+
+### Example
+
+These are the crashes of the harness in the [README](../README.md#try-it), which has one bug:
+
+```sh
+./dev.sh target/release/splicefuzz triage target/persistent --no-core --source-root /work --report target/triage -- target/echo-records
+```
+
+```text
+found      8 findings in 1 group
+  d0da7d2c5722990f invalid-read: heap-buffer-overflow read in answer at /work/targets/harnesses/echo-records.c:31:5 (8 inputs, such as crashes/id:000004,sig:06)
+signature  3-functions
+names      from /usr/lib/llvm-23/bin/llvm-symbolizer
+campaign   target/persistent
+target     /work/target/echo-records
+report     target/triage
+```
+
+Without a sanitizer only the signal is known. This is the crash of the first example of the README:
+
+```text
+found      1 finding in 1 group
+  3fe1147e1005d67a unknown: signal 11 (1 input, such as crashes/id:000000,sig:11)
+signature  3-functions
+names      from /usr/lib/llvm-23/bin/llvm-symbolizer
+campaign   target/guided
+target     /work/target/magic-bytes
+```
+
+Without `llvm-symbolizer` in `PATH`, or with `--no-symbolize`, a frame is a module and an offset. There is a warning, because another build has other offsets and with them other signatures:
+
+```text
+splicefuzz: warning: runs: 8 have a stack without names (symbolization was turned off): their signatures are made of modules and offsets, and change with each build
+found      8 findings in 1 group
+  9829ebb13567f4a5 invalid-read: heap-buffer-overflow read (8 inputs, such as crashes/id:000004,sig:06)
+signature  3-functions
+names      none: symbolization was turned off
+campaign   target/persistent
+target     /work/target/echo-records
+```
+
+The text shows at most 50 groups, and 10 inputs of each kind that has no group. The other forms have them all.
+
+**Warnings** count the runs whose report is odd: the target completed and left one, a child may have written it, there are several, the standard error is almost full, or the stack has no names.
+
+**The exit code** is 1 if there is a group and 0 if there is none. It is 4 if there is none and the target completed with an input and left a sanitizer report, because then "no finding" cannot be trusted. It is 2 if the directory is not the output directory of a campaign, and 4 if the report could not be written.
+
+### The report directory
+
+```text
+target/triage/
+  report.md          for people
+  report.json        everything
+  report.sarif       for code scanning
+  groups/
+    d0da7d2c5722990f/
+      README.md      what it is, and the command that runs it again
+      input          the smallest input of the group
+      stderr         what the target wrote with it
+```
+
+The name of a group is its signature. If two signatures have the same 16 digits, the second one is called `<digits>-2`. Nothing of the target is part of a name.
+
+`README.md` has the whole command, to be used in the directory of the package:
+
+```text
+    splicefuzz repro --timeout 5000ms --no-core input -- /work/target/echo-records
+```
+
+- The program is named by its absolute path. Its arguments are the ones you gave, so a relative path among them is one of the directory where the triage was started.
+- **The values of `--env` are in that command.** Look at it before you share a package.
+- **`stderr` has the bytes of the target as they came**, with any control sequence. Do not show it in a terminal without escaping it. All the other files are escaped.
+- **`input` is the reproducer of a bug.** If the bug is not fixed, whoever has the directory has it.
+- The modes are 0600, and 0700 for directories. Each package is written when its group is found, and the three reports at the end. A directory without `report.json` is of a triage that did not end.
+
+The fields of the JSON and what the SARIF has are in [`triage.md`](triage.md#the-three-forms).
+
+## `splicefuzz tmin`
+
+It makes one input smaller, and simpler, while it does the same as before. `-o` names the file for the result, which must not exist. The input is not changed.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-o FILE`, `--output FILE` | required | The file for the result |
+| `--keep WHAT` | `signature` | `signature`: the crash or the hang has the same [signature](triage.md#signatures). `edges`: the target completes and reaches the same edges |
+| `--budget N` | `10000`, or `200` for a hang | At most so many smaller inputs are run. A hang takes its whole deadline each time |
+| `--signature-frames N`, `--signature-by WHAT` | `3`, `function` | As in [`triage`](#splicefuzz-triage) |
+| `--max-edges N` | `1048576` | As in `fuzz`, for `--keep edges` |
+| `--timeout TIME` | `5s` | How long the target may run each time |
+| `--max-len SIZE` | `1MiB` | A larger input is refused |
+| `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
+| `--no-symbolize` | off | Does not look for names. Each run of a crash is faster |
+| `--format FORMAT` | `text` | `text` or `json` |
+
+`TARGET`, `@@`, the standard input and the environment are as in [`repro`](#splicefuzz-repro). Every run has a new process, and core dumps are always suppressed.
+
+```sh
+./dev.sh target/release/splicefuzz tmin target/persistent/crashes/id:000001,sig:06 -o target/small -- target/echo-records
+```
+
+```text
+size       2 of 27 bytes
+kept       signature d0da7d2c5722990f (3-functions): heap-buffer-overflow read in answer
+verdict    crashed with SIGABRT (signal 6)
+ran        3 executions of the input and 16 smaller or simpler ones: 6 did the same, and 0 failed in another way
+stopped    at a fixed point
+input      target/persistent/crashes/id:000001,sig:06
+target     /work/target/echo-records
+output     target/small
+```
+
+**It keeps the bug and not only the crash.** With "it still crashes" as the rule, an input with a bug can become the input of another one, which is shorter to reach. A smaller input that crashes with another signature is refused and counted as "failed in another way".
+
+**First the input is run three times.** If one run does not do the same as the first, the input is refused with the code 2: a result would be chance. A crash that happens almost always can pass these runs. With `--keep edges`, an edge that is not in all the runs does not count, and there is a warning.
+
+**How it goes.** It tries the empty input. Then it leaves out blocks, from half of the input down to one byte, from the end to the start. Then it writes `0` over what is left, all at once and then by blocks. It repeats this until a whole round changes nothing, which is the fixed point: no byte can be left out alone. It is not always the smallest input that there is. There is no chance in it, so the same input and the same target give the same result, if the target depends only on its input.
+
+**Weak rules.** The signature of a hang, or of a crash without a sanitizer, has no frame. All hangs, or all crashes with that signal, are then the same, and there is a warning. Build the target with `--asan` or `--ubsan`. `--keep edges` does not look at how often an edge is reached.
+
+**The exit code** is 0 if the result was written, also if it is as large as the input and whatever it does to the target. The file appears whole or not at all, with the mode 0600. The code is 2 if the input is refused: it does not do the same each time, or there is nothing to keep, because the target completes with `--keep signature` or does not with `--keep edges`.
+
+### Result as JSON
+
+```json
+{
+  "schema": "splicefuzz.tmin/1",
+  "input": {
+    "path": "target/persistent/crashes/id:000001,sig:06",
+    "size": 27
+  },
+  "output": {
+    "path": "target/small",
+    "size": 2
+  },
+  "target": "/work/target/echo-records",
+  "verdict": {
+    "kind": "crashed",
+    "signal": 6,
+    "signal_name": "SIGABRT"
+  },
+  "kept": {
+    "what": "signature",
+    "signature": "d0da7d2c5722990f",
+    "policy": "3-functions",
+    "kind": "heap-buffer-overflow read",
+    "frames": [
+      "answer",
+      "LLVMFuzzerTestOneInput"
+    ]
+  },
+  "checks": 3,
+  "candidates": 16,
+  "accepted": 6,
+  "others": 0,
+  "budget": 10000,
+  "fixed_point": true,
+  "cleanup_complete": true,
+  "warnings": []
+}
+```
+
+- With `--keep edges`, `kept` has `what`, which is `edges`, how many `edges` count, and how many are `unstable` and do not.
+- `checks` is how often the input was run first, and `candidates` how many others were run. Of these, `accepted` did the same, and `others` failed in another way.
+- `fixed_point` is `false` if the budget ended first.
 
 ## `splicefuzz doctor`
 

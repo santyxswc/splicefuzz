@@ -36,7 +36,7 @@ const UBSAN: &[&str] = &["-fsanitize=undefined", "-fno-sanitize-recover=all"];
 const UBSAN_RECOVER: &[&str] = &["-fsanitize=undefined"];
 
 /// @brief Name of each program, its source without extension, and its flags.
-const PROGRAMS: [(&str, &str, &[&str]); 32] = [
+const PROGRAMS: [(&str, &str, &[&str]); 34] = [
     ("exit-code", "exit-code", &[]),
     ("raise", "raise", &[]),
     ("heap-overflow", "heap-overflow", ASAN),
@@ -68,6 +68,8 @@ const PROGRAMS: [(&str, &str, &[&str]); 32] = [
     ("hostile-map", "hostile-map", &[]),
     ("hostile-channel", "hostile-channel", &[]),
     ("protocol-bytes", "protocol-bytes", &[]),
+    ("dispatch", "dispatch", &[]),
+    ("hostile-triage", "hostile-triage", &[]),
     // The same code as the instrumented one, to compare with it.
     ("coverage-plain", "coverage", &[]),
 ];

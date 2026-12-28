@@ -26,10 +26,12 @@ use crate::output::{Style, Tone};
 mod campaign;
 mod corpus;
 mod map;
+mod triage;
 
 pub use campaign::{fuzz, lineage, progress, started};
 pub use corpus::cmin;
 pub use map::{comparisons, showmap};
+pub use triage::{tmin, triage};
 
 /// @brief The line of a run without a report.
 const NO_REPORT: &str = "report     no AddressSanitizer or UndefinedBehaviorSanitizer report";

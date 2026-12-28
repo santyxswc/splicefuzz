@@ -217,8 +217,12 @@ struct Totals {
     findings: usize,
     /// @brief Those that are in no result, because the report has no more groups.
     ungrouped_findings: usize,
-    /// @brief Inputs with which it did not fail.
+    /// @brief Inputs that did not do again what they are known for.
     not_reproduced: usize,
+    /// @brief Inputs that were not run.
+    not_run: usize,
+    /// @brief Inputs over a limit.
+    omitted: u64,
 }
 
 /// @brief Writes a report as a log of SARIF 2.1.0.
@@ -306,6 +310,8 @@ pub fn write(
             findings: report.findings(),
             ungrouped_findings: report.ungrouped().len(),
             not_reproduced: report.not_reproduced().len(),
+            not_run: report.not_run().len(),
+            omitted: report.omitted(),
         },
     };
     let log = Log {

@@ -15,11 +15,14 @@
 //! a vertical bar in a code span. Those two are escaped as bytes, `\x60` and `\x7c`,
 //! after everything that is not printable ASCII.
 
+use alloc::format;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 
-use crate::{CLASS_NOTE, Class, Finding, Group, SourceLocation, TriageReport};
+use splicefuzz_core::{Escaped, Verdict};
+
+use crate::{CLASS_NOTE, Class, Finding, Group, SignaturePolicy, SourceLocation, TriageReport};
 
 /// @brief Most inputs that are listed of a group, or of a list at the end. The page
 /// says how many there are.
@@ -76,9 +79,12 @@ fn write_page(page: &mut String, report: &TriageReport) -> fmt::Result {
     }
     writeln!(
         page,
-        "| Findings without a group | {} |\n| Inputs that did not reproduce | {} |\n",
+        "| Findings without a group | {} |\n| Inputs that did not reproduce | {} |\n\
+         | Inputs that were not run | {} |\n| Inputs over the limits | {} |\n",
         report.ungrouped().len(),
-        report.not_reproduced().len()
+        report.not_reproduced().len(),
+        report.not_run().len(),
+        report.omitted()
     )?;
     writeln!(page, "{CLASS_NOTE}\n")?;
     writeln!(
@@ -98,7 +104,7 @@ fn write_page(page: &mut String, report: &TriageReport) -> fmt::Result {
             writeln!(
                 page,
                 "| [`{0}`](#{0}) | {1} | {2} | {3} | {4} | {5} |",
-                group.signature,
+                group.id,
                 group.class().name(),
                 Code(group.signature.kind()),
                 Cwes(worst),
@@ -116,12 +122,25 @@ fn write_page(page: &mut String, report: &TriageReport) -> fmt::Result {
         writeln!(page, "The report has as many groups as its limits allow.\n")?;
         write_list(page, report.ungrouped(), |finding| {
             let (kind, class) = (finding.kind, finding.assessment.class.name());
-            alloc::format!("{}: {kind}, {class}", Code(&finding.name))
+            format!("{}: {kind}, {class}", Code(&finding.name))
         })?;
     }
     if !report.not_reproduced().is_empty() {
         writeln!(page, "## Inputs that did not reproduce\n")?;
-        write_list(page, report.not_reproduced(), |name| Code(name).to_string())?;
+        write_list(page, report.not_reproduced(), |input| {
+            let report = if input.contradictory {
+                ", and left a report of a sanitizer"
+            } else {
+                ""
+            };
+            format!("{}: {}{report}", Code(&input.name), Ended(input.verdict))
+        })?;
+    }
+    if !report.not_run().is_empty() {
+        writeln!(page, "## Inputs that were not run\n")?;
+        write_list(page, report.not_run(), |input| {
+            format!("{}: {}", Code(&input.name), Code(&input.reason))
+        })?;
     }
     // Every part ends with an empty line, and the page does not.
     page.pop();
@@ -141,12 +160,35 @@ fn write_group(page: &mut String, group: &Group) -> fmt::Result {
     let Some(worst) = group.worst() else {
         return Ok(());
     };
-    writeln!(page, "## {}\n", group.signature)?;
+    writeln!(page, "## {}\n", group.id)?;
+    write_facts(page, group, worst)?;
+    writeln!(page, "- Findings: {}\n", group.findings.len())?;
+    write_list(page, &group.findings, |finding| {
+        Code(&finding.name).to_string()
+    })
+}
+
+/// @brief Writes what is known about a group.
+///
+/// @param page Destination.
+///
+/// @param group The group.
+///
+/// @param finding The finding of it that is described.
+///
+/// @return The result of writing.
+///
+/// @retval `Err(_)` The destination failed.
+fn write_facts(page: &mut String, group: &Group, finding: &Finding) -> fmt::Result {
     writeln!(page, "- Kind: {}", Code(group.signature.kind()))?;
-    writeln!(page, "- Reported by: {}", worst.origin.name())?;
-    writeln!(page, "- Class: {} (heuristic)", group.class().name())?;
-    writeln!(page, "- CWE: {}", Cwes(worst))?;
-    if let Some(place) = &worst.place {
+    writeln!(page, "- Reported by: {}", finding.origin.name())?;
+    writeln!(
+        page,
+        "- Class: {} (heuristic)",
+        finding.assessment.class.name()
+    )?;
+    writeln!(page, "- CWE: {}", Cwes(finding))?;
+    if let Some(place) = &finding.place {
         writeln!(page, "- Place: {}", Code(Place(place)))?;
     }
     let frames: Vec<String> = group
@@ -158,10 +200,91 @@ fn write_group(page: &mut String, group: &Group) -> fmt::Result {
     if !frames.is_empty() {
         writeln!(page, "- Frames of the signature: {}", frames.join(", "))?;
     }
-    writeln!(page, "- Findings: {}\n", group.findings.len())?;
-    write_list(page, &group.findings, |finding| {
-        Code(&finding.name).to_string()
-    })
+    Ok(())
+}
+
+/// @brief What is stored of a run so that somebody else can repeat it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Package<'a> {
+    /// @brief Name and version of the program that ran the target.
+    pub version: &'a str,
+    /// @brief The command that runs it again. It is one line of printable ASCII.
+    pub command: &'a str,
+    /// @brief How the signature was made.
+    pub policy: SignaturePolicy,
+    /// @brief How the run ended.
+    pub verdict: Verdict,
+    /// @brief Size of the input in bytes.
+    pub input_len: usize,
+    /// @brief What is odd about the run, in words that are never of the target.
+    pub remarks: &'a [String],
+}
+
+/// @brief Writes the page that goes with the example of a group.
+///
+/// @param group The group. Its first finding is the example.
+///
+/// @param package What is stored of the run.
+///
+/// @return The page, in printable ASCII and line feeds. It is empty if the group has no
+/// finding.
+#[must_use]
+pub fn package_page(group: &Group, package: &Package<'_>) -> String {
+    let mut page = String::new();
+    // Writing to a `String` does not fail.
+    let _ = write_package(&mut page, group, package);
+    page
+}
+
+/// @brief Writes the page of an example.
+///
+/// @param page Destination.
+///
+/// @param group The group.
+///
+/// @param package What is stored of the run.
+///
+/// @return The result of writing.
+///
+/// @retval `Err(_)` The destination failed.
+fn write_package(page: &mut String, group: &Group, package: &Package<'_>) -> fmt::Result {
+    let Some(example) = group.findings.first() else {
+        return Ok(());
+    };
+    writeln!(page, "# {}\n", group.id)?;
+    writeln!(
+        page,
+        "- `input`: a copy of {}. Its size in bytes is {}\n- `stderr`: what the target wrote in this run, as it \
+         came. Do not show it in a terminal without escaping it\n",
+        Code(&example.name),
+        package.input_len
+    )?;
+    writeln!(page, "## Run it again\n")?;
+    writeln!(
+        page,
+        "In this directory. A relative path among the arguments of the target is one of the \
+         directory where the triage was started. The target is not confined.\n"
+    )?;
+    // Nothing is markup in an indented block, and nothing in one line ends it. A
+    // backslash stays as it is: the command is for a shell, which gives it a meaning.
+    writeln!(page, "    {}\n", OneLine(package.command))?;
+    writeln!(
+        page,
+        "The target {} here, with {}.\n",
+        Ended(package.verdict),
+        Escaped::new(package.version.as_bytes())
+    )?;
+    if !package.remarks.is_empty() {
+        writeln!(page, "## What is odd about this run\n")?;
+        write_list(page, package.remarks, |remark| {
+            Code(Escaped::new(remark.as_bytes())).to_string()
+        })?;
+    }
+    writeln!(page, "## What it is\n")?;
+    writeln!(page, "- Signature: `{}`", group.signature)?;
+    writeln!(page, "- Made of: `{}`", package.policy)?;
+    write_facts(page, group, example)?;
+    writeln!(page, "\n{CLASS_NOTE}")
 }
 
 /// @brief Writes the first elements of a list, and how many more there are.
@@ -227,6 +350,44 @@ impl<T: fmt::Display> fmt::Display for OrDash<T> {
         match &self.0 {
             Some(text) => Code(text).fmt(f),
             None => f.write_str("-"),
+        }
+    }
+}
+
+/// @brief Writes a text for a shell in one line, without changing what is printable.
+struct OneLine<'a>(&'a str);
+
+impl fmt::Display for OneLine<'_> {
+    /// @brief Writes the text. What is not printable ASCII is written as `\xNN`.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0.bytes() {
+            match byte {
+                b' '..=b'~' => f.write_char(char::from(byte))?,
+                _ => write!(f, "\\x{byte:02x}")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// @brief Writes how a run ended.
+struct Ended(Verdict);
+
+impl fmt::Display for Ended {
+    /// @brief Writes the words.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Verdict::Completed { exit_code } => write!(f, "completed with exit code {exit_code}"),
+            Verdict::Crashed { signal } => write!(f, "crashed with signal {}", signal.number()),
+            Verdict::TimedOut => f.write_str("timed out"),
         }
     }
 }

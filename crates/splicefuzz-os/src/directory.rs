@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustix::fs::{AtFlags, CWD, Dir, Mode, OFlags, RenameFlags};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use splicefuzz_core::Escaped;
 
@@ -627,6 +627,29 @@ impl Directory {
         contents: &mut Vec<u8>,
     ) -> Result<(), ReadError> {
         file::read_regular_at(self.descriptor.as_fd(), name.as_path(), maximum, contents)
+    }
+
+    /// @brief Says how large a file of this directory is, without opening it.
+    ///
+    /// @param name Its name.
+    ///
+    /// @return Its size in bytes, as the file system reports it. The file can change
+    /// before it is read, so it is no limit for the reading.
+    ///
+    /// @retval `Err(ReadError::Link)` It is a symbolic link.
+    ///
+    /// @retval `Err(ReadError::NotRegular)` It is something else than a file.
+    ///
+    /// @retval `Err(ReadError::System(_))` The system cannot tell.
+    pub fn file_size(&self, name: &FileName) -> Result<u64, ReadError> {
+        let flags = AtFlags::SYMLINK_NOFOLLOW;
+        let stat = rustix::fs::statat(&self.descriptor, name.as_path(), flags)
+            .map_err(|error| ReadError::System(error.into()))?;
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => Ok(u64::try_from(stat.st_size).unwrap_or(u64::MAX)),
+            FileType::Symlink => Err(ReadError::Link),
+            _ => Err(ReadError::NotRegular),
+        }
     }
 
     /// @brief Lists the names in this directory.

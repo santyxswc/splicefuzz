@@ -105,12 +105,22 @@ impl Symbolizer {
     ///
     /// @return The symbolizer. Names with a version, such as
     /// `llvm-symbolizer-20`, are not guessed.
-    fn choose(wanted: bool) -> Self {
+    pub(crate) fn choose(wanted: bool) -> Self {
         if wanted {
             find_program(OsStr::new(SYMBOLIZER)).map_or(Self::NotFound, Self::Program)
         } else {
             Self::Disabled
         }
+    }
+
+    /// @brief Gives the setting of the sanitizers that asks for it.
+    ///
+    /// @return The setting.
+    pub(crate) fn policy(&self) -> SanitizerPolicy {
+        SanitizerPolicy::Enforce(match self {
+            Self::Program(path) => Symbolize::External(path.clone()),
+            Self::NotFound | Self::Disabled => Symbolize::Off,
+        })
     }
 }
 
@@ -297,23 +307,31 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         capture_capacity: options.capture_capacity,
         env: options.env,
         core_dumps: options.core_dumps,
-        sanitizers: SanitizerPolicy::Enforce(match &symbolizer {
-            Symbolizer::Program(path) => Symbolize::External(path.clone()),
-            Symbolizer::NotFound | Symbolizer::Disabled => Symbolize::Off,
-        }),
+        sanitizers: symbolizer.policy(),
         coverage: CoverageMode::Off,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let result = splicefuzz_engine::repro(&mut executor, &input, &Limits::default())?;
-    let captured = u64::try_from(result.diagnostics.len()).unwrap_or(u64::MAX);
     Ok(ReproReport {
         input: options.input,
         input_len: input.len(),
         target: program,
         pid: executor.last_pid(),
-        capture_near_limit: captured.saturating_add(MARGIN) > options.capture_capacity,
+        capture_near_limit: is_near_limit(&result.diagnostics, options.capture_capacity),
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
         result,
     })
+}
+
+/// @brief Tells whether the end of what a target wrote may be missing.
+///
+/// @param diagnostics What was kept.
+///
+/// @param capacity Most bytes that are kept.
+///
+/// @return Whether less than [`MARGIN`] was left.
+pub(crate) fn is_near_limit(diagnostics: &[u8], capacity: u64) -> bool {
+    let captured = u64::try_from(diagnostics.len()).unwrap_or(u64::MAX);
+    captured.saturating_add(MARGIN) > capacity
 }

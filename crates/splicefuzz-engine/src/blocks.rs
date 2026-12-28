@@ -1,29 +1,25 @@
 /*
  * @file blocks.rs
- * @brief Which blocks of an entry trimming tries to remove, and in which order.
+ * @brief Which blocks of an input are tried when it is made smaller, and in which order.
  * @author Santiago Caicedo
  * @date 2026-12-27
  * @since 0.5.0
  * @copyright Apache-2.0
  */
 
-//! @brief Which blocks of an entry trimming tries to remove, and in which order.
+//! @brief Which blocks of an input are tried when it is made smaller, and in which order.
 
 use core::num::NonZeroU32;
 
 use splicefuzz_core::mutation::MutationOp;
 
-/// @brief The smallest block that is tried, in bytes.
+/// @brief The blocks to remove from an input, one after the other.
 ///
-/// `afl-fuzz` has the same limit. Going down to single bytes costs one execution
-/// for each byte that stays, and leaves nothing for the mutator to overwrite.
-const SMALLEST: u32 = 4;
-
-/// @brief The blocks to remove from an entry, one after the other.
+/// The trimming of a campaign and [`tmin`](crate::tmin()) use them.
 ///
 /// The size of a block starts at the largest power of two that is not over half
-/// of the entry, and is halved after each pass, down to 4 bytes. A pass goes from
-/// the end of the entry to its start, so what a removal moves was tried already.
+/// of the input, and is halved after each pass, down to the smallest one. A pass goes from
+/// the end of the input to its start, so what a removal moves was tried already.
 /// The last block of a pass can be shorter. At least one byte stays.
 ///
 /// The idea of removing blocks from large to small while the trace stays the same
@@ -31,7 +27,9 @@ const SMALLEST: u32 = 4;
 /// section 5). The order and the sizes are of this project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blocks {
-    /// @brief The length of the entry as it is now.
+    /// @brief The size of the blocks of the last pass, in bytes.
+    smallest: u32,
+    /// @brief The length of the input as it is now.
     len: u32,
     /// @brief The size of the blocks of this pass.
     size: u32,
@@ -42,17 +40,21 @@ pub struct Blocks {
 }
 
 impl Blocks {
-    /// @brief Starts with an entry.
+    /// @brief Starts with an input.
     ///
     /// @param len Its length. What is past an offset of 32 bits is not tried.
     ///
+    /// @param smallest The size of the blocks of the last pass, in bytes. It is at
+    /// least 1.
+    ///
     /// @return The blocks.
-    pub fn new(len: usize) -> Self {
+    pub fn new(len: usize, smallest: u32) -> Self {
         let len = u32::try_from(len).unwrap_or(u32::MAX);
         let size = (len / 2)
             .checked_ilog2()
             .map_or(0, |power| 1_u32.wrapping_shl(power));
         Self {
+            smallest: smallest.max(1),
             len,
             size,
             end: len,
@@ -64,7 +66,7 @@ impl Blocks {
     ///
     /// @return The operation that removes it, or `None` if there is none left.
     pub fn next(&mut self) -> Option<MutationOp> {
-        while self.size >= SMALLEST {
+        while self.size >= self.smallest {
             let start = self.end.saturating_sub(self.size);
             let given = self.end.saturating_sub(start);
             if given > 0 && given < self.len {
@@ -81,7 +83,7 @@ impl Blocks {
         None
     }
 
-    /// @brief Is told that the block that was given last is not in the entry any
+    /// @brief Is told that the block that was given last is not in the input any
     /// more.
     pub fn removed(&mut self) {
         self.len = self.len.saturating_sub(self.given);
@@ -104,7 +106,7 @@ mod tests {
     /// @return Each block, with its offset and its length, and the length that is
     /// left.
     fn walk(len: usize, removes: impl Fn(u32, u32) -> bool) -> (Vec<(u32, u32)>, u32) {
-        let mut blocks = Blocks::new(len);
+        let mut blocks = Blocks::new(len, 4);
         let mut tried = Vec::new();
         while let Some(MutationOp::Delete { offset, len }) = blocks.next() {
             assert!(
@@ -146,6 +148,18 @@ mod tests {
     }
 
     #[test]
+    fn the_last_pass_can_be_of_single_bytes() {
+        let mut blocks = Blocks::new(3, 1);
+        let mut tried = Vec::new();
+        while let Some(MutationOp::Delete { offset, len }) = blocks.next() {
+            tried.push((offset, len.get()));
+        }
+        assert_eq!(tried, [(2, 1), (1, 1), (0, 1)]);
+        assert_eq!(Blocks::new(1, 1).next(), None);
+        assert_eq!(Blocks::new(0, 0).next(), None);
+    }
+
+    #[test]
     fn something_always_stays() {
         for len in 1..300 {
             let (_, left) = walk(len, |_, _| true);
@@ -155,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_length_over_32_bits_does_not_fail() {
-        let mut blocks = Blocks::new(usize::MAX);
+        let mut blocks = Blocks::new(usize::MAX, 4);
         assert!(blocks.next().is_some());
         blocks.removed();
         assert!(blocks.next().is_some());

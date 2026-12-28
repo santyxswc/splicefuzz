@@ -9,18 +9,23 @@
 
 //! @brief The findings of a target, grouped by their signature.
 
+use alloc::format;
+use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use core::fmt;
 
+use splicefuzz_core::{Escaped, Verdict};
+
 use crate::signature::own_frames;
 use crate::{
-    Assessment, Cause, Class, Diagnosis, Signature, SignaturePolicy, SourceLocation, Text, assess,
+    Assessment, Cause, Class, Diagnosis, ReportOutcome, Signature, SignaturePolicy, SourceLocation,
+    Text, assess,
 };
 
 /// @brief How much a report of a triage holds. It is decided before the first finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TriageLimits {
-    /// @brief Most findings.
+    /// @brief Most inputs, whatever became of them.
     pub max_findings: usize,
     /// @brief Most groups. A finding that would need another one is listed without a
     /// group.
@@ -43,7 +48,7 @@ impl Default for TriageLimits {
     }
 }
 
-/// @brief The report has as many findings as its limits allow.
+/// @brief The report has as many inputs as its limits allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Full {
     /// @brief The limit.
@@ -162,9 +167,49 @@ impl Finding {
     }
 }
 
+/// @brief What became of an input that was added to a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    /// @brief It is the first finding of a new group.
+    NewGroup,
+    /// @brief It is one more finding of a group.
+    Grouped,
+    /// @brief It is a finding, and there was no room for its group.
+    Ungrouped,
+    /// @brief It did not make the target fail, or not as it should.
+    NotReproduced,
+}
+
+/// @brief An input that was run and did not do again what it is known for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotReproduced {
+    /// @brief The name of the input.
+    pub name: Text,
+    /// @brief How the run ended.
+    pub verdict: Verdict,
+    /// @brief Whether the target completed and left a report of a sanitizer. The run
+    /// does not show then that there is no bug.
+    pub contradictory: bool,
+}
+
+/// @brief An input that was not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRun {
+    /// @brief The name of the input.
+    pub name: Text,
+    /// @brief The reason, in words that are never of the target.
+    pub reason: String,
+}
+
 /// @brief The findings with one signature, which are probably one bug.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
+    /// @brief The name of the group in the report, which no other group of it has.
+    ///
+    /// It is the 16 digits of the signature. If an earlier group with other parts has
+    /// the same ones, `-2` follows, or the next number. So it is safe as the name of a
+    /// file, whatever the target wrote.
+    pub id: String,
     /// @brief What they have in common.
     pub signature: Signature,
     /// @brief The findings, in the order in which they came. There is at least one.
@@ -195,8 +240,9 @@ impl Group {
 
 /// @brief What is known of all the findings of a target.
 ///
-/// Nothing is left out in silence: a finding that did not reproduce is counted, one
-/// without a group is listed, and one more than the limit is an error.
+/// Nothing is left out in silence: an input that did not reproduce or was not run is
+/// listed, and so is a finding without a group. One more than the limit is an error, and
+/// what the caller does not look at is counted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriageReport {
     /// @brief The name of the target.
@@ -209,8 +255,12 @@ pub struct TriageReport {
     groups: Vec<Group>,
     /// @brief The findings for which there was no room in the groups.
     ungrouped: Vec<Finding>,
-    /// @brief The inputs with which the target did not fail.
-    not_reproduced: Vec<Text>,
+    /// @brief The inputs that did not do again what they are known for.
+    not_reproduced: Vec<NotReproduced>,
+    /// @brief The inputs that were not run.
+    not_run: Vec<NotRun>,
+    /// @brief How many inputs there were besides, over the limits of the caller.
+    omitted: u64,
 }
 
 impl TriageReport {
@@ -248,6 +298,8 @@ impl TriageReport {
             groups: Vec::new(),
             ungrouped: Vec::new(),
             not_reproduced: Vec::new(),
+            not_run: Vec::new(),
+            omitted: 0,
         }
     }
 
@@ -258,22 +310,16 @@ impl TriageReport {
     /// @param diagnosis What happened. If the target completed, the input is counted as
     /// one that does not reproduce.
     ///
-    /// @return Nothing.
+    /// @return What became of it.
     ///
     /// @retval `Err(Full)` The report has [`TriageLimits::max_findings`] inputs. It
     /// did not change.
-    pub fn add(&mut self, name: &[u8], diagnosis: &Diagnosis) -> Result<(), Full> {
-        let inputs = self.findings().saturating_add(self.not_reproduced.len());
-        if inputs >= self.limits.max_findings {
-            return Err(Full {
-                max_findings: self.limits.max_findings,
-            });
-        }
-        let longest = self.limits.max_name_len;
+    pub fn add(&mut self, name: &[u8], diagnosis: &Diagnosis) -> Result<Added, Full> {
         let Some(cause) = diagnosis.cause() else {
-            self.not_reproduced.push(Text::new(name, longest));
-            return Ok(());
+            return self.add_not_reproduced(name, diagnosis);
         };
+        self.has_room()?;
+        let longest = self.limits.max_name_len;
         let finding = Finding::new(name, cause, longest);
         let signature = self.policy.sign(cause);
         if let Some(group) = self
@@ -285,16 +331,117 @@ impl TriageReport {
                 group.worst = group.findings.len();
             }
             group.findings.push(finding);
+            Ok(Added::Grouped)
         } else if self.groups.len() < self.limits.max_groups {
             self.groups.push(Group {
+                id: self.new_id(&signature),
                 signature,
                 findings: Vec::from([finding]),
                 worst: 0,
             });
+            Ok(Added::NewGroup)
         } else {
             self.ungrouped.push(finding);
+            Ok(Added::Ungrouped)
         }
+    }
+
+    /// @brief Adds an input that did not do again what it is known for, whatever it did.
+    ///
+    /// @param name The name of the input. It is shown escaped.
+    ///
+    /// @param diagnosis What happened.
+    ///
+    /// @return [`Added::NotReproduced`].
+    ///
+    /// @retval `Err(Full)` The same as [`TriageReport::add`].
+    pub fn add_not_reproduced(
+        &mut self,
+        name: &[u8],
+        diagnosis: &Diagnosis,
+    ) -> Result<Added, Full> {
+        self.has_room()?;
+        self.not_reproduced.push(NotReproduced {
+            name: Text::new(name, self.limits.max_name_len),
+            verdict: diagnosis.verdict,
+            contradictory: matches!(diagnosis.verdict, Verdict::Completed { .. })
+                && diagnosis.report != ReportOutcome::None,
+        });
+        Ok(Added::NotReproduced)
+    }
+
+    /// @brief Adds an input that is not run.
+    ///
+    /// @param name The name of the input. It is shown escaped.
+    ///
+    /// @param reason Why. It is shown escaped too.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Full)` The same as [`TriageReport::add`].
+    pub fn add_not_run(&mut self, name: &[u8], reason: &str) -> Result<(), Full> {
+        self.has_room()?;
+        self.not_run.push(NotRun {
+            name: Text::new(name, self.limits.max_name_len),
+            reason: Escaped::new(reason.as_bytes()).to_string(),
+        });
         Ok(())
+    }
+
+    /// @brief Tells whether the report has as many inputs as its limits allow.
+    ///
+    /// @return Whether the next one would be [`Full`].
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.has_room().is_err()
+    }
+
+    /// @brief Gives the group that was added last.
+    ///
+    /// @return The group, or `None` if there is none.
+    #[must_use]
+    pub fn newest(&self) -> Option<&Group> {
+        self.groups.last()
+    }
+
+    /// @brief Counts inputs that nobody looked at, because there are too many.
+    ///
+    /// @param count How many.
+    pub fn omit(&mut self, count: u64) {
+        self.omitted = self.omitted.saturating_add(count);
+    }
+
+    /// @brief Checks that one more input fits.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Full)` It does not.
+    fn has_room(&self) -> Result<(), Full> {
+        let inputs = self
+            .findings()
+            .saturating_add(self.not_reproduced.len())
+            .saturating_add(self.not_run.len());
+        if inputs < self.limits.max_findings {
+            Ok(())
+        } else {
+            Err(Full {
+                max_findings: self.limits.max_findings,
+            })
+        }
+    }
+
+    /// @brief Names a new group.
+    ///
+    /// @param signature Its signature.
+    ///
+    /// @return A name that no group has.
+    fn new_id(&self, signature: &Signature) -> String {
+        let digits = signature.to_string();
+        let same = |group: &&Group| group.signature.to_string() == digits;
+        match self.groups.iter().filter(same).count() {
+            0 => digits,
+            earlier => format!("{digits}-{}", earlier.saturating_add(1)),
+        }
     }
 
     /// @brief Gives the name of the target.
@@ -337,12 +484,28 @@ impl TriageReport {
         &self.ungrouped
     }
 
-    /// @brief Gives the inputs with which the target did not fail.
+    /// @brief Gives the inputs that did not do again what they are known for.
     ///
-    /// @return Their names.
+    /// @return They, and how each run ended.
     #[must_use]
-    pub fn not_reproduced(&self) -> &[Text] {
+    pub fn not_reproduced(&self) -> &[NotReproduced] {
         &self.not_reproduced
+    }
+
+    /// @brief Gives the inputs that were not run.
+    ///
+    /// @return They, and the reasons.
+    #[must_use]
+    pub fn not_run(&self) -> &[NotRun] {
+        &self.not_run
+    }
+
+    /// @brief Tells how many inputs nobody looked at.
+    ///
+    /// @return How many were over a limit.
+    #[must_use]
+    pub const fn omitted(&self) -> u64 {
+        self.omitted
     }
 
     /// @brief Counts the findings.
@@ -367,5 +530,36 @@ impl TriageReport {
             .iter()
             .filter(|group| group.class() == class)
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_with_the_same_digits_have_different_names() {
+        let policy = SignaturePolicy::default();
+        let mut report = TriageReport::new(b"", policy, TriageLimits::default());
+        let mut ids = Vec::new();
+        for (hash, kind) in [(7, "a"), (7, "b"), (8, "a"), (7, "c")] {
+            let signature = Signature::forged(hash, kind);
+            let id = report.new_id(&signature);
+            ids.push(id.clone());
+            report.groups.push(Group {
+                id,
+                signature,
+                findings: Vec::new(),
+                worst: 0,
+            });
+        }
+        let expected = [
+            "0000000000000007",
+            "0000000000000007-2",
+            "0000000000000008",
+            "0000000000000007-3",
+        ];
+        assert_eq!(ids, expected);
+        assert!(!report.is_full());
     }
 }

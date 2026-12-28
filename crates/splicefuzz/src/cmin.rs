@@ -13,9 +13,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use splicefuzz_core::coverage::{Buckets, Raw, Trace};
+use splicefuzz_core::coverage::Buckets;
 use splicefuzz_core::{Escaped, Signal};
-use splicefuzz_engine::{CminConfig, Execution, Executor, Fate};
+use splicefuzz_engine::{CminConfig, Fate};
 use splicefuzz_exec::{
     CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings, TargetCommand, TargetGuards,
 };
@@ -23,7 +23,8 @@ use splicefuzz_store::{CorpusDirectory, FileName, Seed, SeedLimits, Seeds, Skipp
 
 use crate::fuzz::{MAX_EDGES, MAX_LEN, report};
 use crate::repro::LEFT_BEHIND;
-use crate::{Error, ExecError, target};
+use crate::watched::Watched;
+use crate::{Error, target};
 
 mod json;
 
@@ -118,14 +119,7 @@ impl CminOptions {
             ..Settings::default()
         };
         let executor = ForkExec::new(command, settings)?;
-        let left_behind = false;
-        Ok((
-            Watched {
-                executor,
-                left_behind,
-            },
-            program,
-        ))
+        Ok((Watched::new(executor), program))
     }
 }
 
@@ -266,46 +260,6 @@ fn total(sizes: impl Iterator<Item = usize>) -> u64 {
     sizes
         .map(|size| u64::try_from(size).unwrap_or(u64::MAX))
         .fold(0, u64::saturating_add)
-}
-
-/// @brief The executor, and what it left behind in any of the runs.
-struct Watched {
-    /// @brief Runs the target.
-    executor: ForkExec,
-    /// @brief Whether some process could not be ended.
-    left_behind: bool,
-}
-
-impl Executor for Watched {
-    type Error = ExecError;
-
-    /// @brief Counts the positions.
-    ///
-    /// @return How many there are.
-    fn map_len(&self) -> usize {
-        self.executor.map_len()
-    }
-
-    /// @brief Runs the target, and looks at what is left of it.
-    ///
-    /// @param input The input.
-    ///
-    /// @param\[out\] trace Receives what it reached.
-    ///
-    /// @return How it ended.
-    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, ExecError> {
-        let result = self.executor.run(input, trace);
-        let sweep = self.executor.last_sweep();
-        self.left_behind |= sweep.is_some_and(|sweep| !sweep.complete);
-        result
-    }
-
-    /// @brief Gives what the target wrote.
-    ///
-    /// @return The bytes.
-    fn diagnostics(&self) -> &[u8] {
-        self.executor.diagnostics()
-    }
 }
 
 /// @brief Finds a few files of a corpus that together reach what all of them do, and

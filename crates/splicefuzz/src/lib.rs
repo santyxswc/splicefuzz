@@ -25,6 +25,9 @@
 //! * [`comparisons()`]: runs a target once on an input, and lists what it compared.
 //! * [`cmin()`]: finds a few files of a corpus that together reach what all of them
 //!   do.
+//! * [`triage()`]: runs the findings of a campaign again, puts them in groups by their
+//!   signatures, and writes a report.
+//! * [`tmin()`]: makes an input smaller while it shows the same.
 //! * [`doctor()`]: says what this host offers.
 //!
 //! The pieces of a mutator that no use case has yet are here too, for the program
@@ -84,6 +87,9 @@ pub mod lineage;
 pub mod repro;
 pub mod showmap;
 mod target;
+pub mod tmin;
+pub mod triaging;
+mod watched;
 
 pub use cc::{CcOptions, Language, cc};
 pub use cmin::{CminOptions, CminReport, cmin};
@@ -97,6 +103,9 @@ pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};
 
+pub use tmin::{Keep, Kept, TminOptions, TminReport, tmin};
+pub use triaging::{TriageOptions, TriagedCampaign, triage};
+
 pub use splicefuzz_core::comparison;
 pub use splicefuzz_core::coverage::Buckets;
 pub use splicefuzz_core::dictionary::{
@@ -106,7 +115,7 @@ pub use splicefuzz_core::{Escaped, Signal, Verdict};
 pub use splicefuzz_engine::{
     BlockSizes, Budget, CampaignConfig, Compared, ComparisonLog, Cost, Coverage, Event, EventSink,
     FindingCounts, FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction,
-    Schedule, StopReason, StopSignal, Summary, Trimmed,
+    Schedule, StopReason, StopSignal, Summary, TminEnd, Trimmed,
 };
 pub use splicefuzz_exec::{
     CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,
@@ -115,8 +124,8 @@ pub use splicefuzz_mutators::{Havoc, HavocConfig, splice, walk};
 pub use splicefuzz_os::file::ReadError;
 pub use splicefuzz_os::probe::signal_name;
 pub use splicefuzz_store::{
-    CorpusError, DictionaryLoadError, FileName, SavedInput, SkipReason, Skipped, Step, StoreError,
-    load_dictionary,
+    CorpusError, DictionaryLoadError, FileName, ReportError, SavedInput, SkipReason, Skipped, Step,
+    StoreError, load_dictionary,
 };
 pub use splicefuzz_triage as triage;
 

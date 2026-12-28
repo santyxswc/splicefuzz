@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use splicefuzz::{
     CminReport, ComparisonsReport, ErrorClass, FuzzReport, ReproReport, ShowmapReport,
+    TriagedCampaign,
 };
 
 /// @brief How the program ends. The numbers are part of its interface.
@@ -51,17 +52,23 @@ Exit codes: the one of the compiler. If it could not do its work:
 pub const HELP: &str = "\
 Exit codes:
   0  The command finished. For repro, showmap, fuzz and cmin: the target
-     always ended by itself, with any exit code, and that is not a finding
+     always ended by itself, with any exit code, and that is not a finding.
+     For triage: no input made it fail again. For tmin: the result was
+     written, whatever the input does
   1  There is a finding: the target crashed or did not end in time. For fuzz,
      also if a new process did not do it again. For cmin, with at least one
-     file, and the others were reduced
-  2  The arguments, the input, the seeds or the output directory were refused
-  3  The target is missing or cannot be executed; for showmap and cmin, and for
-     fuzz without --blind, it was not built with splicefuzz cc, its coverage
-     cannot be read or it cannot do what --executor needs
+     file, and the others were reduced. For triage, there is a group
+  2  The arguments, the input, the seeds or the output directory were refused;
+     for tmin, also an input that does not do the same each time or has nothing
+     to keep
+  3  The target is missing or cannot be executed; for showmap, cmin and
+     tmin --keep edges, and for fuzz without --blind, it was not built with
+     splicefuzz cc, its coverage cannot be read or it cannot do what
+     --executor needs
   4  The system failed or a file could not be written; for repro, the verdict
      cannot be trusted: the target completed and left a sanitizer report; for
-     lineage, the output directory contradicts itself";
+     triage, that happened and there is no group; for lineage, the output
+     directory contradicts itself";
 
 impl From<Exit> for ExitCode {
     /// @brief Converts to the type that `main` returns.
@@ -150,6 +157,24 @@ impl From<&CminReport> for Exit {
     fn from(report: &CminReport) -> Self {
         if report.has_findings() {
             Self::Finding
+        } else {
+            Self::Clean
+        }
+    }
+}
+
+impl From<&TriagedCampaign> for Exit {
+    /// @brief Judges a triage.
+    ///
+    /// @param campaign What came out of it.
+    ///
+    /// @return The code. A run that contradicts itself counts only if nothing else says
+    /// that there is a bug.
+    fn from(campaign: &TriagedCampaign) -> Self {
+        if campaign.has_findings() {
+            Self::Finding
+        } else if campaign.contradictory() > 0 {
+            Self::Infrastructure
         } else {
             Self::Clean
         }

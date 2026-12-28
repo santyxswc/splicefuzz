@@ -12,4 +12,7 @@
 mod cmin;
 mod comparisons;
 mod repro;
+mod scripted;
 mod showmap;
+mod tmin;
+mod triage;

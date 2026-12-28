@@ -23,3 +23,4 @@ mod hostile_map;
 mod input;
 mod support;
 mod symbolizer;
+mod tmin;

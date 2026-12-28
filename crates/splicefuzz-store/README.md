@@ -43,4 +43,6 @@ A crash that a new process did not repeat is a `FindingKind::NotReproduced`. It 
 
 `load_dictionary` reads the file of a dictionary with the rules of a seed, and `CorpusDirectory` writes a directory that has inputs and nothing else, such as a corpus that was reduced.
 
+`OutputDirectory::findings` lists the saved crashes and hangs, the smallest first, with the reason for each entry that is not one. `ReportDirectory` writes the directory of a triage: the report in three forms, and a package for each group.
+
 The layout of the directory is specified in [`docs/output-directory.md`](https://github.com/santyxswc/splicefuzz/blob/main/docs/output-directory.md).

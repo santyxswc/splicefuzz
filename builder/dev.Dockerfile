@@ -51,6 +51,13 @@ RUN rustup component add rustfmt clippy llvm-tools \
 COPY install-tool.sh tools.lock /opt/splicefuzz/
 RUN /opt/splicefuzz/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable
 
+# The test of SARIF validates against the schema of OASIS, which is in the
+# repository (testing/schemas). It is the last layer, so the ones above stay.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-jsonschema \
+    && rm -rf /var/lib/apt/lists/*
+
 # Containers run as an arbitrary uid on a read-only root: the registry lives in
 # a volume and anything written to HOME goes to the tmpfs. An empty
 # DEBUGINFOD_URLS keeps the symbolizer from looking for debug files online.

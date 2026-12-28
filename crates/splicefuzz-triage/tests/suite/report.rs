@@ -11,8 +11,8 @@
 
 use splicefuzz_core::Verdict;
 use splicefuzz_triage::{
-    CLASS_NOTE, Class, Full, Limits, Origin, SignaturePolicy, TriageLimits, TriageReport, diagnose,
-    markdown,
+    Added, CLASS_NOTE, Class, Full, Limits, Origin, Package, SignaturePolicy, TriageLimits,
+    TriageReport, diagnose, markdown, package_page,
 };
 
 use crate::diagnosis::{ASAN, UBSAN, aborted, crashed};
@@ -75,7 +75,7 @@ fn findings_are_grouped_and_the_worst_group_comes_first() {
     assert_eq!(report.findings(), 5);
     assert_eq!(report.groups_of(Class::Stop), 1);
     assert_eq!(report.groups_of(Class::Undefined), 0);
-    assert_eq!(report.not_reproduced()[0].as_bytes(), b"fine");
+    assert_eq!(report.not_reproduced()[0].name.as_bytes(), b"fine");
     assert_eq!(report.target().as_bytes(), b"target");
 
     let origins: Vec<&str> = groups
@@ -177,7 +177,8 @@ fn the_page() {
         "# Triage of `target`\n\n\
          | | |\n| --- | ---: |\n| Findings | 1 |\n| Groups | 1 |\n\
          | Groups of class memory-corruption | 1 |\n| Findings without a group | 0 |\n\
-         | Inputs that did not reproduce | 0 |\n\n{CLASS_NOTE}\n\n\
+         | Inputs that did not reproduce | 0 |\n\
+         | Inputs that were not run | 0 |\n| Inputs over the limits | 0 |\n\n{CLASS_NOTE}\n\n\
          A group has the findings with the same signature (`3-functions`), which are probably one \
          bug. The kinds, the names and the places are what the target wrote.\n\n\
          | Signature | Class | Kind | CWE | Function | Findings |\n\
@@ -191,6 +192,91 @@ fn the_page() {
     );
     assert_eq!(page, expected);
     assert!(markdown(&empty()).ends_with("wrote.\n"));
+}
+
+#[test]
+fn an_input_that_is_not_a_finding_is_listed_with_the_reason() {
+    let mut report = limited(TriageLimits {
+        max_findings: 3,
+        ..TriageLimits::default()
+    });
+    // It crashed, and whoever ran it wanted something else.
+    let added = report.add_not_reproduced(b"other", &aborted(ASAN)).unwrap();
+    assert_eq!(added, Added::NotReproduced);
+    let quiet = diagnose(
+        Verdict::Completed { exit_code: 7 },
+        ASAN.as_bytes(),
+        &Limits::default(),
+    );
+    report.add(b"quiet", &quiet).unwrap();
+    report.add_not_run(b"link`", "it is\n`a link`").unwrap();
+    assert!(report.is_full());
+    assert_eq!(report.add_not_run(b"x", ""), Err(Full { max_findings: 3 }));
+    assert!(report.add_not_reproduced(b"x", &quiet).is_err());
+    report.omit(2);
+    assert_eq!((report.findings(), report.newest()), (0, None));
+    assert_eq!((report.not_run().len(), report.omitted()), (1, 2));
+    let contradictory: Vec<bool> = report
+        .not_reproduced()
+        .iter()
+        .map(|run| run.contradictory)
+        .collect();
+    assert_eq!(contradictory, [false, true]);
+    let page = markdown(&report);
+    check_page(&page);
+    for line in [
+        "| Inputs over the limits | 2 |",
+        "- `other`: crashed with signal 6",
+        "- `quiet`: completed with exit code 7, and left a report of a sanitizer",
+        "- `link\\x60`: `it is\\x0a\\x60a link\\x60`",
+    ] {
+        assert!(page.lines().any(|it| it == line), "{line}\n{page}");
+    }
+}
+
+#[test]
+fn the_page_of_an_example() {
+    let mut report = empty();
+    assert_eq!(report.add(b"x`", &aborted(ASAN)), Ok(Added::NewGroup));
+    let group = report.newest().unwrap();
+    let mut package = Package {
+        version: "splicefuzz 1",
+        command: "splicefuzz repro input -- /a",
+        policy: report.policy(),
+        verdict: aborted(ASAN).verdict,
+        input_len: 3,
+        remarks: &[],
+    };
+    let page = package_page(group, &package);
+    let id = &group.id;
+    assert!(page.starts_with(&format!(
+        "# {id}\n\n- `input`: a copy of `x\\x60`. Its size in bytes is 3\n"
+    )));
+    for text in [
+        "\n\n    splicefuzz repro input -- /a\n\n",
+        "\nThe target crashed with signal 6 here, with splicefuzz 1.\n",
+        &format!("- Signature: `{id}`\n- Made of: `3-functions`\n"),
+        "- Kind: `heap-use-after-free write`\n",
+        "- Frames of the signature: `put`\n",
+    ] {
+        assert!(page.contains(text), "{text}\n{page}");
+    }
+    assert!(page.ends_with(&format!("\n\n{CLASS_NOTE}\n")));
+    assert!(!page.contains("odd"));
+
+    // The quoting of a shell is not changed.
+    package.command = r"repro input -- 'it'\''s' $'a\012b'";
+    let page = package_page(group, &package);
+    assert!(page.contains("\n\n    repro input -- 'it'\\''s' $'a\\012b'\n\n"));
+
+    // Whatever a caller gives, it stays in its line.
+    let remarks = ["one`\n# evil".to_owned()];
+    package.remarks = &remarks;
+    package.command = "a\n# evil\x1b";
+    let page = package_page(group, &package);
+    assert!(page.contains("\n    a\\x0a# evil\\x1b\n"));
+    assert!(page.contains("\n- one\\x60\\x0a# evil\n") || page.contains("- `one\\x60"));
+    assert!(!page.contains("\n# evil"));
 }
 
 #[test]

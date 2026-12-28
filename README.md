@@ -21,11 +21,13 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - `fuzz` also takes dictionaries (`-x`), and joins the start of one input with the end of another when its queue gives nothing new. Each mechanism has a switch, and [`docs/ablation.md`](docs/ablation.md) has what each one is worth, also where it is worth nothing that could be measured.
 - `splicefuzz cmin` copies to a new directory a few files of a corpus that together reach exactly what all of them do.
 - `splicefuzz lineage` rebuilds a saved input from the seed it comes from, and shows each operation.
-- `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the AddressSanitizer report it left.
+- `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal or timeout) and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer it left.
+- `splicefuzz triage` runs the crashes and the hangs of a campaign again and puts the ones that are probably the same bug in one group. It writes a report in Markdown, JSON and SARIF, and for each group a directory with an input and the command that runs it again. A group is a guess, and [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) says where it fails. It is not in a release yet.
+- `splicefuzz tmin` makes one input smaller while it shows the same bug, or while it reaches the same edges. It is not in a release yet.
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
-- The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
+- The parser of the reports of the sanitizers and the rules of the groups are a library of their own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats a report as hostile text.
 
-What it does not do yet: `fuzz` does not minimize a crash and does not group crashes by cause. That is [planned](#versions). It only gets through a comparison if the program compares the bytes of the input as they are. A value that is changed first, such as a number in decimal, or a change that needs a new checksum, still stops it ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy)).
+What it does not do yet: `fuzz` does not group or minimize the crashes by itself, `triage` and `tmin` do it afterwards. It only gets through a comparison if the program compares the bytes of the input as they are. A value that is changed first, such as a number in decimal, or a change that needs a new checksum, still stops it ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy)).
 
 **The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
 
@@ -109,7 +111,7 @@ verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
-report     no AddressSanitizer report
+report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
 
@@ -285,6 +287,41 @@ stack
 ...
 ```
 
+**`triage` says how many bugs these are**, as far as it can tell. Here the 8 saved crashes are one:
+
+```sh
+./dev.sh target/release/splicefuzz triage target/persistent --no-core --source-root /work --report target/triage -- target/echo-records
+```
+
+```text
+found      8 findings in 1 group
+  d0da7d2c5722990f invalid-read: heap-buffer-overflow read in answer at /work/targets/harnesses/echo-records.c:31:5 (8 inputs, such as crashes/id:000004,sig:06)
+signature  3-functions
+names      from /usr/lib/llvm-23/bin/llvm-symbolizer
+campaign   target/persistent
+target     /work/target/echo-records
+report     target/triage
+```
+
+`target/triage` has the report in its three forms, and in `groups/d0da7d2c5722990f/` the smallest of these inputs with the command that runs it again.
+
+**`tmin` makes one of them smaller.** The result is `e0`: a record that says it has 48 bytes and has none.
+
+```sh
+./dev.sh target/release/splicefuzz tmin target/persistent/crashes/id:000001,sig:06 -o target/small -- target/echo-records
+```
+
+```text
+size       2 of 27 bytes
+kept       signature d0da7d2c5722990f (3-functions): heap-buffer-overflow read in answer
+verdict    crashed with SIGABRT (signal 6)
+ran        3 executions of the input and 16 smaller or simpler ones: 6 did the same, and 0 failed in another way
+stopped    at a fixed point
+input      target/persistent/crashes/id:000001,sig:06
+target     /work/target/echo-records
+output     target/small
+```
+
 **`cmin` reduces the queue** to the files that are needed to reach what all of them do:
 
 ```sh
@@ -300,7 +337,7 @@ target     /work/target/echo-records
 output     target/reduced
 ```
 
-The output directory of a campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
+The output directory of a campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
 
 [`docs/cli.md`](docs/cli.md) has every option and exit code, with an example of each output.
 

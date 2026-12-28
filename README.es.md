@@ -21,11 +21,13 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `fuzz` acepta además diccionarios (`-x`), y une el principio de una entrada con el final de otra cuando su cola ya no da nada nuevo. Cada mecanismo tiene su opción, y en [`docs/ablation.md`](docs/ablation.md) (en inglés) está lo que vale cada uno, también cuando no vale nada que se haya podido medir.
 - `splicefuzz cmin` copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
 - `splicefuzz lineage` reconstruye una entrada guardada a partir de la semilla de la que viene, y muestra cada operación.
-- `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer que haya dejado.
+- `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer o de UndefinedBehaviorSanitizer que haya dejado.
+- `splicefuzz triage` ejecuta otra vez los fallos y los cuelgues de una campaña y junta en un grupo los que probablemente son el mismo error. Escribe un informe en Markdown, JSON y SARIF y, por cada grupo, un directorio con una entrada y la orden que la vuelve a ejecutar. Un grupo es una conjetura, y [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) (en inglés) dice dónde falla. Todavía no está en ninguna release.
+- `splicefuzz tmin` hace más pequeña una entrada mientras muestre el mismo error, o mientras llegue a las mismas aristas. Todavía no está en ninguna release.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
-- El parser de informes de AddressSanitizer es una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata el informe como texto hostil.
+- El parser de los informes de los sanitizers y las reglas de los grupos son una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata cada informe como texto hostil.
 
-Lo que todavía no hace: `fuzz` no minimiza un fallo ni agrupa los fallos por causa. Eso está [previsto](#versiones). Y solo pasa una comparación si el programa compara los bytes de la entrada tal como están. Lo siguen deteniendo un valor que se transforma antes, como un número en decimal, y un cambio que exige otra suma de comprobación ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy), en inglés).
+Lo que todavía no hace: `fuzz` no agrupa ni minimiza los fallos por sí mismo; eso lo hacen después `triage` y `tmin`. Y solo pasa una comparación si el programa compara los bytes de la entrada tal como están. Lo siguen deteniendo un valor que se transforma antes, como un número en decimal, y un cambio que exige otra suma de comprobación ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy), en inglés).
 
 **El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 
@@ -109,7 +111,7 @@ verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
-report     no AddressSanitizer report
+report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
 
@@ -285,6 +287,41 @@ stack
 ...
 ```
 
+**`triage` dice cuántos errores son**, hasta donde se puede saber. Aquí los 8 fallos guardados son uno solo:
+
+```sh
+./dev.sh target/release/splicefuzz triage target/persistent --no-core --source-root /work --report target/triage -- target/echo-records
+```
+
+```text
+found      8 findings in 1 group
+  d0da7d2c5722990f invalid-read: heap-buffer-overflow read in answer at /work/targets/harnesses/echo-records.c:31:5 (8 inputs, such as crashes/id:000004,sig:06)
+signature  3-functions
+names      from /usr/lib/llvm-23/bin/llvm-symbolizer
+campaign   target/persistent
+target     /work/target/echo-records
+report     target/triage
+```
+
+En `target/triage` queda el informe en sus tres formas y, en `groups/d0da7d2c5722990f/`, la más pequeña de esas entradas con la orden que la vuelve a ejecutar.
+
+**`tmin` hace más pequeña una de ellas.** El resultado es `e0`: un registro que dice tener 48 bytes y no tiene ninguno.
+
+```sh
+./dev.sh target/release/splicefuzz tmin target/persistent/crashes/id:000001,sig:06 -o target/small -- target/echo-records
+```
+
+```text
+size       2 of 27 bytes
+kept       signature d0da7d2c5722990f (3-functions): heap-buffer-overflow read in answer
+verdict    crashed with SIGABRT (signal 6)
+ran        3 executions of the input and 16 smaller or simpler ones: 6 did the same, and 0 failed in another way
+stopped    at a fixed point
+input      target/persistent/crashes/id:000001,sig:06
+target     /work/target/echo-records
+output     target/small
+```
+
 **`cmin` reduce la cola** a los archivos que hacen falta para llegar a lo mismo que todos juntos:
 
 ```sh
@@ -300,7 +337,7 @@ target     /work/target/echo-records
 output     target/reduced
 ```
 
-El directorio de salida de una campaña no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent` y `target/reduced` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
+El directorio de salida de una campaña no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` y `target/reduced` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
 
 En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y los códigos de salida, con un ejemplo de cada salida.
 

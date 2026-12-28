@@ -21,6 +21,9 @@
 //! * [`showmap()`]: runs a target once and lists what the input reached.
 //! * [`comparisons()`]: runs a target once and lists what it compared.
 //! * [`cmin()`]: finds a few inputs that together reach what all of them do.
+//! * [`Triage`]: runs saved findings again, one by one, and puts them in groups.
+//! * [`tmin()`]: makes an input smaller while an [`Oracle`] says that it still shows
+//!   what matters.
 //!
 //! The ports:
 //!
@@ -54,6 +57,7 @@
 
 extern crate alloc;
 
+mod blocks;
 mod campaign;
 mod cmin;
 mod compared;
@@ -69,6 +73,8 @@ mod repro;
 mod scheduler;
 mod showmap;
 mod stage;
+mod tmin;
+mod triage;
 
 pub use campaign::{
     BlockSizes, Budget, CampaignConfig, CampaignError, Cost, Coverage, Deadline, DeadlineRule,
@@ -93,6 +99,11 @@ pub use scheduler::{
 pub use showmap::{Place, Reached, Shown, Symbolizer, showmap};
 pub use splicefuzz_triage::ReportOutcome;
 pub use stage::{Material, Random, Stage, Turn, Unreadable};
+pub use tmin::{
+    KeptPositions, Minimized, Oracle, Run, SameEdges, SameSignature, TminConfig, TminEnd,
+    TminError, tmin,
+};
+pub use triage::{Case, Known, Triage, Triaged};
 
 /// @brief Compiles the example of the README with the other examples.
 #[cfg(doctest)]
