@@ -203,10 +203,14 @@ Each start of the target needs some milliseconds more, and `elapsed` in the outp
 | --- | --- | --- |
 | The development container, `./dev.sh`, with the default seccomp profile of Docker | denied | denied, because they need the others |
 | The same with `./dev.sh userns` | work | work |
-| A hosted runner of GitHub (Linux 7.0.0-1020-azure) | could be created with v0.7.0 | not known yet |
+| A hosted runner of GitHub (Ubuntu, Linux 7.0.0-1020-azure), in the container of `./dev.sh userns` | denied as the runner comes: `cannot map the user: Permission denied` | denied, because they need the others |
+| The same after `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which is how CI runs the tests of the sandbox | work | work |
+| A hosted runner of GitHub, outside of a container | could be created with v0.7.0 | not known yet |
 | The development machine (Linux 7.3.9, Arch Linux) | could be created with v0.7.0 | not known yet |
 
 "Could be created" is what `doctor` of v0.7.0 found: it did not write the maps or mount anything. Since then it does, and CI keeps its answer in the artifact `doctor` of each run.
+
+**Ubuntu** lets a program without an AppArmor profile of its own create a user namespace and then gives it no capability there, so nothing can be done in it. `doctor` and the line `sandbox` then say `cannot map the user: Permission denied`. The setting `kernel.apparmor_restrict_unprivileged_userns=0` turns that off for the whole machine, which is a decision about the machine and not about splicefuzz.
 
 ## Limits
 
