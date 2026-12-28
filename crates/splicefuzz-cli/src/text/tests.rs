@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use splicefuzz::doctor::Check;
 use splicefuzz::repro::Symbolizer;
-use splicefuzz::triage::{Limits, parse_asan};
+use splicefuzz::triage::{Limits, diagnose};
 use splicefuzz::{Reproduction, Signal};
 
 use super::*;
@@ -26,7 +26,7 @@ use super::*;
 ///
 /// @return The run of process 7.
 fn run(verdict: Verdict, diagnostics: &[u8]) -> ReproReport {
-    let report = parse_asan(diagnostics, &Limits::default());
+    let report = diagnose(verdict, diagnostics, &Limits::default()).report;
     ReproReport {
         input: "input".into(),
         input_len: 1,
@@ -34,7 +34,7 @@ fn run(verdict: Verdict, diagnostics: &[u8]) -> ReproReport {
         result: Reproduction {
             verdict,
             elapsed: Duration::from_micros(12_345),
-            report: report.map_or(ReportOutcome::None, ReportOutcome::Asan),
+            report,
             diagnostics: diagnostics.to_vec(),
         },
         pid: Some(7),
@@ -59,7 +59,7 @@ fn a_run_without_a_report_takes_a_few_lines() {
          elapsed    12.3 ms\n\
          input      input (1 byte)\n\
          target     /target\n\
-         report     no AddressSanitizer report\n\
+         report     no AddressSanitizer or UndefinedBehaviorSanitizer report\n\
          standard error: empty\n"
     );
 }
@@ -74,6 +74,21 @@ fn processes_that_were_left_are_a_warning() {
         text.contains("\nwarning    not every process that the target left could be ended"),
         "{text}"
     );
+}
+
+#[test]
+fn a_report_that_does_not_explain_the_signal_is_a_warning() {
+    let report = b"==7==ERROR: AddressSanitizer: SEGV on address 0x000000000010\n";
+    let text = repro(&run(crashed(), report), Style::PLAIN);
+    assert!(
+        text.contains(
+            "\nwarning    the target ended with signal 11, and a sanitizer ends it with signal 6: "
+        ),
+        "{text}"
+    );
+    let signal = Signal::new(6).unwrap();
+    let text = repro(&run(Verdict::Crashed { signal }, report), Style::PLAIN);
+    assert!(!text.contains("warning"), "{text}");
 }
 
 #[test]

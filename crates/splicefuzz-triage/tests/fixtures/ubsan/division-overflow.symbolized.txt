@@ -1,0 +1,7 @@
+/src/division-overflow.c:2:93: runtime error: division of -2147483648 by -1 cannot be represented in type 'int'
+    #0 0x55a62a8cf826 in main /src/division-overflow.c:2:93
+    #1 0x7f2d004d9ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f2d004d9d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55a62a8a23c0 in _start (/build/division-overflow+0x53c0) (BuildId: be1deefcb68edf3c26d3ea05c3dcc517cadbc3c3)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/division-overflow.c:2:93

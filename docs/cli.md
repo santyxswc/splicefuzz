@@ -838,10 +838,13 @@ The target reads the input from its standard input. If one of its arguments is `
 
 **Core dumps.** AddressSanitizer has a limit of its own: by default it disables the core dump of a program built with it (its option `disable_coredump`). `--env ASAN_OPTIONS=disable_coredump=0` leaves the decision to your limits.
 
+**Reports.** `repro` reads the reports of AddressSanitizer and UndefinedBehaviorSanitizer. If there are both, it shows the one that starts last. [`triage.md`](triage.md#what-happened) says how it decides, and which forms are not read.
+
 **What the report is worth.** The report is text that the target wrote. `repro` warns when it does not add up:
 
 - The target completed and there is a report. The exit code is then 4.
-- The report names another process than the one that was started. A child wrote it, or it is forged.
+- The target ended with another signal than SIGABRT. The sanitizers end a program with that one, so the report is not the reason.
+- The report names another process than the one that was started. A child wrote it, or it is forged. The report of a check of UndefinedBehaviorSanitizer names no process.
 - There are several reports. Only the last one is read.
 - Some process that the target left could not be ended.
 
@@ -888,6 +891,16 @@ standard error: 2633 bytes
   |     #2 0x7f1b42f9bca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
   |
   | SUMMARY: AddressSanitizer: heap-buffer-overflow /work/testing/programs/heap-overflow.c:18:22 in main
+```
+
+For undefined behavior the report has a sentence and a place, which are there without a symbolizer too:
+
+```text
+report     UndefinedBehaviorSanitizer: signed-integer-overflow
+message    signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+place      testing/programs/signed-overflow.c:15:15
+stack
+  #0   main /work/testing/programs/signed-overflow.c:15:15
 ```
 
 ### JSON
@@ -971,7 +984,8 @@ With `--format json` the output is one object. This is another run of the same c
 
 - `verdict.kind` is `completed`, with `exit_code`; `crashed`, with `signal` and `signal_name`; or `timed_out`.
 - `finding` is `true` for a crash and a timeout. `contradictory` is `true` for the case with the exit code 4.
-- `sanitizer.status` is `none`; `asan`, with `report`; or `malformed`, with `error`. Reports of UndefinedBehaviorSanitizer are not read yet and count as `none`.
+- `sanitizer.status` is `none`; `asan` or `ubsan`, with `report`; or `malformed`, with `error`.
+- The `report` of `ubsan` has the same fields, and besides `message`, `file`, `line` and `column`: the sentence and the place of the error. Its `pid` is `null`, unless the runtime caught a signal. Then the four others are `null`.
 - `report_pid_matches` and `symbolization.symbolized` are `null` if there is nothing to say.
 - `symbolization.symbolizer` is `program`, with `path`; `not_found`; or `disabled`. `reason` says why there are no names.
 - The role of a stack is `error`, `freed_by`, `allocated_by` or `other`.

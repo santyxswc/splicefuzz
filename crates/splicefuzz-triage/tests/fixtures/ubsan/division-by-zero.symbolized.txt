@@ -1,0 +1,7 @@
+/src/division-by-zero.c:1:84: runtime error: division by zero
+    #0 0x55d5ff284812 in main /src/division-by-zero.c:1:84
+    #1 0x7f8ca080dca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f8ca080dd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55d5ff2573c0 in _start (/build/division-by-zero+0x53c0) (BuildId: 53f2d7865827a86b06cd0b0936c57796071cad0f)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/division-by-zero.c:1:84

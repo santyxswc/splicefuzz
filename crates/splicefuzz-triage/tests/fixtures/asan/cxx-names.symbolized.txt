@@ -1,0 +1,51 @@
+=================================================================
+==53==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7b33f7fe0020 at pc 0x55fcee805d62 bp 0x7ffe772d7100 sp 0x7ffe772d70f8
+READ of size 4 at 0x7b33f7fe0020 thread T0
+    #0 0x55fcee805d61 in (anonymous namespace)::Box<int>::get(unsigned long) const /src/names.cc:4:102
+    #1 0x55fcee805d15 in int twice<int>((anonymous namespace)::Box<int> const&, unsigned long) /src/names.cc:6:95
+    #2 0x55fcee805ccf in inlined(Index const&, (anonymous namespace)::Box<int> const&) /src/names.cc:8:102
+    #3 0x55fcee805ccf in main::$_0::operator()(unsigned long) const /src/names.cc:11:61
+    #4 0x55fcee805c5a in main /src/names.cc:12:10
+    #5 0x7f13f8e20ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #6 0x7f13f8e20d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #7 0x55fcee711370 in _start (/build/names+0x2e370) (BuildId: 367c6e9a83f2b8f2cd309c15a3a9f291ab8bc062)
+
+0x7b33f7fe0020 is located 0 bytes after 16-byte region [0x7b33f7fe0010,0x7b33f7fe0020)
+allocated by thread T0 here:
+    #0 0x55fcee7c14f8 in malloc (/build/names+0xde4f8) (BuildId: 367c6e9a83f2b8f2cd309c15a3a9f291ab8bc062)
+    #1 0x55fcee805c3c in main /src/names.cc:10:33
+    #2 0x7f13f8e20ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow /src/names.cc:4:102 in (anonymous namespace)::Box<int>::get(unsigned long) const
+Shadow bytes around the buggy address:
+  0x7b33f7fdfd80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b33f7fdfe00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b33f7fdfe80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b33f7fdff00: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x7b33f7fdff80: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x7b33f7fe0000: fa fa 00 00[fa]fa fa fa fa fa fa fa fa fa fa fa
+  0x7b33f7fe0080: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b33f7fe0100: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b33f7fe0180: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b33f7fe0200: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x7b33f7fe0280: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==53==ABORTING

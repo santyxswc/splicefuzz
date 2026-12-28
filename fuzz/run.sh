@@ -40,9 +40,8 @@ esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
 [ $# -gt 0 ] ||
-    set -- asan_report channel comparison_log coverage_map dictionary favored_set lineage_record \
-        mutation_replay protocol \
-        symbols
+    set -- asan_report channel comparison_log coverage_map crash_signature dictionary \
+        favored_set lineage_record mutation_replay protocol symbols ubsan_report
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -89,6 +88,20 @@ for target in "$@"; do
             seeds=
             dictionary=
             max_len=2000
+            ;;
+        crash_signature)
+            # The first byte is how the run ended, and 5 is the signal of a
+            # sanitizer. The largest fixtures are of a stack that is exhausted.
+            seeds=
+            dictionary=$fuzz/dictionaries/asan.dict
+            mkdir -p "$fuzz/corpus/$target"
+            for tool in asan ubsan; do
+                for fixture in "$fuzz"/../crates/splicefuzz-triage/tests/fixtures/$tool/*.txt; do
+                    { printf '\5' && cat "$fixture"; } \
+                        >"$fuzz/corpus/$target/$tool-$(basename "$fixture" .txt)"
+                done
+            done
+            max_len=40000
             ;;
         dictionary)
             # The first byte is the level.
@@ -139,6 +152,12 @@ for target in "$@"; do
                 >"$fuzz/corpus/$target/inlined"
             printf '\0010x0\n??\n??:0:0\n\n' >"$fuzz/corpus/$target/unknown"
             max_len=1000
+            ;;
+        ubsan_report)
+            seeds=$fuzz/../crates/splicefuzz-triage/tests/fixtures/ubsan
+            dictionary=$fuzz/dictionaries/ubsan.dict
+            # The longest fixture has 27 KiB, and most have less than 2.
+            max_len=28000
             ;;
         *)
             echo "run.sh: unknown target $target" >&2

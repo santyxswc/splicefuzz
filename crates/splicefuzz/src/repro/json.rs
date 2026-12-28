@@ -13,9 +13,11 @@
 //! the user chose is always a value, escaped, and never a name.
 
 use serde::{Serialize, Serializer};
-use splicefuzz_engine::ReportOutcome;
 use splicefuzz_monitor::json::{Ending, escaped, microseconds};
-use splicefuzz_triage::{AccessKind, AsanReport, Frame, Stack, StackRole, Text};
+use splicefuzz_triage::{
+    Access, AccessKind, AsanReport, Frame, Hints, ReportOutcome, Stack, StackRole, Text,
+    UbsanReport,
+};
 
 use super::{ReproReport, Symbolizer};
 use crate::target::escaped_path;
@@ -76,6 +78,11 @@ enum Sanitizer<'a> {
         /// @brief What it says.
         report: Report<'a>,
     },
+    /// @brief A report of UndefinedBehaviorSanitizer.
+    Ubsan {
+        /// @brief What it says.
+        report: UbsanFields<'a>,
+    },
     /// @brief One that cannot be read.
     Malformed {
         /// @brief The reason.
@@ -83,11 +90,11 @@ enum Sanitizer<'a> {
     },
 }
 
-/// @brief What an AddressSanitizer report says.
+/// @brief What the report of either sanitizer says.
 #[derive(Serialize)]
 struct Report<'a> {
     /// @brief The process that it names.
-    pid: u32,
+    pid: Option<u32>,
     /// @brief How many reports there are.
     reports_seen: u32,
     /// @brief Kind of error.
@@ -116,6 +123,22 @@ struct Report<'a> {
     omitted_lines: usize,
     /// @brief Whether the report was cut.
     truncated: bool,
+}
+
+/// @brief What the report of UndefinedBehaviorSanitizer says.
+#[derive(Serialize)]
+struct UbsanFields<'a> {
+    /// @brief The sentence of the check that failed.
+    message: Option<String>,
+    /// @brief The file of the place of the error.
+    file: Option<String>,
+    /// @brief The line.
+    line: Option<u32>,
+    /// @brief The column.
+    column: Option<u32>,
+    /// @brief The fields that a report of AddressSanitizer has too.
+    #[serde(flatten)]
+    common: Report<'a>,
 }
 
 /// @brief Remarks of the runtime about the pointer that raised a signal.
@@ -255,29 +278,78 @@ fn trace(stack: &Stack) -> Trace<'_> {
     }
 }
 
-/// @brief Describes a report.
+/// @brief Names the direction of an access.
+///
+/// @param access The access.
+///
+/// @return `read` or `write`.
+fn direction(access: Access) -> &'static str {
+    match access.kind {
+        AccessKind::Read => "read",
+        AccessKind::Write => "write",
+    }
+}
+
+/// @brief Copies the remarks about the pointer.
+///
+/// @param hints The remarks.
+///
+/// @return Their serialized form.
+fn remarks(hints: Hints) -> Remarks {
+    Remarks {
+        address_in_zero_page: hints.address_in_zero_page,
+        pc_in_zero_page: hints.pc_in_zero_page,
+        high_address: hints.high_address,
+    }
+}
+
+/// @brief Describes a report of UndefinedBehaviorSanitizer.
+///
+/// @param report The report.
+///
+/// @return Its serialized form.
+fn describe_ubsan(report: &UbsanReport) -> UbsanFields<'_> {
+    let place = report.place.as_ref();
+    UbsanFields {
+        message: report.message.as_ref().map(Text::to_string),
+        file: place.map(|place| place.file.to_string()),
+        line: place.map(|place| place.line),
+        column: place.and_then(|place| place.column),
+        common: Report {
+            pid: report.pid,
+            reports_seen: report.reports_seen,
+            kind: report.kind.to_string(),
+            access: report.access.map(direction),
+            access_size: report.access.and_then(|access| access.size),
+            address: report.address,
+            pc: report.pc,
+            thread: report.thread,
+            hints: remarks(report.hints),
+            summary: report.summary.as_ref().map(Text::to_string),
+            stacks: report.stacks.iter().map(trace).collect(),
+            omitted_stacks: report.omitted_stacks,
+            omitted_lines: report.omitted_lines,
+            truncated: report.truncated,
+        },
+    }
+}
+
+/// @brief Describes a report of AddressSanitizer.
 ///
 /// @param report The report.
 ///
 /// @return Its serialized form.
 fn describe(report: &AsanReport) -> Report<'_> {
     Report {
-        pid: report.pid,
+        pid: Some(report.pid),
         reports_seen: report.reports_seen,
         kind: report.kind.to_string(),
-        access: report.access.map(|access| match access.kind {
-            AccessKind::Read => "read",
-            AccessKind::Write => "write",
-        }),
+        access: report.access.map(direction),
         access_size: report.access.and_then(|access| access.size),
         address: report.address,
         pc: report.pc,
         thread: report.thread,
-        hints: Remarks {
-            address_in_zero_page: report.hints.address_in_zero_page,
-            pc_in_zero_page: report.hints.pc_in_zero_page,
-            high_address: report.hints.high_address,
-        },
+        hints: remarks(report.hints),
         summary: report.summary.as_ref().map(Text::to_string),
         stacks: report.stacks.iter().map(trace).collect(),
         omitted_stacks: report.omitted_stacks,
@@ -316,6 +388,9 @@ impl Serialize for ReproReport {
                 ReportOutcome::None => Sanitizer::None,
                 ReportOutcome::Asan(report) => Sanitizer::Asan {
                     report: describe(report),
+                },
+                ReportOutcome::Ubsan(report) => Sanitizer::Ubsan {
+                    report: describe_ubsan(report),
                 },
                 ReportOutcome::Malformed(error) => Sanitizer::Malformed {
                     error: error.to_string(),

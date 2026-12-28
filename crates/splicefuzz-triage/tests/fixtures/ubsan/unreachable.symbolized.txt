@@ -1,0 +1,7 @@
+/src/unreachable.c:1:62: runtime error: execution reached an unreachable program point
+    #0 0x5625a701b7c7 in main /src/unreachable.c:1:62
+    #1 0x7f208eddfca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f208eddfd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5625a6fee3c0 in _start (/build/unreachable+0x53c0) (BuildId: 05786fca7ec5b13efbbce0a7e2fbf1062c52fe47)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/unreachable.c:1:62

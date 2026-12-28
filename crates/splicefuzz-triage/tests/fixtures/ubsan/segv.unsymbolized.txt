@@ -1,0 +1,18 @@
+UndefinedBehaviorSanitizer:DEADLYSIGNAL
+==167==ERROR: UndefinedBehaviorSanitizer: SEGV on unknown address 0x000000000000 (pc 0x55e71f6c479c bp 0x7fff39d1f250 sp 0x7fff39d1f250 T167)
+==167==The signal is caused by a READ memory access.
+==167==HINT: address points to the zero page.
+    #0 0x55e71f6c479c  (/build/segv+0x3279c) (BuildId: c2c990454f9824b5c30bd31dc81eb93f0574a93a)
+    #1 0x55e71f6c47bf  (/build/segv+0x327bf) (BuildId: c2c990454f9824b5c30bd31dc81eb93f0574a93a)
+    #2 0x7fbe2a019ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7fbe2a019d64  (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55e71f6973c0  (/build/segv+0x53c0) (BuildId: c2c990454f9824b5c30bd31dc81eb93f0574a93a)
+
+==167==Register values:
+rax = 0x0000000000000000  rbx = 0x00007fff39d1f388  rcx = 0x000055e71f6d9658  rdx = 0x00007fff39d1f398
+rdi = 0x0000000000000000  rsi = 0x00007fff39d1f388  rbp = 0x00007fff39d1f250  rsp = 0x00007fff39d1f250
+ r8 = 0x0000000000000000   r9 = 0x00007fbe2a324ae0  r10 = 0x000000000000000a  r11 = 0x000000000000000f
+r12 = 0x0000000000000000  r13 = 0x00007fff39d1f398  r14 = 0x00007fbe2a355000  r15 = 0x000055e71f6d9658
+UndefinedBehaviorSanitizer can not provide additional info.
+SUMMARY: UndefinedBehaviorSanitizer: SEGV (/build/segv+0x3279c) (BuildId: c2c990454f9824b5c30bd31dc81eb93f0574a93a)
+==167==ABORTING

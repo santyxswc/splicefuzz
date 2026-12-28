@@ -64,10 +64,16 @@ pub struct HeaderLine<'a> {
 ///
 /// @param line The line.
 ///
+/// @param tool The name of the sanitizer. All of them report a signal in the same
+/// form.
+///
 /// @return The header, or `None` if the line is another one.
-pub fn find(line: &[u8]) -> Option<HeaderLine<'_>> {
+pub fn find<'a>(line: &'a [u8], tool: &[u8]) -> Option<HeaderLine<'a>> {
     let (pid, message) = split_pid(line)?;
-    let text = message.strip_prefix(b"ERROR: AddressSanitizer:")?;
+    let text = message
+        .strip_prefix(b"ERROR: ")?
+        .strip_prefix(tool)?
+        .strip_prefix(b":")?;
     Some(HeaderLine { pid, text })
 }
 
@@ -90,6 +96,15 @@ fn split_pid(line: &[u8]) -> Option<(&[u8], &[u8])> {
 /// @return What follows, or `None` if the line does not start that way.
 pub fn after_pid(line: &[u8]) -> Option<&[u8]> {
     split_pid(line).map(|(_, message)| message)
+}
+
+/// @brief Tells whether a line starts with `==<pid>==`.
+///
+/// @param line The line.
+///
+/// @return Whether a runtime signed it with the number of the process.
+pub fn has_pid(line: &[u8]) -> bool {
+    split_pid(line).is_some()
 }
 
 /// @brief Reads the header.

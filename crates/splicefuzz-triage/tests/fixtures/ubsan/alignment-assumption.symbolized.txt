@@ -1,0 +1,10 @@
+/src/alignment-assumption.c:3:112: runtime error: assumption of 32 byte alignment for pointer of type 'char *' failed
+0x558e55e44ec1: note: address is 1 aligned, misalignment offset is 1 bytes
+ 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00
+              ^
+    #0 0x558e554eb858 in main /src/alignment-assumption.c:3:87
+    #1 0x7fc703b99ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fc703b99d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x558e554be3c0 in _start (/build/alignment-assumption+0x53c0) (BuildId: 6c1f8f1d2cb3591553842d0c6fe0ab53ab2a0cb1)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/alignment-assumption.c:3:112

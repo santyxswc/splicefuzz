@@ -1,0 +1,56 @@
+# Tokens of the reports of UndefinedBehaviorSanitizer, from the runtime of clang 23.
+
+# Beginning and end of a report
+mark=": runtime error: "
+whole="\x0aa.c:1:2: runtime error: division by zero\x0a"
+signal="\x0a==1==ERROR: UndefinedBehaviorSanitizer: "
+summary="\x0aSUMMARY: UndefinedBehaviorSanitizer: undefined-behavior "
+other_tool="==1==ERROR: AddressSanitizer: "
+note=": note: pointer points here"
+
+# Places
+line_column=":1:2"
+line=":1"
+unknown="<unknown>"
+module="(/a+0x1)"
+build_id=" (BuildId: ab)"
+
+# Sentences
+signed="signed integer overflow: "
+unsigned="unsigned integer overflow: "
+negation="negation of "
+negation_end=" cannot be represented in type 'int'; cast to an unsigned type"
+division="division of "
+division_end=" by -1 cannot be represented in type 'int'"
+zero="division by zero"
+exponent="shift exponent "
+base="left shift of "
+load="load of "
+store="store to "
+member="member access within "
+null="null pointer of type "
+misaligned="misaligned address 0x1 for type 'int', which requires"
+space="address 0x1 with insufficient space for an object of type "
+vptr="address 0x1 which does not point to an object of type "
+index="index "
+bounds=" out of bounds for type "
+offset="applying non-zero offset 1 to null pointer"
+value="load of value 2, which is not a valid value for type 'bool'"
+float=" is outside the range of representable values of type "
+unreachable="execution reached an unreachable program point"
+
+# Values of a signal
+on_address=" on unknown address 0x0"
+registers=" (pc 0x1 bp 0x2 sp 0x3 T1)"
+
+# Frames
+frame_zero="    #0 0x1 in f /a.c:1:1"
+frame_one="    #1 0x1  (/a+0x1)"
+
+# Numbers at which a check changes its answer
+above_u32="4294967296"
+too_long_hex="0x10000000000000000"
+
+# What a terminal obeys
+escape="\x1b[2J"
+crlf="\x0d\x0a"

@@ -1,0 +1,7 @@
+/src/pointer-overflow.c:3:109: runtime error: pointer index expression with base 0x80007fff09dbedf8 overflowed to 0x7fff09dbedf8
+    #0 0x55f377f1397b in main /src/pointer-overflow.c:3:109
+    #1 0x7fd1e2b57ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fd1e2b57d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55f377ee63c0 in _start (/build/pointer-overflow+0x53c0) (BuildId: ba0d588534228361e00c0a8f507dbfd6a1a8dd53)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/pointer-overflow.c:3:109

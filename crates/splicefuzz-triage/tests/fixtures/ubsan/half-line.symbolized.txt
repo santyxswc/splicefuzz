@@ -1,0 +1,7 @@
+reading 12/src/half-line.c:3:123: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    #0 0x55f8978c081d in main /src/half-line.c:3:123
+    #1 0x7f99d79fcca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f99d79fcd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55f8978933d0 in _start (/build/half-line+0x53d0) (BuildId: b2a0fb9955c48e7a116aed71b4503dcdfa056c20)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/half-line.c:3:123

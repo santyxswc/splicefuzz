@@ -10,12 +10,18 @@
 //! @brief Tests of the public interface of the crate.
 
 mod check;
+mod class;
+mod diagnosis;
 mod expected;
 mod fixtures;
 mod grammar;
 mod limits;
 mod mutation;
 mod refusals;
+mod report;
 mod several;
+mod signature;
 mod symbols;
 mod text;
+mod ubsan;
+mod ubsan_expected;

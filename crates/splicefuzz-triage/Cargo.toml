@@ -1,6 +1,6 @@
 [package]
 name = "splicefuzz-triage"
-description = "What can be said about a crash without executing anything: parsers of AddressSanitizer reports and of the answers of llvm-symbolizer"
+description = "What can be said about a crash without executing anything: reports of ASan and UBSan, signatures, classes and a page"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "README.md"
-keywords = ["fuzzing", "asan", "sanitizer", "parser", "no-std"]
+keywords = ["fuzzing", "asan", "ubsan", "crash", "no-std"]
 categories = ["no-std", "parser-implementations", "development-tools::testing"]
 
 [dependencies]

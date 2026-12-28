@@ -132,3 +132,40 @@ fn a_forged_report_before_a_real_one_is_a_warning() {
         "{text}"
     );
 }
+
+#[test]
+fn a_report_of_undefined_behavior_cannot_control_the_terminal() {
+    let text =
+        b"/src/\x1b[2J\r.c:1:2: runtime error: load of misaligned address 0x000000000001 for \
+                 type '\x9b\x07', which requires 4 byte alignment\n    \
+                 #0 0x1 in \x1b]0;title\x07 /src/\xe2\x80\xae.c:1:2\n";
+    let run = |format: &str| {
+        let output = crate::support::repro()
+            .args(["--format", format])
+            .arg(crate::support::input(&format!("ubsan-{format}"), text))
+            .arg("--")
+            .arg(splicefuzz_e2e::program("echo-input"))
+            .output()
+            .unwrap();
+        // It completed, so the target wrote the report itself.
+        stdout(&output, 4)
+    };
+    let shown = run("text");
+    for line in [
+        "report     UndefinedBehaviorSanitizer: misaligned-pointer-use",
+        r"message    load of misaligned address 0x000000000001 for type '\x9b\x07', which requires 4 byte alignment",
+        r"place      /src/\x1b[2J\x0d.c:1:2",
+        "access     read at 0x1",
+        r"  #0   \x1b]0;title\x07 /src/\xe2\x80\xae.c:1:2",
+    ] {
+        assert!(shown.contains(&format!("\n{line}\n")), "{line}\n{shown}");
+    }
+    let result = crate::support::parse(&run("json"));
+    assert_eq!(result["contradictory"], true);
+    let mut found = Vec::new();
+    texts(&result, &mut found);
+    for text in &found {
+        crate::support::harmless(text.as_bytes());
+    }
+    assert_eq!(result["sanitizer"]["report"]["file"], r"/src/\x1b[2J\x0d.c");
+}

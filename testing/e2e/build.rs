@@ -275,6 +275,21 @@ const ROADBLOCKS: [&str; 11] = [
 /// bug is only seen with it.
 const HARNESSES: [(&str, bool); 2] = [("echo-records", false), ("echo-records-asan", true)];
 
+/// @brief The planted bugs of `targets/bugs`, and whether they are built with
+/// UndefinedBehaviorSanitizer and not with AddressSanitizer.
+const BUGS: [(&str, bool); 10] = [
+    ("stack-write", false),
+    ("heap-write", false),
+    ("heap-read", false),
+    ("use-after-free", false),
+    ("double-free", false),
+    ("null-dereference", false),
+    ("division-by-zero", false),
+    ("signed-overflow", true),
+    ("recursion", false),
+    ("neighbours", false),
+];
+
 /// @brief Flags that the runtime has to accept without a warning, with both
 /// sanitizers watching it.
 const CHECKED_RUNTIME: [&str; 10] = [
@@ -366,6 +381,50 @@ fn compared(clang: &OsString, runtime: &Path, sources: &Path, output: &Path) {
         cmp: true,
         ..CcOptions::new(Language::Cxx, args)
     });
+}
+
+/// @brief Compiles the planted bugs as a user would do it, each in three ways.
+///
+/// `<name>` is the usual one, `<name>-nodebug` has no debug information, and the third
+/// one has the runtime of the sanitizer in another place: `<name>-shared` takes the one
+/// of AddressSanitizer from a library, and `<name>-static` is a static program, which
+/// AddressSanitizer does not support.
+///
+/// @param clang The compiler.
+///
+/// @param output Where the programs go.
+fn bugs(clang: &OsString, output: &Path) {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/bugs");
+    println!("cargo::rerun-if-changed={}", directory.display());
+    let runtimes = Command::new(clang)
+        .arg("-print-runtime-dir")
+        .output()
+        .expect("the compiler ran a moment ago");
+    let runtimes = String::from_utf8_lossy(&runtimes.stdout);
+    let rpath = format!("-Wl,-rpath,{}", runtimes.trim());
+    for (name, ubsan) in BUGS {
+        let elsewhere: (&str, &[&str]) = if ubsan {
+            ("-static", &["-static"])
+        } else {
+            ("-shared", &["-shared-libasan", &rpath])
+        };
+        for (suffix, more) in [("", &[][..]), ("-nodebug", &["-g0"]), elsewhere] {
+            let flags = ["-std=gnu17", "-O2", "-Wall", "-Wextra", "-Werror"];
+            let mut args: Vec<OsString> = flags.map(OsString::from).to_vec();
+            args.extend(more.iter().map(OsString::from));
+            args.push(directory.join(name).with_extension("c").into());
+            args.extend([
+                "-o".into(),
+                output.join(format!("bug-{name}{suffix}")).into(),
+            ]);
+            instrumented(&CcOptions {
+                compiler: clang.clone(),
+                asan: !ubsan,
+                ubsan,
+                ..CcOptions::new(Language::C, args)
+            });
+        }
+    }
 }
 
 /// @brief Compiles the harness of `targets/`, without a sanitizer and with one.
@@ -469,6 +528,7 @@ fn main() {
         });
     }
     harnesses(&clang, &output);
+    bugs(&clang, &output);
     checked_runtime(&clang, &runtime, sources.as_path(), &output);
     checked_log(&clang, &runtime, sources.as_path(), &output);
 

@@ -1,0 +1,8 @@
+/src/null-load.c:2:32: runtime error: load of null pointer of type 'const int'
+    #0 0x5635ef1d17d3 in get /src/null-load.c:2:32
+    #1 0x5635ef1d17ff in main /src/null-load.c:3:25
+    #2 0x7f539de49ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f539de49d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x5635ef1a43c0 in _start (/build/null-load+0x53c0) (BuildId: 5da755485db426561ea161d72e3ce107e327b348)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/null-load.c:2:32

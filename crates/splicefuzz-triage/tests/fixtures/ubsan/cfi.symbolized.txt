@@ -1,0 +1,8 @@
+/src/cfi.cc:2:38: runtime error: control flow integrity check for type 'int (long)' failed during indirect function call
+/src/cfi.cc:1: note: f(int) defined here
+    #0 0x55611e5eddae in main /src/cfi.cc:2:38
+    #1 0x7fbd80819ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fbd80819d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55611e5bfa90 in _start (/build/cfi+0x19a90) (BuildId: 10e4a47c0ebe97882129db706a0e5247b1b13782)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/cfi.cc:2:38

@@ -1,0 +1,12 @@
+/src/vptr.cc:3:28: runtime error: member call on address 0x55dcac57c2e0 which does not point to an object of type 'B'
+0x55dcac57c2e0: note: object is of type 'A'
+ 00 00 00 00  c0 4c 57 a4 dc 55 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  11 20 01 00
+              ^~~~~~~~~~~~~~~~~~~~~~~
+              vptr for 'A'
+    #0 0x55dca455e691 in call(B*) /src/vptr.cc:3:28
+    #1 0x55dca455e6e5 in main /src/vptr.cc:4:35
+    #2 0x7f790f245ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f790f245d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55dca45303f0 in _start (/build/vptr+0x53f0) (BuildId: ddb9a406e25b5ef23702f37ebe66e1ff215caded)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/vptr.cc:3:28

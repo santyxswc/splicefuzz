@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `splicefuzz repro` reads the reports of UndefinedBehaviorSanitizer, and shows them as the ones of AddressSanitizer. In the JSON, `sanitizer.status` can be `ubsan`, whose `report` also has `message`, `file`, `line` and `column`.
+- `splicefuzz repro` warns if the target left a report and ended with another signal than the one of a sanitizer.
+- `splicefuzz-triage` says what happened in a run (`diagnose`), which crashes are the same bug (`SignaturePolicy`, `Signature`), how bad a kind of error usually is and its CWE (`assess`), and puts the findings of a target in groups (`TriageReport`), with a page in Markdown. `splicefuzz-monitor` writes such a report as JSON (`splicefuzz.triage/1`) and as SARIF 2.1.0. [`docs/triage.md`](docs/triage.md) has the rules and what they do not tell. No command uses this yet.
+- `targets/bugs/` has ten small programs with [planted bugs](targets/README.md#planted-bugs) whose truth is known.
+- Two more fuzz targets, `ubsan_report` and `crash_signature`.
+
+### Changed
+
+- **`splicefuzz repro` has the exit code 4, and `contradictory` is `true`, if the target completed and left a report of UndefinedBehaviorSanitizer.** Before, that report was not read, and the exit code was 0.
+- Without a report, the text of `repro` says `no AddressSanitizer or UndefinedBehaviorSanitizer report`.
+- In the libraries: `ReportOutcome` has the variant `Ubsan`, and is now of `splicefuzz-triage`. `splicefuzz-engine` and `splicefuzz` still export it. `HeaderPart` has the variant `Place`, and `ParseError::NoReport` has other words.
+
 ## [0.6.0] - 2026-12-28
 
 `splicefuzz fuzz` can use what the target compares its input with. A target that was built with `splicefuzz cc --cmp` says it, `fuzz --cmp` writes it in the input, and `fuzz --auto-dictionary` learns words from it. So a number, a word or a block that is compared all at once does not stop a campaign any more, if the program compares the bytes of the input as they are.

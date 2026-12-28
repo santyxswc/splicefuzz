@@ -1,0 +1,7 @@
+/src/float-cast.c:1:87: runtime error: 1e+30 is outside the range of representable values of type 'int'
+    #0 0x5629628ce807 in main /src/float-cast.c:1:87
+    #1 0x7f67d70d1ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f67d70d1d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5629628a13c0 in _start (/build/float-cast+0x53c0) (BuildId: 5da13f10fd7b34972ec041269d60943df839c742)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/float-cast.c:1:87

@@ -79,7 +79,7 @@ external = ["thiserror"]
 
 [workspace.metadata.layers.splicefuzz-monitor]
 layer = "adapter"
-depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os"]
+depends-on = ["splicefuzz-core", "splicefuzz-engine", "splicefuzz-os", "splicefuzz-triage"]
 external = ["serde", "serde_json"]
 
 [workspace.metadata.layers.splicefuzz]

@@ -15,10 +15,11 @@
 
 use alloc::vec::Vec;
 
-use crate::{LimitKind, Limits, ParseError, Text, scan};
+use crate::body::{self, Body};
+use crate::{Limits, ParseError, Text, scan};
 
-mod frame;
-mod header;
+pub(crate) mod frame;
+pub(crate) mod header;
 mod kind;
 
 pub use kind::ErrorKind;
@@ -80,6 +81,35 @@ pub struct AsanReport {
 }
 
 impl AsanReport {
+    /// @brief Joins the parts of a report.
+    ///
+    /// @param header The values of the header.
+    ///
+    /// @param body What comes after it.
+    ///
+    /// @param reports_seen How many headers the text has.
+    ///
+    /// @return The report.
+    fn new(header: header::Header, body: Body, reports_seen: u32) -> Self {
+        Self {
+            pid: header.pid,
+            reports_seen,
+            kind: header.kind,
+            access: body.access,
+            address: body.address,
+            pc: header.pc,
+            bp: header.bp,
+            sp: header.sp,
+            thread: body.thread,
+            stacks: body.stacks,
+            omitted_stacks: body.omitted_stacks,
+            omitted_lines: body.omitted_lines,
+            hints: body.hints,
+            summary: body.summary,
+            truncated: body.truncated,
+        }
+    }
+
     /// @brief Finds the stack of the error itself.
     ///
     /// @return The stack, or `None` if the report has none, as for an
@@ -248,6 +278,21 @@ pub struct SourceLocation {
 /// @retval `Err(ParseError::MalformedFrame)` A frame of the error stack is not
 /// valid.
 pub fn parse_asan(text: &[u8], limits: &Limits) -> Result<AsanReport, ParseError> {
+    parse_last(text, limits).1
+}
+
+/// @brief The name with which the runtime signs its lines.
+const TOOL: &[u8] = b"AddressSanitizer";
+
+/// @brief Parses the last report and says where it is.
+///
+/// @param text What the target wrote.
+///
+/// @param limits How much is read and kept.
+///
+/// @return The line of its header, counted from 1, or 0 without a report; and what
+/// [`parse_asan`] gives.
+pub(crate) fn parse_last(text: &[u8], limits: &Limits) -> (usize, Result<AsanReport, ParseError>) {
     let mut lines = scan::Lines::new(text);
     let mut number = 0_usize;
     let mut reports_seen = 0_u32;
@@ -256,298 +301,19 @@ pub fn parse_asan(text: &[u8], limits: &Limits) -> Result<AsanReport, ParseError
         let start = lines.rest();
         let Some(line) = lines.next() else { break };
         number = number.saturating_add(1);
-        if let Some(header) = header::find(line) {
+        if let Some(header) = header::find(line, TOOL) {
             reports_seen = reports_seen.saturating_add(1);
             last = Some((start, number, line, header));
         }
     }
-    let (start, mut number, line, header) = last.ok_or(ParseError::NoReport)?;
-    check_line(line, limits)?;
-
-    let (report, cut) = clip(start, limits)?;
-    let mut parser = Parser::new(header::parse(header, limits)?, reports_seen, limits);
-    let mut lines = scan::Lines::new(report);
-    // The header, which has been read.
-    lines.next();
-    for line in lines {
-        number = number.saturating_add(1);
-        if parser.line(line, number)? == Progress::Finished {
-            return Ok(parser.report);
-        }
-    }
-    parser.report.truncated = cut;
-    Ok(parser.report)
-}
-
-/// @brief Refuses a line that is too long.
-///
-/// @param line The line.
-///
-/// @param limits The limits.
-///
-/// @return Nothing.
-///
-/// @retval `Err(ParseError::LimitExceeded)` It is longer than
-/// [`Limits::max_line_len`].
-fn check_line(line: &[u8], limits: &Limits) -> Result<(), ParseError> {
-    if line.len() > limits.max_line_len {
-        return Err(ParseError::LimitExceeded {
-            limit: LimitKind::LineLength,
-            maximum: limits.max_line_len,
+    let Some((start, number, line, header)) = last else {
+        return (0, Err(ParseError::NoReport));
+    };
+    let report = body::check_line(line, limits)
+        .and_then(|()| header::parse(header, limits))
+        .and_then(|header| {
+            let body = Body::read(start, number, &header, TOOL, limits)?;
+            Ok(AsanReport::new(header, body, reports_seen))
         });
-    }
-    Ok(())
-}
-
-/// @brief Takes the complete lines that fit in the length of a report.
-///
-/// @param text The text from the header on.
-///
-/// @param limits The limits.
-///
-/// @return The lines, and whether something was cut.
-///
-/// @retval `Err(ParseError::LimitExceeded)` Not even the first line fits.
-fn clip<'a>(text: &'a [u8], limits: &Limits) -> Result<(&'a [u8], bool), ParseError> {
-    match text.split_at_checked(limits.max_report_len) {
-        None | Some((_, [])) => Ok((text, false)),
-        // Half a line could be read as a shorter name or number.
-        Some((kept, _)) => match scan::rsplit_once(kept, b"\n") {
-            Some((complete, _)) => Ok((complete, true)),
-            None => Err(ParseError::LimitExceeded {
-                limit: LimitKind::ReportLength,
-                maximum: limits.max_report_len,
-            }),
-        },
-    }
-}
-
-/// @brief Whether a report goes on after a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Progress {
-    /// @brief More lines can follow.
-    Continue,
-    /// @brief The line was the last one, or belongs to something else.
-    Finished,
-}
-
-/// @brief Where the next frame goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Current {
-    /// @brief Into a new stack.
-    Closed,
-    /// @brief Into the last stack of the report.
-    Open,
-    /// @brief Nowhere: the stack is beyond the limit.
-    Dropped,
-}
-
-/// @brief A report that is being read.
-#[derive(Debug)]
-struct Parser<'l> {
-    /// @brief The limits.
-    limits: &'l Limits,
-    /// @brief What has been read.
-    report: AsanReport,
-    /// @brief Where the next frame goes.
-    current: Current,
-    /// @brief Role of the next stack.
-    next_role: StackRole,
-    /// @brief Whether no stack has started. Only then can the lines that
-    /// describe the access come.
-    preamble: bool,
-}
-
-impl<'l> Parser<'l> {
-    /// @brief Starts a report with the values of its header.
-    ///
-    /// @param header The header.
-    ///
-    /// @param reports_seen How many headers the text has.
-    ///
-    /// @param limits The limits.
-    ///
-    /// @return The parser.
-    fn new(header: header::Header, reports_seen: u32, limits: &'l Limits) -> Self {
-        Self {
-            limits,
-            report: AsanReport {
-                pid: header.pid,
-                reports_seen,
-                kind: header.kind,
-                access: None,
-                address: header.address,
-                pc: header.pc,
-                bp: header.bp,
-                sp: header.sp,
-                thread: header.thread,
-                stacks: Vec::new(),
-                omitted_stacks: 0,
-                omitted_lines: 0,
-                hints: Hints::default(),
-                summary: None,
-                truncated: false,
-            },
-            current: Current::Closed,
-            next_role: StackRole::Error,
-            preamble: true,
-        }
-    }
-
-    /// @brief Reads a line after the header.
-    ///
-    /// @param line The line.
-    ///
-    /// @param number Its number in the text.
-    ///
-    /// @return Whether the report goes on.
-    ///
-    /// @retval `Err(_)` The line has a malformation that is not tolerated.
-    fn line(&mut self, line: &[u8], number: usize) -> Result<Progress, ParseError> {
-        if let Some(frame) = frame::body(line) {
-            self.frame(line, frame, number)?;
-        } else if line.len() > self.limits.max_line_len {
-            self.report.omitted_lines = self.report.omitted_lines.saturating_add(1);
-        } else if let Some(summary) = line.strip_prefix(b"SUMMARY: AddressSanitizer:") {
-            self.report.summary = Some(Text::new(summary.trim_ascii(), self.limits.max_name_len));
-            return Ok(Progress::Finished);
-        } else if ends_report(line) {
-            return Ok(Progress::Finished);
-        } else if line.trim_ascii().is_empty() {
-            self.current = Current::Closed;
-        } else if let Some(role) = label(line) {
-            self.current = Current::Closed;
-            self.next_role = role;
-        } else if self.preamble {
-            self.describe(line)?;
-        }
-        Ok(Progress::Continue)
-    }
-
-    /// @brief Reads a line between the header and the first stack.
-    ///
-    /// @param line The line.
-    ///
-    /// @return Nothing.
-    ///
-    /// @retval `Err(ParseError::MalformedHeader)` It describes the access with a
-    /// value that is not valid.
-    fn describe(&mut self, line: &[u8]) -> Result<(), ParseError> {
-        if let Some(message) = header::after_pid(line) {
-            let hints = &mut self.report.hints;
-            hints.address_in_zero_page |=
-                scan::contains(message, b"address points to the zero page");
-            hints.pc_in_zero_page |= scan::contains(message, b"pc points to the zero page");
-            hints.high_address |= scan::contains(message, b"dereference of a high value address");
-            if let Some(kind) = header::signal_access(message) {
-                self.report.access = Some(Access { kind, size: None });
-            }
-        } else if let Some(line) = header::access(line)? {
-            self.report.access = line.access;
-            self.report.address = self.report.address.or(line.address);
-            self.report.thread = self.report.thread.or(line.thread);
-        }
-        Ok(())
-    }
-
-    /// @brief Reads a frame into the stack it belongs to.
-    ///
-    /// @param line The whole line.
-    ///
-    /// @param body The line from the number of the frame on.
-    ///
-    /// @param number Number of the line in the text.
-    ///
-    /// @return Nothing.
-    ///
-    /// @retval `Err(_)` The frame is in the error stack, and it is malformed or
-    /// too long.
-    fn frame(&mut self, line: &[u8], body: &[u8], number: usize) -> Result<(), ParseError> {
-        // Frame 0 starts a stack even if the blank line before it is missing.
-        if self.current == Current::Closed || body.starts_with(b"0 ") {
-            self.open();
-        }
-        if self.current == Current::Dropped {
-            return Ok(());
-        }
-        let Some(stack) = self.report.stacks.last_mut() else {
-            return Ok(());
-        };
-        if stack.frames.len() < self.limits.max_frames {
-            let too_long = check_line(line, self.limits);
-            let parsed = match too_long {
-                Ok(()) => frame::parse(body, self.limits.max_name_len)
-                    .ok_or(ParseError::MalformedFrame { line: number }),
-                Err(error) => Err(error),
-            };
-            match parsed {
-                Ok(frame) => {
-                    stack.frames.push(frame);
-                    return Ok(());
-                }
-                Err(error) if stack.role == StackRole::Error => return Err(error),
-                Err(_) => {}
-            }
-        }
-        stack.omitted = stack.omitted.saturating_add(1);
-        Ok(())
-    }
-
-    /// @brief Starts a stack with the role that was announced.
-    ///
-    /// @post The role of the next one is [`StackRole::Other`] unless a line
-    /// announces it.
-    fn open(&mut self) {
-        self.preamble = false;
-        let role = core::mem::replace(&mut self.next_role, StackRole::Other);
-        if self.report.stacks.len() < self.limits.max_stacks {
-            self.report.stacks.push(Stack {
-                role,
-                frames: Vec::new(),
-                omitted: 0,
-            });
-            self.current = Current::Open;
-        } else {
-            self.report.omitted_stacks = self.report.omitted_stacks.saturating_add(1);
-            self.current = Current::Dropped;
-        }
-    }
-}
-
-/// @brief Tells whether a line that is not a summary ends the report.
-///
-/// @param line The line.
-///
-/// @return `true` for the end of the process and for the beginning of another
-/// report.
-fn ends_report(line: &[u8]) -> bool {
-    line.starts_with(b"SUMMARY: ")
-        || header::after_pid(line).is_some_and(|message| message.starts_with(b"ABORTING"))
-        || header::after_pid(line).is_some_and(|message| message.starts_with(b"ERROR: "))
-        || scan::contains(line, b": runtime error: ")
-}
-
-/// @brief Reads the role of the next stack from the line that announces it.
-///
-/// @param line The line.
-///
-/// @return The role, or `None` if the line announces nothing.
-fn label(line: &[u8]) -> Option<StackRole> {
-    if line.starts_with(b"freed by thread ") {
-        Some(StackRole::FreedBy)
-    } else if line.starts_with(b"allocated by thread ")
-        || line.starts_with(b"previously allocated by thread ")
-    {
-        Some(StackRole::AllocatedBy)
-    } else if (line.starts_with(b"Thread T") && scan::contains(line, b" created by "))
-        || line.starts_with(b"These globals were registered at these points:")
-        || line.starts_with(b"Memory was manually poisoned by thread ")
-        || scan::contains(line, b" is located in stack of thread ")
-        // The error has no stack, so the next one is of something else.
-        || line.trim_ascii() == b"<empty stack>"
-    {
-        Some(StackRole::Other)
-    } else {
-        None
-    }
+    (number, report)
 }

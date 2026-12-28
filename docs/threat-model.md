@@ -100,6 +100,30 @@ The files of the tests are relative to the root of the repository. *cli* is `cra
 
 `splicefuzz/parameters`, in the output directory, has the values that the user gave with `--env`. They can be secrets, and nothing removes them: whoever shares the directory shares them.
 
+### What the triage opens
+
+It is not in a release yet. What [the triage](triage.md) says about a crash comes from the report, and the target writes the report. Only the way in which the process ended comes from the operating system. No command writes the reports of a triage yet, and `repro` only does its first step.
+
+The files are in `crates/splicefuzz-triage/tests/suite/`, and `triage.rs` in `crates/splicefuzz-monitor/tests/suite/`.
+
+**What a target can do to its own triage.** Nothing in a text tells these cases from real ones, and they are not defects:
+
+* **Choose its kind, its class and its group.** It writes a report and calls `abort`. It can make a corruption of memory look like a division by zero, and put it at the end of the page, or give all its crashes one signature so that one hides the others. The page says that the kinds and the names come from the target.
+* **Make a group for each input**, with another function in each report. The groups end at their limit, and the findings after it are listed without one (`limits_are_decided_before_and_nothing_is_lost_in_silence` in `report.rs`).
+* **Write a second report after the real one**, or inside the name of a function, with a line feed. The last one is read. `reports_seen` is then more than 1 if both are of the same sanitizer, and `repro` warns (`what_a_target_can_forge` in `diagnosis.rs`).
+* **Leave the report of a child** and abort. The number of the process tells it for AddressSanitizer. A failed check of UndefinedBehaviorSanitizer has no number.
+
+**What it cannot do:**
+
+* **Hide a signal or a timeout behind a report.** A report only counts as the cause if the process ended with SIGABRT, which the options of the sanitizers force. A false report before a SIGSEGV, or before the deadline, explains nothing, and a real one after a false one wins (`every_run_has_an_answer` and `the_report_that_starts_last_is_taken` in `diagnosis.rs`).
+* **Have an older report believed because the last one is broken.** A last report that is not valid is an error, and the signal is the cause (`an_earlier_report_never_replaces_a_broken_one`).
+* **Reach the terminal or the structure of a report.** Signatures are printable ASCII, and their short form is 16 digits. In Markdown all text of the target is in code spans, with its backticks and vertical bars escaped (`text_of_the_target_is_never_markup` in `report.rs`). JSON and SARIF go through a serializer, and brackets and braces, which make links and arguments in a message of SARIF, are escaped (`text_of_the_target_does_not_change_the_structure` in `triage.rs`).
+* **Point a service at a file of somebody else.** A result of SARIF has a file only if its path is inside the source root, and it is written relative to it. `/etc/passwd` and `../../etc/passwd` are left out, and `file:///etc/passwd` is only a strange relative path (`a_result_only_names_files_of_the_source_root`). It can still name any file inside.
+* **Choose the name of a rule or a tag.** They come from closed lists.
+* **Use memory without a limit.** Reports, lines, names, frames, stacks, findings and groups have one each. A name of a megabyte is cut (`names_of_a_megabyte_are_cut` in `ubsan.rs`, `hostile_names_are_escaped_and_cut` in `signature.rs`).
+
+Both parsers and everything that is made of their results are fuzzed: `asan_report`, `ubsan_report` and `crash_signature` in `fuzz/fuzz_targets/`.
+
 ### What the comparison log opens
 
 It came with v0.6.0. A target that was built with `splicefuzz cc --cmp` writes a log of what it compares, in one more region of shared memory. `showmap --cmp` asks for it, and `fuzz` with `--cmp` or `--auto-dictionary` does once for each entry of its queue. Without those options, which is the default, and for a target that was built without `cc --cmp`, `fuzz` never creates the region, and is not open to any of this.

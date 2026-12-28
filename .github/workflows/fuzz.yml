@@ -100,7 +100,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REQUESTED_SECONDS: ${{ inputs.seconds }}
         run: |
-          # For each target. Nine of them and the build have to take minutes, not
+          # For each target. Twelve of them and the build have to take minutes, not
           # tens of them, when somebody waits for a pull request.
           case $EVENT in
             schedule) seconds=600 ;;

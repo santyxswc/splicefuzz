@@ -20,7 +20,11 @@ fn an_exit_code_is_not_a_finding() {
             text.starts_with(&format!("verdict    completed with exit code {code}\n")),
             "{text}"
         );
-        assert!(text.contains("\nreport     no AddressSanitizer report\n"));
+        assert!(
+            text.contains(
+                "\nreport     no AddressSanitizer or UndefinedBehaviorSanitizer report\n"
+            )
+        );
         assert_eq!(output.stderr, b"");
     }
 }
@@ -148,16 +152,38 @@ fn the_text_of_a_report_is_short_and_then_the_output_follows() {
 }
 
 #[test]
-fn undefined_behavior_is_a_crash_without_a_report_that_can_be_read() {
+fn undefined_behavior_has_a_report_too() {
     for program in ["signed-overflow", "signed-overflow-recover"] {
         let result = json(program, &[], program, &[], 1);
         assert_eq!(result["verdict"]["signal_name"], "SIGABRT");
-        assert_eq!(result["sanitizer"]["status"], "none");
-        assert!(result["report_pid_matches"].is_null());
-        assert!(result["symbolization"]["symbolized"].is_null());
-        let text = result["diagnostics"]["text"].as_str().unwrap();
-        assert!(text.contains("signed integer overflow"), "{text}");
+        assert_eq!(result["sanitizer"]["status"], "ubsan");
+        let report = &result["sanitizer"]["report"];
+        assert_eq!(report["kind"], "signed-integer-overflow");
+        let message = report["message"].as_str().unwrap();
+        assert!(message.starts_with("signed integer overflow: 2147483647 + "));
+        // The place comes from the compiler, with or without a symbolizer.
+        let file = report["file"].as_str().unwrap();
+        assert!(file.ends_with("/signed-overflow.c"), "{file}");
+        assert!(report["line"].as_u64().unwrap() > 10 && report["column"].is_u64());
+        assert_eq!(report["stacks"][0]["role"], "error");
+        assert_eq!(report["reports_seen"], 1);
+        // This report does not name its process.
+        assert!(report["pid"].is_null() && result["report_pid_matches"].is_null());
+        assert_eq!(result["symbolization"]["symbolized"], has_symbolizer());
+        assert_eq!(result["warnings"].as_array().unwrap().len(), 0);
     }
+
+    let output = run("text-ubsan", &["--no-symbolize"], "signed-overflow", &[]);
+    let text = stdout(&output, 1);
+    let lines: Vec<&str> = text.lines().skip(4).take(5).collect();
+    assert_eq!(
+        lines[0],
+        "report     UndefinedBehaviorSanitizer: signed-integer-overflow"
+    );
+    assert!(lines[1].starts_with("message    signed integer overflow: 2147483647 + "));
+    assert!(lines[2].starts_with("place      /") && lines[2].contains("/signed-overflow.c:"));
+    assert_eq!(lines[3], "stack (no names: symbolization was turned off)");
+    assert!(lines[4].starts_with("  #0   /"), "{}", lines[4]);
 }
 
 #[test]
