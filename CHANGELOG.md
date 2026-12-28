@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
 `splicefuzz fuzz` can use what the target compares its input with. A target that was built with `splicefuzz cc --cmp` says it, `fuzz --cmp` writes it in the input, and `fuzz --auto-dictionary` learns words from it. So a number, a word or a block that is compared all at once does not stop a campaign any more, if the program compares the bytes of the input as they are.
 
 **What to do:** build the target with `cc --cmp`, and give `fuzz` the options `--cmp --auto-dictionary`. They are off by default, because [each one was worse on one library](docs/ablation.md#comparisons) of the four that were measured. A target that was built without `cc --cmp`, also with 0.5.0, works as before, and a campaign without the two options saves the same inputs as with 0.5.0.
@@ -231,7 +233,8 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.6.0
 [0.5.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.5.0
 [0.4.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.3.0
