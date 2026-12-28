@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
 ### Added
 
 - **`splicefuzz triage` runs the crashes and the hangs of a campaign again and puts them in groups**, one for each signature, with the kind of error, a class and the CWE. It prints them as text, Markdown, JSON or SARIF 2.1.0. With `--report` it writes the last three, and a package for each group: its smallest input, what the target wrote, and the command that runs it again. The target can be another build than the one of the campaign, such as one with AddressSanitizer.
@@ -257,7 +259,8 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.7.0
 [0.6.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.6.0
 [0.5.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.5.0
 [0.4.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.4.0
