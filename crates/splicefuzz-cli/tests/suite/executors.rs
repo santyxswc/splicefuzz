@@ -482,15 +482,13 @@ fn a_forkserver_that_somebody_kills_changes_nothing() {
         let mark = format!("-killed-{executor}");
         let campaign = |name: &str, kills: usize| {
             let place = Place::new(&format!("killed-{executor}-{name}"), &SEEDS);
-            // One of the two is in the sandbox that there is.
-            let sandbox = if executor == "forkserver" {
-                "off"
-            } else {
-                "auto"
-            };
+            // Every finding of these campaigns starts the target again, twice, and a
+            // start in the sandbox costs much more where the launcher counts its
+            // coverage. What a sandbox changes in a campaign is in `landlock.rs` and
+            // `namespaces.rs`, and a launcher that is killed too.
             let mut command = place.guided(&format!(
                 "--deterministic --quiet --seed 2 --budget 20000x --max-len 48 --format json \
-                 --executor {executor} --sandbox {sandbox}"
+                 --executor {executor} --sandbox off"
             ));
             command.arg("--");
             command

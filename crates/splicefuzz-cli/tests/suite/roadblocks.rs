@@ -140,7 +140,11 @@ impl Roadblock {
             self.max_len
         );
         let mut command = match kind {
-            Kind::Blind => place.fuzz(&options),
+            // A blind campaign starts a process for each input, and a start in the
+            // sandbox takes two or three times as long. These campaigns only count
+            // executions, and a sandbox changes none of them
+            // (`a_roadblock_takes_the_same_executions_in_namespaces`).
+            Kind::Blind => place.fuzz(&format!("{options} --sandbox off")),
             Kind::Guided(more) | Kind::Comparisons(more) => {
                 place.guided(&format!("{options} {more}"))
             }

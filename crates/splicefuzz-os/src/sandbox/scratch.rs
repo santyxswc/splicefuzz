@@ -382,10 +382,18 @@ mod tests {
         let created = created();
         let mut place = open(&created.parent, created.path.file_name().unwrap()).unwrap();
         let name = "d".repeat(200);
-        for _ in 0..3000 {
-            rustix::fs::mkdirat(&place, &name, Mode::RWXU).unwrap();
-            place = open(&place, OsStr::new(&name)).unwrap();
+        let mut depth = 0;
+        while depth < 3000 {
+            match rustix::fs::mkdirat(&place, &name, Mode::RWXU) {
+                Ok(()) => place = open(&place, OsStr::new(&name)).unwrap(),
+                // AppArmor, which is what a container of Docker has on Ubuntu, refuses
+                // what it cannot name in a path. Then a target cannot go deeper either.
+                Err(Errno::NAMETOOLONG) if depth >= 16 => break,
+                Err(error) => panic!("{depth}: {error}"),
+            }
+            depth += 1;
         }
+        drop(place);
         created.remove().unwrap();
         assert!(!created.path.exists());
     }
