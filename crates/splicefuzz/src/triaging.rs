@@ -27,8 +27,9 @@ use splicefuzz_triage::{
 };
 
 use crate::fuzz::MAX_LEN;
+use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, ReproReport, Symbolizer, is_near_limit};
-use crate::{Error, ReadError, target};
+use crate::{Error, ReadError, ResourceLimits, target};
 
 mod command;
 
@@ -91,6 +92,9 @@ pub struct Oddities {
     pub without_names: usize,
     /// @brief Runs that left processes that could not be ended.
     pub left_behind: usize,
+    /// @brief Runs in which a sanitizer that the file of the target does not show could
+    /// not start under the limit on memory.
+    pub without_room: usize,
 }
 
 /// @brief What came out of the findings of a campaign.
@@ -130,6 +134,8 @@ pub struct TriagedCampaign {
     pub symbolizer: Symbolizer,
     /// @brief What is odd about the runs.
     pub oddities: Oddities,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl TriagedCampaign {
@@ -176,7 +182,7 @@ impl TriagedCampaign {
         self.report.findings() > 0
     }
 
-    /// @brief Counts the runs that completed and left a report of a sanitizer.
+    /// @brief Counts the runs that did not fail and left a report of a sanitizer.
     ///
     /// @return How many. They do not show that there is no bug.
     #[must_use]
@@ -201,7 +207,7 @@ impl TriagedCampaign {
         let sentences = [
             (
                 count(self.contradictory()),
-                "completed and left a report of a sanitizer: they do not show that there is no bug"
+                "did not fail and left a report of a sanitizer: they do not show that there is no bug"
                     .to_owned(),
             ),
             (
@@ -224,6 +230,12 @@ impl TriagedCampaign {
                      modules and offsets, and change with each build"
                 ),
             ),
+            (
+                count(odd.without_room),
+                "did not start: a sanitizer that the file of the target does not show has no room \
+                 under the limit on memory. Use `--memory-limit none`"
+                    .to_owned(),
+            ),
         ];
         let mut found: Vec<String> = sentences
             .into_iter()
@@ -241,6 +253,7 @@ impl TriagedCampaign {
                 self.report.omitted()
             ));
         }
+        found.extend(limits::about(&self.limits));
         if odd.left_behind > 0 {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -276,6 +289,7 @@ impl TriagedCampaign {
             capture_near_limit: is_near_limit(&result.diagnostics, options.capture_capacity),
             symbolizer: self.symbolizer.clone(),
             cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+            limits: self.limits,
             result,
         };
         let odd = &mut self.oddities;
@@ -288,6 +302,12 @@ impl TriagedCampaign {
             (&mut odd.near_limit, run.capture_near_limit),
             (&mut odd.without_names, run.symbolized() == Some(false)),
             (&mut odd.left_behind, !run.cleanup_complete),
+            (
+                &mut odd.without_room,
+                run.limits
+                    .hides_sanitizer(&run.result.diagnostics)
+                    .is_some(),
+            ),
         ] {
             *count = count.saturating_add(usize::from(is_so));
         }
@@ -422,6 +442,7 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         source_root: root.map(|root| path::absolute(root).unwrap_or_else(|_| root.clone())),
         symbolizer: Symbolizer::choose(run.symbolize),
         oddities: Oddities::default(),
+        limits: run.limits.resolve(&command.program),
     };
     let settings = Settings {
         timeout: run.timeout,
@@ -430,6 +451,7 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         core_dumps: run.core_dumps,
         sanitizers: campaign.symbolizer.policy(),
         coverage: CoverageMode::Off,
+        limits: campaign.limits,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let written = options.report.as_deref().map(ReportDirectory::create);

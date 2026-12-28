@@ -350,6 +350,9 @@ enum Doubt {
     Deadline,
     /// @brief A process of the target died with it.
     Died(Signal),
+    /// @brief A process of the target went over a limit with it. Inputs before it
+    /// can have written most of the file, so this one may use little.
+    Limit,
     /// @brief A process of the target died before it could take it.
     DiedBefore(Signal),
     /// @brief Nothing is known about it.
@@ -368,6 +371,8 @@ enum Doubt {
 /// | timed out | ended | that, and [`Standing::Slow`] |
 /// | timed out | timed out | timed out |
 /// | that a process had died before | anything | that, and [`Standing::NotReproduced`] |
+/// | reached a limit, from a new process | is not asked | that |
+/// | reached a limit | anything | that |
 /// | nothing, the target ended | anything | that |
 ///
 /// Whenever the clean one is asked, the trace, the diagnostics and the comparisons
@@ -505,6 +510,10 @@ impl<F: Candidate, C: Candidate> Confirming<F, C> {
                 verdict: Verdict::Crashed { signal },
                 ..
             }) => Ok(Doubt::Died(signal)),
+            Attempt::Claimed(Execution {
+                verdict: Verdict::LimitReached { .. },
+                ..
+            }) => Ok(Doubt::Limit),
             Attempt::Clean(execution) | Attempt::Claimed(execution) => Err(execution),
             Attempt::Late(signal) => Ok(Doubt::DiedBefore(signal)),
             Attempt::Suspicious(error) => {
@@ -563,7 +572,7 @@ where
                 Standing::NotReproduced { signal }
             }
             Doubt::DiedBefore(signal) => Standing::NotReproduced { signal },
-            Doubt::Deadline | Doubt::Died(_) | Doubt::Unknown => Standing::Firm,
+            Doubt::Deadline | Doubt::Died(_) | Doubt::Limit | Doubt::Unknown => Standing::Firm,
         };
         Ok(execution)
     }

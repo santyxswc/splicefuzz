@@ -158,6 +158,11 @@ fn the_json_output_has_the_fields_of_the_document() {
             "verdict": {"kind": "completed", "exit_code": 0},
             "finding": false,
             "input": {"path": null, "size": 1},
+            "limits": {
+                "file_size": 1_073_741_824,
+                "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
+                "oom_is_bug": false,
+            },
             "target": path.to_str().unwrap(),
             "cleanup_complete": true,
             "symbolizer": {"status": "disabled", "path": null},

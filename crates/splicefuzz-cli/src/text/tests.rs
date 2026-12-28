@@ -41,6 +41,11 @@ fn run(verdict: Verdict, diagnostics: &[u8]) -> ReproReport {
         capture_near_limit: false,
         symbolizer: Symbolizer::Disabled,
         cleanup_complete: true,
+        limits: ResourceLimits {
+            file_size: Some(1 << 30),
+            memory: MemoryLimit::AddressSpace(2 << 30),
+            ..ResourceLimits::default()
+        },
     }
 }
 
@@ -59,6 +64,7 @@ fn a_run_without_a_report_takes_a_few_lines() {
          elapsed    12.3 ms\n\
          input      input (1 byte)\n\
          target     /target\n\
+         limits     1GiB for a file, 2GiB of address space\n\
          report     no AddressSanitizer or UndefinedBehaviorSanitizer report\n\
          standard error: empty\n"
     );
@@ -135,7 +141,7 @@ fn every_form_of_a_frame_has_a_line() {
         let _ = writeln!(diagnostics, "    #{index} 0x5 in h /src/a.c:1:1");
     }
     let text = repro(&run(crashed(), diagnostics.as_bytes()), Style::PLAIN);
-    let lines: Vec<&str> = text.lines().skip(4).take(8).collect();
+    let lines: Vec<&str> = text.lines().skip(5).take(8).collect();
     assert_eq!(lines[0], "report     AddressSanitizer: SEGV");
     assert_eq!(lines[1], "access     write at 0x10, in the first page");
     assert_eq!(lines[2], "stack");

@@ -133,11 +133,11 @@ fn the_text_of_a_report_is_short_and_then_the_output_follows() {
     assert!(lines[2].starts_with("input      /") && lines[2].ends_with(" (0 bytes)"));
     assert!(lines[3].starts_with("target     /") && lines[3].ends_with("/heap-overflow"));
     assert_eq!(
-        lines[4],
+        lines[5],
         "report     AddressSanitizer: heap-buffer-overflow"
     );
-    assert!(lines[5].starts_with("access     write of 1 byte at 0x"));
-    assert_eq!(lines[6], "stack (no names: symbolization was turned off)");
+    assert!(lines[6].starts_with("access     write of 1 byte at 0x"));
+    assert_eq!(lines[7], "stack (no names: symbolization was turned off)");
     let title = lines
         .iter()
         .position(|line| line.starts_with("standard error: "))
@@ -175,7 +175,7 @@ fn undefined_behavior_has_a_report_too() {
 
     let output = run("text-ubsan", &["--no-symbolize"], "signed-overflow", &[]);
     let text = stdout(&output, 1);
-    let lines: Vec<&str> = text.lines().skip(4).take(5).collect();
+    let lines: Vec<&str> = text.lines().skip(5).take(5).collect();
     assert_eq!(
         lines[0],
         "report     UndefinedBehaviorSanitizer: signed-integer-overflow"

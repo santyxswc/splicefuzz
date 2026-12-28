@@ -29,6 +29,7 @@ pub fn run(arguments: CminArguments) -> Exit {
     let target = words.next().unwrap_or_default();
     let options = CminOptions {
         max_len: arguments.max_len,
+        limits: arguments.limits.into(),
         args: words.collect(),
         timeout: arguments.timeout,
         env: arguments.env,

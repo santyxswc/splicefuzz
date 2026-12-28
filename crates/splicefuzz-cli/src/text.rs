@@ -18,8 +18,12 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 use splicefuzz::doctor::Status;
+use splicefuzz::limits::size;
 use splicefuzz::triage::{Access, AccessKind, Frame, Hints, SourceLocation, Stack, Text};
-use splicefuzz::{DoctorReport, Escaped, ReportOutcome, ReproReport, Verdict, signal_name};
+use splicefuzz::{
+    DoctorReport, Escaped, MemoryLimit, ReportOutcome, ReproReport, Resource, ResourceLimits,
+    Verdict, signal_name,
+};
 
 use crate::output::{Style, Tone};
 
@@ -66,6 +70,7 @@ pub fn repro(report: &ReproReport, style: Style) -> String {
             bytes(report.input_len)
         ),
         format!("target     {}", path(&report.target)),
+        limits(&report.limits),
     ];
     match &result.report {
         ReportOutcome::None => lines.push(NO_REPORT.to_owned()),
@@ -135,7 +140,32 @@ fn verdict(verdict: Verdict, doubtful: bool, style: Style) -> String {
             style.paint(Tone::Bad, words)
         }
         Verdict::TimedOut => style.paint(Tone::Bad, "timed out, and was killed"),
+        Verdict::LimitReached {
+            resource: Resource::FileSize,
+        } => style.paint(Tone::Attention, "ended at the limit on the size of a file"),
     }
+}
+
+/// @brief Writes how much a target could use.
+///
+/// @param limits The limits.
+///
+/// @return One line, which tells a limit on the address space from the weaker one
+/// that a sanitizer has.
+fn limits(limits: &ResourceLimits) -> String {
+    let file = match limits.file_size {
+        Some(bytes) => format!("{} for a file", size(bytes)),
+        None => "none for a file".to_owned(),
+    };
+    let memory = match limits.memory {
+        MemoryLimit::None => "none for memory".to_owned(),
+        MemoryLimit::AddressSpace(bytes) => format!("{} of address space", size(bytes)),
+        MemoryLimit::Allocation(mebibytes) => format!(
+            "{} for one allocation and none for all together, because of a sanitizer",
+            size(u64::from(mebibytes) << 20)
+        ),
+    };
+    format!("limits     {file}, {memory}")
 }
 
 /// @brief Adds what a report says about the access that failed, if it says

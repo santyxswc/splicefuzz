@@ -195,6 +195,7 @@ impl Subject for Leaks {
         Limits {
             input: 1 << 20,
             diagnostics: 1 << 16,
+            file_size: None,
         }
     }
 

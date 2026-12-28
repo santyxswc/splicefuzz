@@ -79,6 +79,12 @@ pub trait Watcher: EventSink {
     ///
     /// @param _executor The executor that was chosen.
     fn chosen(&mut self, _executor: ExecutorKind) {}
+
+    /// @brief Is told about a problem that should be solved before the campaign goes
+    /// on for long. It comes before the first event, and is not in the report.
+    ///
+    /// @param _problem One sentence, in printable ASCII.
+    fn warned(&mut self, _problem: &str) {}
 }
 
 impl Watcher for () {}

@@ -59,6 +59,11 @@ pub struct Limits {
     /// @invariant It is less than `input` by more than two blocks of 4096 bytes,
     /// so that an input can ask for more than fits.
     pub diagnostics: usize,
+    /// @brief Most bytes of a file that the target writes, or `None` if the executor
+    /// does not limit it. Then the cases about it are not in the table.
+    ///
+    /// @invariant It is more than `diagnostics` and less than 4 MiB.
+    pub file_size: Option<u64>,
 }
 
 /// @brief The processes of an executor.

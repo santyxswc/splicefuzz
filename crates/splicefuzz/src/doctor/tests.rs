@@ -96,6 +96,11 @@ fn dumps_to_a_program_cannot_be_suppressed_with_a_hard_limit_of_zero() {
     let check = core_pattern(pipe(), true);
     assert_eq!(check.status, Status::Warning);
     assert!(check.note.contains("cannot suppress"));
+    assert!(
+        check
+            .note
+            .contains("Start it with a hard limit that is not 0")
+    );
 
     // Without a program, the limit of 0 does what it says.
     for pattern in [CorePattern::File("core.%p".into()), CorePattern::Empty] {
@@ -157,6 +162,25 @@ fn a_value_of_the_host_is_escaped_and_cut() {
 }
 
 #[test]
+fn a_limit_is_its_default_or_the_lower_one_of_this_process() {
+    for hard in [None, Some(FILE_SIZE), Some(u64::MAX)] {
+        let check = file_size_limit(hard);
+        assert_eq!((check.status, check.value.as_str()), (Status::Ok, "1GiB"));
+        assert!(check.note.contains("`--file-size-limit` changes it."));
+    }
+    let check = memory_limit(None);
+    assert_eq!((check.status, check.value.as_str()), (Status::Ok, "2GiB"));
+    let check = memory_limit(Some(MEMORY - 1));
+    assert_eq!(check.status, Status::Warning);
+    assert_eq!(check.value, "2147483647");
+    assert!(
+        check
+            .note
+            .ends_with("The default is 2GiB, and the hard limit of this process is lower.")
+    );
+}
+
+#[test]
 fn every_fact_has_its_own_name() {
     let names: Vec<&str> = doctor().checks.iter().map(|check| check.name).collect();
     assert_eq!(
@@ -169,6 +193,8 @@ fn every_fact_has_its_own_name() {
             "pidfd",
             "child_subreaper",
             "core_pattern",
+            "file_size_limit",
+            "memory_limit",
             "namespace_user",
             "namespace_user_pid",
             "namespace_user_net",

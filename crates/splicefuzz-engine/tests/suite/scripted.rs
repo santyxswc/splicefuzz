@@ -13,7 +13,7 @@ use std::fmt;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor};
 
 /// @brief How many positions the target has.
@@ -25,6 +25,7 @@ pub const POSITIONS: usize = 256;
 /// * `!`: a report about the function with the name of the next byte, and SIGABRT.
 /// * `$`: SIGSEGV. `?`: it hangs. `#`: it cannot be run.
 /// * `~`: a report, and it completes.
+/// * `^`: it goes over the limit on the size of a file.
 /// * `%`: SIGSEGV in every run but the second one.
 /// * `&`: it visits the last position only in odd runs.
 #[derive(Default)]
@@ -75,7 +76,7 @@ impl Executor for Scripted {
             signal: Signal::new(signal).unwrap(),
         };
         let mut verdict = Verdict::Completed { exit_code: 0 };
-        let at = input.iter().position(|byte| b"!$?#~%&".contains(byte));
+        let at = input.iter().position(|byte| b"!$?#~%&^".contains(byte));
         if let Some(at) = at {
             match input[at] {
                 b'!' => {
@@ -85,6 +86,10 @@ impl Executor for Scripted {
                 }
                 b'$' => verdict = crashed(11),
                 b'?' => verdict = Verdict::TimedOut,
+                b'^' => {
+                    let resource = Resource::FileSize;
+                    verdict = Verdict::LimitReached { resource };
+                }
                 b'~' => self.diagnostics.extend(report(b'q').bytes()),
                 b'%' if self.runs != 2 => verdict = crashed(11),
                 b'&' if self.runs % 2 == 1 => trace.counts_mut()[POSITIONS - 1] = 1,

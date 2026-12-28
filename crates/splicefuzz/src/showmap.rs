@@ -17,14 +17,15 @@ use std::time::Duration;
 use splicefuzz_core::Escaped;
 use splicefuzz_engine::{Place, Reached, Shown};
 use splicefuzz_exec::{
-    CoverageMode, ForkExec, LlvmSymbolizer, SanitizerPolicy, Settings, Step, TargetGuards,
+    CoverageMode, ForkExec, LlvmSymbolizer, ResourceLimits, SanitizerPolicy, Settings, Step,
+    TargetGuards,
 };
 use splicefuzz_os::file::check_program;
 use splicefuzz_proto::AddressTable;
 
 use crate::fuzz::{MAX_EDGES, report};
 use crate::repro::{self, ReproOptions, Symbolizer};
-use crate::{Error, ExecError, Verdict, target};
+use crate::{Error, ExecError, Verdict, limits, target};
 
 mod comparisons;
 mod json;
@@ -117,6 +118,8 @@ pub struct ShowmapReport {
     /// @brief Whether every process that the target left was ended. If not, some
     /// may still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl ShowmapReport {
@@ -140,6 +143,7 @@ impl ShowmapReport {
             .map(str::to_owned)
             .collect();
         found.extend(about_names(&self.symbolizer, &self.modules, &self.unnamed));
+        found.extend(limits::about(&self.limits));
         if !self.cleanup_complete {
             found.push(repro::LEFT_BEHIND.to_owned());
         }
@@ -173,6 +177,7 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
         symbolizer,
         mut lookup,
         path,
+        limits,
     } = prepare(options)?;
     let Shown {
         verdict,
@@ -204,6 +209,7 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
         unnamed: explained(unnamed),
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+        limits,
     })
 }
 
@@ -225,6 +231,8 @@ struct Prepared {
     symbolizer: Symbolizer,
     /// @brief The same, ready to answer.
     lookup: Option<LlvmSymbolizer>,
+    /// @brief How much it may use.
+    limits: ResourceLimits,
 }
 
 /// @brief Reads the input and asks the target about itself.
@@ -238,6 +246,7 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
     let (input, command) = repro::prepare(&options.run)?;
     let program = command.program.clone();
     let symbolizer = options.choose();
+    let limits = options.run.limits.resolve(&program);
     let settings = Settings {
         timeout: options.run.timeout,
         capture_capacity: options.run.capture_capacity,
@@ -248,6 +257,7 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
         coverage: CoverageMode::Guards {
             maximum: options.max_edges,
         },
+        limits,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let table = executor.addresses()?;
@@ -283,6 +293,7 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
         modules,
         symbolizer,
         lookup,
+        limits,
     })
 }
 

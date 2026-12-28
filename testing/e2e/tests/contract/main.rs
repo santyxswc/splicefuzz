@@ -21,8 +21,8 @@ use splicefuzz_core::comparison::Dropped;
 use splicefuzz_e2e::program;
 use splicefuzz_engine::{ComparisonLog, Executor};
 use splicefuzz_exec::{
-    Arg, Confirming, CoverageMode, ExecError, ForkExec, Forkserver, Mortal, Persistent, Retrying,
-    SessionError, SessionSettings, Settings, TargetCommand, TargetGuards,
+    Arg, Confirming, CoverageMode, ExecError, ForkExec, Forkserver, Mortal, Persistent,
+    ResourceLimits, Retrying, SessionError, SessionSettings, Settings, TargetCommand, TargetGuards,
 };
 
 /// @brief How many subjects there were in this process.
@@ -33,7 +33,18 @@ static COUNT: AtomicU32 = AtomicU32::new(0);
 const LIMITS: Limits = Limits {
     input: 1 << 20,
     diagnostics: 1 << 16,
+    file_size: Some((1 << 16) + 1),
 };
+
+/// @brief The limits of the target.
+///
+/// @return They have the size of a file of [`LIMITS`], which is as small as it can be.
+fn limited() -> ResourceLimits {
+    ResourceLimits {
+        file_size: LIMITS.file_size,
+        ..ResourceLimits::default()
+    }
+}
 
 /// @brief Inputs of a persistent child. The battery needs several of them.
 const ITERATIONS: NonZeroU32 = NonZeroU32::new(7).unwrap();
@@ -185,6 +196,7 @@ fn fork_exec(
         timeout,
         capture_capacity: LIMITS.diagnostics as u64,
         coverage,
+        limits: limited(),
         ..Settings::default()
     };
     ForkExec::new(command, settings)
@@ -218,6 +230,7 @@ fn settings(known: TargetGuards) -> SessionSettings {
         input_capacity: u32::try_from(LIMITS.input).unwrap(),
         capture_capacity: LIMITS.diagnostics as u64,
         has_log: known.has_log,
+        limits: limited(),
         ..SessionSettings::default()
     }
 }
@@ -271,7 +284,7 @@ fn keeps_the_contract(args: Vec<Arg>) {
     let report = check(&Real::new("contract", args, build));
     println!("{report}");
     report.assert_kept();
-    assert_eq!(report.ran(), 39);
+    assert_eq!(report.ran(), 41);
     assert_eq!(
         report.skipped(),
         [
@@ -303,7 +316,7 @@ fn keeps_the_contract_with_coverage(subject: &impl Subject) {
     let report = check(subject);
     println!("{report}");
     report.assert_kept();
-    assert_eq!(report.ran(), 42);
+    assert_eq!(report.ran(), 44);
     assert_eq!(
         report.skipped(),
         [
@@ -322,7 +335,7 @@ fn keeps_the_contract_with_comparisons(subject: &impl Subject) {
     let report = check(subject);
     println!("{report}");
     report.assert_kept();
-    assert_eq!(report.ran(), 45);
+    assert_eq!(report.ran(), 47);
     assert_eq!(report.skipped(), [""; 0]);
 }
 

@@ -16,7 +16,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_triage::{
     Cause, Limits, Precision, ReportOutcome, SANITIZER_SIGNAL, SignaturePolicy, TriageLimits,
     TriageReport, assess, diagnose, markdown,
@@ -53,6 +53,9 @@ fuzz_target!(|input: &[u8]| {
     };
     let verdict = match end {
         0 => Verdict::TimedOut,
+        1 => Verdict::LimitReached {
+            resource: Resource::FileSize,
+        },
         128.. => Verdict::Completed { exit_code: end },
         _ => Verdict::Crashed {
             signal: Signal::new(end % 64 + 1).expect("it is from 1 to 64"),
@@ -70,7 +73,10 @@ fuzz_target!(|input: &[u8]| {
         .add(text, &diagnosis)
         .expect("there is room for three");
     let Some(cause) = diagnosis.cause() else {
-        assert!(matches!(verdict, Verdict::Completed { .. }));
+        assert!(matches!(
+            verdict,
+            Verdict::Completed { .. } | Verdict::LimitReached { .. }
+        ));
         assert_eq!(report.not_reproduced().len(), 1);
         check_page(&markdown(&report));
         return;

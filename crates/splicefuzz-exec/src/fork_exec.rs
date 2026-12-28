@@ -32,7 +32,11 @@ use thiserror::Error;
 
 use crate::comparison_log::LogRegion;
 use crate::coverage::{self, CoverageMap, CoverageMode, GreetingError, TargetGuards};
-use crate::sanitizer_options::{self, ASAN_OPTIONS, OptionsError, Symbolize, UBSAN_OPTIONS};
+use crate::limits::ResourceLimits;
+use crate::sanitizer_options::{
+    self, ASAN_OPTIONS, Allocator, HWASAN_OPTIONS, MSAN_OPTIONS, OptionsError, Symbolize,
+    TSAN_OPTIONS, UBSAN_OPTIONS,
+};
 
 /// @brief One argument of the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +88,8 @@ impl TargetCommand {
 pub enum SanitizerPolicy {
     /// @brief Set them so that an error ends with SIGABRT.
     Enforce(Symbolize),
-    /// @brief Set none. The variables in [`Settings::env`] pass unchanged.
+    /// @brief Set none, also not the ones of [`ResourceLimits::memory`]. The
+    /// variables in [`Settings::env`] pass unchanged.
     ///
     /// @warning With their default options, an error that AddressSanitizer
     /// finds looks like the exit code 1, and undefined behavior is no error.
@@ -117,11 +122,13 @@ pub struct Settings {
     pub sanitizers: SanitizerPolicy,
     /// @brief Whether to ask it what an input reaches.
     pub coverage: CoverageMode,
+    /// @brief How much it may use.
+    pub limits: ResourceLimits,
 }
 
 impl Default for Settings {
     /// @brief Gives one second, 1 MiB of standard error, an empty environment,
-    /// no core dumps, the options of the sanitizers, and no coverage.
+    /// no core dumps, the options of the sanitizers, no coverage, and no limits.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -132,6 +139,7 @@ impl Default for Settings {
             core_dumps: CoreDumps::default(),
             sanitizers: SanitizerPolicy::default(),
             coverage: CoverageMode::default(),
+            limits: ResourceLimits::default(),
         }
     }
 }
@@ -191,6 +199,18 @@ pub enum ExecError {
     /// target, so nobody else can set it.
     #[error("the variable {0} is only for splicefuzz")]
     ReservedVariable(&'static str),
+    /// @brief The target could not write all of the standard error that is kept.
+    #[error(
+        "the limit on the size of a file is {limit} bytes, and it has to be more than the \
+         {capacity} bytes that are kept of the standard error. A lower hard limit of this \
+         process takes its place"
+    )]
+    FileSizeLimit {
+        /// @brief The limit.
+        limit: u64,
+        /// @brief Most bytes that are kept.
+        capacity: u64,
+    },
     /// @brief The target could not be started.
     #[error("cannot start {}", Escaped::truncated(program.as_os_str().as_bytes(), 4096))]
     Start {
@@ -288,6 +308,8 @@ pub struct ForkExec {
     capture_capacity: u64,
     /// @brief Whether it may leave a core dump.
     core_dumps: CoreDumps,
+    /// @brief How much it may use.
+    limits: ResourceLimits,
     /// @brief Starts the processes.
     supervisor: Supervisor,
     /// @brief What the last execution wrote to its standard error.
@@ -330,6 +352,9 @@ impl ForkExec {
     /// @retval `Err(ExecError::ReservedVariable(_))` A variable of the protocol
     /// is in the environment.
     ///
+    /// @retval `Err(ExecError::FileSizeLimit { .. })` The limit is not above what is
+    /// kept of the standard error.
+    ///
     /// @retval `Err(ExecError::Greeting { .. })` The target cannot say what an
     /// input reaches. With [`GreetingError::NotInstrumented`], it has no runtime
     /// of splicefuzz.
@@ -340,12 +365,14 @@ impl ForkExec {
     /// @retval `Err(ExecError::System { .. })` This process cannot adopt orphans,
     /// or the greeting failed around the target.
     pub fn new(command: TargetCommand, settings: Settings) -> Result<Self, ExecError> {
+        check_capture(&settings.limits, settings.capture_capacity)?;
         let mut executor = Self {
             command,
-            env: environment(settings.env, &settings.sanitizers)?,
+            env: environment(settings.env, &settings.sanitizers, &settings.limits)?,
             timeout: settings.timeout,
             capture_capacity: settings.capture_capacity,
             core_dumps: settings.core_dumps,
+            limits: settings.limits,
             supervisor: Supervisor::install().map_err(during(Step::Supervise))?,
             diagnostics: Vec::new(),
             sweep: None,
@@ -426,12 +453,14 @@ impl ForkExec {
             shared.push((TABLE_VARIABLE, descriptor(table)?));
         }
         let ended = self.execute(b"", shared);
+        let hidden = self.limits.hides_sanitizer(&self.diagnostics);
         // It was no execution of an input, so nobody has to see it as one.
         self.forget();
         coverage::judge(ended?.verdict, &region, maximum, self.timeout).map_err(|source| {
             ExecError::Greeting {
                 program: self.command.program.clone(),
-                source,
+                // Why it did not answer says more than that it did not.
+                source: hidden.map_or(source, GreetingError::NoAddressSpace),
             }
         })
     }
@@ -489,6 +518,7 @@ impl ForkExec {
             stderr: capture.writer().map_err(during(Step::Capture))?,
             inherit,
             core_dumps: self.core_dumps,
+            limits: self.limits.of_process(),
         })
     }
 
@@ -555,7 +585,7 @@ impl ForkExec {
         let sweep = self.supervisor.reap_orphans();
         let verdict = match ended.map_err(during(Step::Wait))? {
             Exit::Code(exit_code) => Verdict::Completed { exit_code },
-            Exit::Signal(signal) => Verdict::Crashed { signal },
+            Exit::Signal(signal) => self.limits.judge(signal),
             Exit::TimedOut => Verdict::TimedOut,
         };
         let sweep = sweep.map_err(during(Step::Sweep))?;
@@ -662,6 +692,8 @@ pub(crate) fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
 ///
 /// @param policy What to do about the options of the sanitizers.
 ///
+/// @param limits What the target may use, and the sanitizers that it has.
+///
 /// @return The variables, each name once.
 ///
 /// @retval `Err(ExecError::VariableName(_))` A name is not possible.
@@ -672,6 +704,7 @@ pub(crate) fn descriptor(region: &SharedRegion) -> Result<OwnedFd, ExecError> {
 pub(crate) fn environment(
     given: Vec<(OsString, OsString)>,
     policy: &SanitizerPolicy,
+    limits: &ResourceLimits,
 ) -> Result<Vec<(OsString, OsString)>, ExecError> {
     let mut variables = BTreeMap::new();
     for (name, value) in given {
@@ -691,17 +724,61 @@ pub(crate) fn environment(
                 .get(OsStr::new(name))
                 .map_or(OsStr::new(""), OsString::as_os_str)
         };
-        let asan = sanitizer_options::asan(user(ASAN_OPTIONS), symbolize)?;
-        let ubsan = sanitizer_options::ubsan(user(UBSAN_OPTIONS), symbolize)?;
-        variables.insert(ASAN_OPTIONS.into(), asan);
-        variables.insert(UBSAN_OPTIONS.into(), ubsan);
+        let allocator = limits.allocator();
+        let mut options = vec![
+            (
+                ASAN_OPTIONS,
+                sanitizer_options::asan(user(ASAN_OPTIONS), symbolize, allocator)?,
+            ),
+            (
+                UBSAN_OPTIONS,
+                sanitizer_options::ubsan(user(UBSAN_OPTIONS), symbolize)?,
+            ),
+        ];
+        // The others keep what they do by themselves, unless something was asked.
+        if allocator != Allocator::default() {
+            for (variable, there) in [
+                (MSAN_OPTIONS, limits.runtimes.memory),
+                (TSAN_OPTIONS, limits.runtimes.thread),
+                (HWASAN_OPTIONS, limits.runtimes.hwaddress),
+            ] {
+                if there {
+                    let joined =
+                        sanitizer_options::allocation(variable, user(variable), allocator)?;
+                    options.push((variable, joined));
+                }
+            }
+        }
+        for (variable, value) in options {
+            variables.insert(variable.into(), value);
+        }
     }
     Ok(variables.into_iter().collect())
+}
+
+/// @brief Checks that a target can fill the file for its standard error.
+///
+/// At the limit it would get the signal before the file is full, and a target that
+/// only writes much text would seem to use up the disk.
+///
+/// @param limits What the target may use.
+///
+/// @param capacity Most bytes that are kept.
+///
+/// @return Nothing.
+///
+/// @retval `Err(ExecError::FileSizeLimit { .. })` The limit is not above that.
+pub(crate) fn check_capture(limits: &ResourceLimits, capacity: u64) -> Result<(), ExecError> {
+    match limits.file_size {
+        Some(limit) if limit <= capacity => Err(ExecError::FileSizeLimit { limit, capacity }),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::{MemoryLimit, Runtimes};
 
     /// @brief Builds an environment from text.
     fn build(
@@ -713,7 +790,7 @@ mod tests {
             .map(|(name, value)| (name.into(), value.into()))
             .collect();
         let text = |text: OsString| text.into_string().unwrap();
-        environment(given, policy).map(|variables| {
+        environment(given, policy, &ResourceLimits::default()).map(|variables| {
             variables
                 .into_iter()
                 .map(|(name, value)| (text(name), text(value)))
@@ -741,6 +818,62 @@ mod tests {
         let names: Vec<&str> = variables.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["ASAN_OPTIONS", "UBSAN_OPTIONS", "Z"]);
         assert!(variables[1].1.starts_with("x=1:abort_on_error=1:"));
+    }
+
+    #[test]
+    fn a_sanitizer_that_the_target_has_is_told_about_its_allocator() {
+        let runtimes = Runtimes {
+            memory: true,
+            hwaddress: true,
+            ..Runtimes::default()
+        };
+        let names = |limits: ResourceLimits| -> Vec<OsString> {
+            environment(Vec::new(), &SanitizerPolicy::default(), &limits)
+                .unwrap()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        let none = ResourceLimits {
+            runtimes,
+            ..ResourceLimits::default()
+        };
+        assert_eq!(names(none), ["ASAN_OPTIONS", "UBSAN_OPTIONS"]);
+        let all = [
+            "ASAN_OPTIONS",
+            "HWASAN_OPTIONS",
+            "MSAN_OPTIONS",
+            "UBSAN_OPTIONS",
+        ];
+        let limited = ResourceLimits {
+            memory: MemoryLimit::new(1, runtimes),
+            ..none
+        };
+        assert_eq!(names(limited), all);
+        let strict = ResourceLimits {
+            oom_is_bug: true,
+            ..none
+        };
+        assert_eq!(names(strict), all);
+    }
+
+    #[test]
+    fn a_file_has_to_have_room_for_the_standard_error() {
+        let limits = |file_size| ResourceLimits {
+            file_size,
+            ..ResourceLimits::default()
+        };
+        for file_size in [None, Some(4097)] {
+            assert!(check_capture(&limits(file_size), 4096).is_ok());
+        }
+        // At the same size, one byte too many is a signal and no error of a write.
+        let error = check_capture(&limits(Some(4096)), 4096).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the limit on the size of a file is 4096 bytes, and it has to be more than the 4096 \
+             bytes that are kept of the standard error. A lower hard limit of this process \
+             takes its place"
+        );
     }
 
     #[test]

@@ -48,6 +48,7 @@ pub(super) fn repro(run: &ReproOptions, target: &Path, timeout: Duration) -> Str
     if run.core_dumps == CoreDumps::Suppress {
         line.push_str(" --no-core");
     }
+    line.push_str(&run.limits.arguments());
     let _ = write!(line, " input -- {}", quoted(target.as_os_str()));
     for word in &run.args {
         let _ = write!(line, " {}", quoted(word));
@@ -132,11 +133,14 @@ mod tests {
         run.env = vec![("A".into(), "b c".into())];
         run.symbolize = false;
         run.core_dumps = CoreDumps::Suppress;
+        run.limits.file_size = None;
+        run.limits.memory = Some(3 << 19);
+        run.limits.oom_is_bug = true;
         run.args = vec!["-f".into(), "@@".into()];
         assert_eq!(
             line(&run),
             "splicefuzz repro --timeout 2ms --max-len 7 --env 'A=b c' --no-symbolize --no-core \
-             input -- /parser -f @@"
+             --file-size-limit none --memory-limit 1536KiB --oom-is-bug input -- /parser -f @@"
         );
     }
 }

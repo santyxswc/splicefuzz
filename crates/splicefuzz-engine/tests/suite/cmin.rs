@@ -15,14 +15,14 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Buckets, Raw, Trace};
 use splicefuzz_core::rng::Rng;
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{CminConfig, Execution, Executor, Fate, Reduced, cmin};
 
 /// @brief How many positions the target has.
 const POSITIONS: usize = 64;
 
-/// @brief A target that visits the position of each byte of its input. Three bytes
-/// do something else: `!` crashes, `?` hangs, and `~` visits the last position only
+/// @brief A target that visits the position of each byte of its input. Four bytes
+/// do something else: `!` crashes, `?` hangs, `^` goes over a limit, and `~` visits the last position only
 /// in the first run of two.
 #[derive(Default)]
 struct Visits {
@@ -48,6 +48,10 @@ impl Executor for Visits {
                     verdict = Verdict::Crashed { signal };
                 }
                 b'?' => verdict = Verdict::TimedOut,
+                b'^' => {
+                    let resource = Resource::FileSize;
+                    verdict = Verdict::LimitReached { resource };
+                }
                 b'#' => return Err(fmt::Error),
                 b'~' if self.runs.is_multiple_of(2) => {}
                 byte => trace.counts_mut()[usize::from(*byte) % POSITIONS] += 1,
@@ -132,7 +136,7 @@ fn an_input_that_became_unnecessary_is_left_out() {
 
 #[test]
 fn an_input_that_does_not_complete_is_not_kept_and_does_not_count() {
-    let inputs: [&[u8]; 4] = [b"x!", b"a", b"y?", b"b"];
+    let inputs: [&[u8]; 5] = [b"x!", b"a", b"y?", b"b", b"z^"];
     let reduced = reduce(&inputs, CminConfig::default());
     let signal = Signal::new(6).unwrap();
     assert_eq!(
@@ -141,11 +145,14 @@ fn an_input_that_does_not_complete_is_not_kept_and_does_not_count() {
             Fate::Crashed { signal },
             Fate::Kept,
             Fate::TimedOut,
-            Fate::Kept
+            Fate::Kept,
+            Fate::LimitReached {
+                resource: Resource::FileSize
+            }
         ]
     );
     assert_eq!((reduced.positions, reduced.pairs), (2, 2));
-    assert_eq!(reduced.executions, 6, "they are not run again");
+    assert_eq!(reduced.executions, 7, "they are not run again");
 }
 
 #[test]

@@ -12,6 +12,7 @@
 use std::collections::VecDeque;
 use std::error::Error as _;
 
+use splicefuzz_core::Resource;
 use splicefuzz_core::comparison::Comparisons;
 
 use super::*;
@@ -170,6 +171,9 @@ fn the_clean_process_has_the_last_word() {
     };
     let exit = Verdict::Completed { exit_code: 9 };
     let hang = Verdict::TimedOut;
+    let over = Verdict::LimitReached {
+        resource: Resource::FileSize,
+    };
     let (firm, slow) = (Standing::Firm, Standing::Slow);
     let cases: Vec<(Attempt, Option<Verdict>, Verdict, Standing)> = vec![
         // These are believed, and nobody else is asked.
@@ -182,6 +186,14 @@ fn the_clean_process_has_the_last_word() {
         (claimed(crashed(11)), Some(crashed(6)), crashed(6), firm),
         (claimed(crashed(11)), Some(exit), exit, not(11)),
         (claimed(crashed(11)), Some(hang), hang, not(11)),
+        // A limit, that inputs before this one may have used up.
+        (clean(over), None, over, firm),
+        (claimed(over), Some(over), over, firm),
+        (claimed(over), Some(COMPLETED), COMPLETED, firm),
+        (claimed(over), Some(crashed(6)), crashed(6), firm),
+        (claimed(over), Some(hang), hang, firm),
+        (claimed(crashed(11)), Some(over), over, not(11)),
+        (claimed(hang), Some(over), over, slow),
         // A timeout, also of a new process.
         (claimed(hang), Some(COMPLETED), COMPLETED, slow),
         (claimed(hang), Some(crashed(6)), crashed(6), slow),

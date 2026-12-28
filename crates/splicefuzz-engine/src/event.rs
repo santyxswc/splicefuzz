@@ -47,7 +47,8 @@ pub enum Event {
     SeedRun {
         /// @brief The entry.
         entry: EntryId,
-        /// @brief How it ended. If it is a finding, the entry is not mutated.
+        /// @brief How it ended. If it is not [`Verdict::Completed`], the entry is
+        /// not mutated.
         verdict: Verdict,
         /// @brief Whether it had not ended at the deadline, but did within a
         /// longer one. Then it is not mutated either.
@@ -127,6 +128,8 @@ pub enum Event {
         /// @brief Executions that did not end at the deadline, and did within a
         /// longer one.
         slow: u64,
+        /// @brief Executions that ended at a limit of the fuzzer.
+        limited: u64,
         /// @brief What was reached. `None` if the executor reports no coverage.
         coverage: Option<Coverage>,
         /// @brief How the campaign has gone through its queue.
@@ -175,6 +178,9 @@ pub enum CalibrationOutcome {
     /// @brief A run did not end at the deadline, and did within a longer one. It
     /// was the last one, because each of the others could wait as long.
     Slow,
+    /// @brief A run went over a limit of the fuzzer, and it was the last one. Each of
+    /// the others could use as much.
+    Limited,
     /// @brief The campaign ended before the last run.
     Unfinished,
 }

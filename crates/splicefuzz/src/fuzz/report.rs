@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::{CampaignConfig, Summary};
-use splicefuzz_exec::{SessionError, TargetGuards};
+use splicefuzz_exec::{ResourceLimits, SessionError, TargetGuards};
 use splicefuzz_monitor::json::{
     self, Coverage, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
 };
@@ -25,6 +25,7 @@ use splicefuzz_mutators::ComparisonWork;
 use splicefuzz_store::{Skipped, StoreError, StoredFile};
 
 use super::ExecutorKind;
+use crate::limits::{self, InPlace};
 use crate::repro::LEFT_BEHIND;
 use crate::target::escaped_path;
 
@@ -93,6 +94,11 @@ pub struct FuzzReport {
     /// @brief Whether every process that the target left was ended by the end of
     /// the campaign. If not, some may still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
+    /// @brief The limit on memory, if a sanitizer that the file of the target does not
+    /// show could not start under it.
+    pub no_room: Option<u64>,
     /// @brief Why the log is not complete. `None` if it is.
     pub log_error: Option<io::Error>,
 }
@@ -171,6 +177,15 @@ impl FuzzReport {
         }
         if let Some(guards) = self.guards {
             found.extend(about(guards).into_iter().map(str::to_owned));
+        }
+        found.extend(self.no_room.map(limits::no_room));
+        found.extend(limits::about(&self.limits));
+        if self.summary.limited > self.summary.executions / 2 {
+            found.push(
+                "most inputs end at the limit on the size of a file, and nothing is learned from \
+                 them: `--file-size-limit` changes it, but look first at what the target writes"
+                    .to_owned(),
+            );
         }
         if let Some(error) = &self.last_suspicion {
             let mut text = error.to_string();
@@ -260,6 +275,8 @@ struct Document {
     findings: Vec<Findings>,
     /// @brief Inputs that needed more than the deadline, and ended.
     slow: u64,
+    /// @brief Inputs with which the target went over a limit.
+    limited: u64,
     /// @brief Inputs that a new process ran once more.
     confirmations: u64,
     /// @brief Those with which the target stopped working.
@@ -286,6 +303,8 @@ struct Document {
     seeds: SeedCounts,
     /// @brief Executions after which something of the target was left.
     incomplete_sweeps: u64,
+    /// @brief How much the target could use.
+    limits: InPlace,
     /// @brief Whether nothing of the target was left at the end.
     cleanup_complete: bool,
     /// @brief The log.
@@ -395,6 +414,7 @@ impl Serialize for FuzzReport {
             first_timeout: json::first_timeout(summary.reproducibility),
             findings: json::findings(&summary.findings, summary.coverage.is_some()),
             slow: summary.slow,
+            limited: summary.limited,
             confirmations: self.confirmations,
             suspicious: self.suspicious,
             coverage: summary.coverage.map(Into::into),
@@ -408,6 +428,7 @@ impl Serialize for FuzzReport {
                 skipped: self.skipped.len(),
             },
             incomplete_sweeps: self.incomplete_sweeps,
+            limits: (&self.limits).into(),
             cleanup_complete: self.cleanup_complete,
             log: LogState {
                 path: escaped_path(&self.log()),
@@ -443,6 +464,7 @@ mod tests {
                 executions: 3,
                 findings: BTreeMap::new(),
                 slow: 0,
+                limited: 0,
                 stop: StopReason::StopRequested,
                 reproducibility: Reproducibility::Kept,
                 coverage: None,
@@ -459,7 +481,21 @@ mod tests {
             skipped: Vec::new(),
             incomplete_sweeps: 0,
             cleanup_complete: true,
+            limits: ResourceLimits::default(),
+            no_room: None,
             log_error: None,
+        }
+    }
+
+    #[test]
+    fn what_ended_at_a_limit_is_counted_and_most_of_it_is_a_warning() {
+        let mut report = report();
+        for (limited, warned) in [(0, false), (1, false), (2, true)] {
+            report.summary.limited = limited;
+            let json = serde_json::to_value(&report).unwrap();
+            assert_eq!(json["limited"], limited);
+            let warnings = json["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), usize::from(warned), "{warnings:?}");
         }
     }
 

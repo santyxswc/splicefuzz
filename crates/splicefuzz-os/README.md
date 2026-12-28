@@ -3,12 +3,12 @@
 What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any other operating system the crate is empty.
 
 * `memfd`: an input that the target can read and not change, one that is written again for each execution, and a file of limited size that receives its standard error.
-* `spawn`: starting a target, waiting for it with a deadline, and ending what it left behind.
+* `spawn`: starting a target with limits on what it uses, waiting for it with a deadline, and ending what it left behind.
 * `shared`: memory that the target writes, which is copied out and never seen as a slice, and in which this process can leave a word, and memory for its input, which only this process can write.
 * `channel`: messages of a fixed size to a target and back. Reading has a deadline, and writing does not wait.
 * `tool`: running a program that the user trusts, such as a compiler, until it ends or the user stops it.
 * `probe`: what the kernel and the host offer.
-* `file`: reading a file that can be a trap, and finding a program.
+* `file`: reading a file that can be a trap, finding a program, and looking for names in one.
 * `directory`: an open directory that no later change of a path can redirect, and files that appear in it complete or not at all.
 * `signal`: SIGINT and SIGTERM as a flag that says that somebody wants to stop.
 * `random`: a random number from the kernel.
@@ -17,7 +17,7 @@ What [splicefuzz](https://github.com/santyxswc/splicefuzz) asks of Linux. On any
 use std::time::Duration;
 
 use splicefuzz_os::memfd::CappedCapture;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Supervisor};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let capture = CappedCapture::new(4096)?;
@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stderr: capture.writer()?,
         inherit: Vec::new(),
         core_dumps: CoreDumps::Suppress,
+        limits: Limits { file_size: Some(1 << 20), address_space: None },
     })?;
     assert_eq!(running.wait(Duration::from_secs(60))?, Exit::Code(3));
     assert_eq!(capture.contents()?, b"hello\n");

@@ -18,7 +18,7 @@ use std::time::Duration;
 use splicefuzz_e2e::program;
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::shared::SharedRegion;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Running, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Running, Supervisor};
 use splicefuzz_proto::layout::{MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, map_len, table_len};
 use splicefuzz_proto::{AddressTable, MapHeader, ProtoError, decode_greeting};
 
@@ -172,6 +172,7 @@ impl Target {
             stderr: stderr.writer().unwrap(),
             inherit,
             core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
         };
         Started {
             running: Supervisor::install().unwrap().spawn(launch).unwrap(),

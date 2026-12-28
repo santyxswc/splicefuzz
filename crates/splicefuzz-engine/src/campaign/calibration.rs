@@ -40,7 +40,9 @@ where
     ///
     /// A run that is a finding ends the calibration: what it reached ends where
     /// the target died, so it cannot be compared, and more runs could each wait
-    /// for the deadline. So does a run that is slow, for the second reason. The entry stays, because it completed at least once.
+    /// for the deadline. So does a run that is slow, for the second reason, and one
+    /// that goes over a limit, for the first. The entry stays, because it completed at
+    /// least once.
     ///
     /// @param entry The entry, whose bytes are in the working buffer. It can be one
     /// that the corpus does not have yet.
@@ -121,6 +123,7 @@ where
         let outcome = match looked {
             Looked::Finding(kind) => CalibrationOutcome::Finding(kind),
             Looked::Slow => CalibrationOutcome::Slow,
+            Looked::Limited => CalibrationOutcome::Limited,
             Looked::Completed if !complete => CalibrationOutcome::Unfinished,
             Looked::Completed if unstable > 0 => CalibrationOutcome::Unstable,
             Looked::Completed => CalibrationOutcome::Stable,

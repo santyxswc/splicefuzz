@@ -21,6 +21,7 @@ use splicefuzz_triage::Text;
 
 use super::ShowmapReport;
 use crate::fuzz::report::Guards;
+use crate::limits::InPlace;
 use crate::repro::Symbolizer;
 use crate::target::escaped_path;
 
@@ -42,6 +43,8 @@ struct Document {
     target: String,
     /// @brief What it said about its guards.
     guards: Guards,
+    /// @brief How much the target could use.
+    limits: InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Who was asked for names.
@@ -164,6 +167,7 @@ impl Serialize for ShowmapReport {
             input: Input::new(&self.input, self.input_len),
             target: escaped_path(&self.target),
             guards: self.guards.into(),
+            limits: (&self.limits).into(),
             cleanup_complete: self.cleanup_complete,
             symbolizer: (&self.symbolizer).into(),
             positions: self

@@ -40,7 +40,7 @@ const NEUTRAL: u8 = b'0';
 pub struct Run<'a> {
     /// @brief How it ended.
     pub verdict: Verdict,
-    /// @brief What ended it, or `None` if the target completed.
+    /// @brief What ended it, or `None` if the target completed or went over a limit.
     pub cause: Option<Cause<'a>>,
     /// @brief What it reached. It is empty if the executor knows nothing about
     /// coverage.
@@ -97,7 +97,8 @@ impl Oracle for SameSignature {
     ///
     /// @param run The run.
     ///
-    /// @return The signature, or `None` if the target completed.
+    /// @return The signature, or `None` if the target completed or went over a limit
+    /// of the fuzzer, which is no bug.
     fn learn(&self, run: &Run<'_>) -> Option<Signature> {
         run.cause.map(|cause| self.0.sign(cause))
     }
@@ -264,7 +265,8 @@ pub struct Minimized<K> {
     pub candidates: u64,
     /// @brief How many of them showed the same, each one made from the one before.
     pub accepted: u64,
-    /// @brief How many of the others made the target crash or hang in another way.
+    /// @brief How many of the others made the target crash or hang in another way. One
+    /// that went over a limit is not among them.
     pub others: u64,
     /// @brief Why it ended.
     pub end: TminEnd,

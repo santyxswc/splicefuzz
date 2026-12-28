@@ -142,6 +142,7 @@ fn progress_comes_every_so_many_executions() {
         events[events.len() - 2],
         Event::Progress {
             slow: 0,
+            limited: 0,
             executions: summary.executions,
             findings: summary.findings.clone(),
             coverage: None,

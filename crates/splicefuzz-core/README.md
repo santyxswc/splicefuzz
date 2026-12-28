@@ -4,7 +4,7 @@ The domain types of [splicefuzz](https://github.com/santyxswc/splicefuzz), a cov
 
 What it has:
 
-* `Verdict` says what one execution of the target ended as: it completed with an exit code, it crashed with a signal, or it did not end in time.
+* `Verdict` says what one execution of the target ended as: it completed with an exit code, it crashed with a signal, it did not end in time, or it went over a limit of the fuzzer.
 * `Escaped` displays bytes that the target controls without their effects. No control character and no escape sequence reaches the terminal, and the original bytes can be read back from what is displayed.
 * `coverage` says whether an execution reached something new. A `Trace` has one count for each edge of the target. `classify` puts the counts in `Buckets`, and `Seen` compares the result with everything before it and gives a `Novelty`. A trace also has a name, `PathId`, to count how often it was seen. Counts that were not put in buckets cannot be compared: it does not compile.
 * `comparison` is what a target compared: two operands of at most 32 bytes, what kind of comparison it was, and its place in the program.

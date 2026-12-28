@@ -86,6 +86,31 @@ pub enum CoreDumps {
     Allow,
 }
 
+/// @brief How much a target may use.
+///
+/// Each limit is the soft and the hard one, so the target cannot raise it, and
+/// its descendants inherit it. What is not limited here keeps the limit of this
+/// process.
+///
+/// @note Without privileges a limit cannot be above the hard limit of this
+/// process. The start then fails with [`SpawnError::Protect`].
+/// [`probe::hard_limits`](crate::probe::hard_limits) gives that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Limits {
+    /// @brief Most bytes of one file that it writes. At the limit it gets SIGXFSZ,
+    /// which ends it, or the error `EFBIG` if it ignores the signal.
+    ///
+    /// Memory files count too, also the one of [`Launch::stderr`]. Shared memory
+    /// that is written through a mapping does not.
+    pub file_size: Option<u64>,
+    /// @brief Most bytes of address space. An allocation over it fails. It counts
+    /// what is reserved, also if it is never used.
+    ///
+    /// @warning AddressSanitizer and its relatives reserve terabytes when they
+    /// start, and end the program if they cannot.
+    pub address_space: Option<u64>,
+}
+
 /// @brief What to start, and with what.
 #[derive(Debug)]
 pub struct Launch {
@@ -107,6 +132,8 @@ pub struct Launch {
     pub inherit: Vec<OwnedFd>,
     /// @brief Whether it may leave a core dump.
     pub core_dumps: CoreDumps,
+    /// @brief How much it may use.
+    pub limits: Limits,
 }
 
 /// @brief Why a target could not be started.
@@ -207,7 +234,8 @@ impl Supervisor {
     ///
     /// Before the program is executed, the new process asks to be killed when
     /// this one ends, gives up the right to gain privileges, limits its core
-    /// dumps, and keeps only the descriptors that it was given.
+    /// dumps and what else it may use, and keeps only the descriptors that it was
+    /// given.
     ///
     /// @param launch What to start.
     ///
@@ -232,7 +260,7 @@ impl Supervisor {
     /// use std::time::Duration;
     ///
     /// use splicefuzz_os::memfd::CappedCapture;
-    /// use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Supervisor};
+    /// use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Supervisor};
     ///
     /// let capture = CappedCapture::new(4096)?;
     /// let supervisor = Supervisor::install()?;
@@ -245,6 +273,7 @@ impl Supervisor {
     ///     stderr: capture.writer()?,
     ///     inherit: Vec::new(),
     ///     core_dumps: CoreDumps::Suppress,
+    ///     limits: Limits { file_size: Some(1 << 20), address_space: None },
     /// })?;
     /// assert_eq!(running.wait(Duration::from_secs(60))?, Exit::Code(3));
     /// assert_eq!(capture.contents()?, b"hello\n");

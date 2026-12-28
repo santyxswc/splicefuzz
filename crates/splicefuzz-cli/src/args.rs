@@ -21,8 +21,11 @@ use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
 use splicefuzz::triage::{Precision, SignaturePolicy};
-use splicefuzz::{BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, Schedule};
+use splicefuzz::{
+    BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, LimitOptions, Schedule,
+};
 
+use crate::value::Bound;
 use crate::{exit, value};
 
 /// @brief The arguments of the program.
@@ -295,6 +298,9 @@ pub struct FuzzArguments {
                 sanitizers. It is written in the output directory. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
+    /// @brief How much the target may use.
+    #[command(flatten)]
+    pub limits: LimitArguments,
     /// @brief How to write the summary.
     #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the summary")]
     pub format: Format,
@@ -625,6 +631,9 @@ pub struct RunArguments {
                 sanitizers. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
+    /// @brief How much the target may use.
+    #[command(flatten)]
+    pub limits: LimitArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,
@@ -747,6 +756,9 @@ pub struct CminArguments {
                 sanitizers. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
+    /// @brief How much the target may use.
+    #[command(flatten)]
+    pub limits: LimitArguments,
     /// @brief How to write the result.
     #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
     pub format: Format,
@@ -759,6 +771,55 @@ pub struct CminArguments {
                 input; without it, the input is the standard input"
     )]
     pub target: Vec<OsString>,
+}
+
+/// @brief The arguments about how much a target may use.
+#[derive(Debug, Args)]
+pub struct LimitArguments {
+    /// @brief Most bytes of a file.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "1GiB",
+        value_parser = value::bound,
+        help = "End the target when it writes a larger file: 64MiB, 1GiB, a number of bytes, or \
+                none. It is no finding. It has to be more than 1MiB, which is what is kept of the \
+                standard error"
+    )]
+    pub file_size_limit: Bound,
+    /// @brief Most memory.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "2GiB",
+        value_parser = value::bound,
+        help = "Refuse more memory than this to the target, or none for no limit. If its file \
+                shows a sanitizer that needs much address space, such as AddressSanitizer, this is \
+                the limit of one allocation, and many small ones have none"
+    )]
+    pub memory_limit: Bound,
+    /// @brief Whether an allocation that is refused is an error.
+    #[arg(
+        long,
+        help = "Let a sanitizer report an allocation that cannot be made as an error. By default \
+                malloc gives a null pointer. Without a sanitizer it changes nothing"
+    )]
+    pub oom_is_bug: bool,
+}
+
+impl From<LimitArguments> for LimitOptions {
+    /// @brief Gives the limits of the options.
+    ///
+    /// @param arguments The options.
+    ///
+    /// @return The limits.
+    fn from(arguments: LimitArguments) -> Self {
+        Self {
+            file_size: arguments.file_size_limit.0,
+            memory: arguments.memory_limit.0,
+            oom_is_bug: arguments.oom_is_bug,
+        }
+    }
 }
 
 /// @brief The arguments about how a signature is made.
@@ -898,6 +959,9 @@ pub struct TriageArguments {
                 sanitizers. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
+    /// @brief How much the target may use.
+    #[command(flatten)]
+    pub limits: LimitArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,
@@ -1020,6 +1084,9 @@ pub struct TminArguments {
                 sanitizers. Can be repeated"
     )]
     pub env: Vec<(OsString, OsString)>,
+    /// @brief How much the target may use.
+    #[command(flatten)]
+    pub limits: LimitArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,

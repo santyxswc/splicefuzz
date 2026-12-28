@@ -150,6 +150,11 @@ fn the_json_output_has_the_fields_of_the_document() {
             "verdict": {"kind": "completed", "exit_code": 1},
             "finding": false,
             "input": {"path": null, "size": 1},
+            "limits": {
+                "file_size": 1_073_741_824,
+                "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
+                "oom_is_bug": false,
+            },
             "target": path.to_str().unwrap(),
             "guards": {"announced": null, "late": 0, "all_placed": true},
             "cleanup_complete": true,

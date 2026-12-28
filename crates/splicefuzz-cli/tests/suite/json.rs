@@ -41,6 +41,7 @@ fn a_run_with_a_report_has_every_documented_field() {
             "elapsed_us",
             "finding",
             "input",
+            "limits",
             "pid",
             "report_pid_matches",
             "sanitizer",

@@ -194,6 +194,97 @@ pub fn check_program(path: &Path) -> io::Result<()> {
     Ok(rustix::fs::access(path, Access::EXEC_OK)?)
 }
 
+/// @brief Bytes that [`search_program`] reads at once, besides what it keeps of the
+/// read before.
+const CHUNK: usize = 1 << 16;
+
+/// @brief Looks for names in a program, without keeping it in memory.
+///
+/// @param path The program. Links are followed, as when it is executed. A FIFO is
+/// refused without waiting for a writer, and nothing but a regular file is read.
+///
+/// @param names The names. An empty one is never found.
+///
+/// @param maximum Most bytes that are looked at.
+///
+/// @return For each name, whether its bytes are somewhere in the file.
+///
+/// @retval `Err(ReadError::NotRegular)` It is something else than a file.
+///
+/// @retval `Err(ReadError::TooLarge { .. })` It has more bytes, and not every name
+/// was found in the first ones.
+///
+/// @retval `Err(ReadError::System(_))` It cannot be opened or read. A user can have
+/// the permission to execute a file and not the one to read it.
+///
+/// @example
+///
+/// ```
+/// use splicefuzz_os::file::search_program;
+///
+/// let names: [&[u8]; 2] = [b"\x7fELF", b"no program has this text, except this one"];
+/// let found = search_program("/bin/sh".as_ref(), &names, 1 << 30)?;
+/// assert_eq!(found, [true, false]);
+/// # Ok::<(), splicefuzz_os::file::ReadError>(())
+/// ```
+pub fn search_program(path: &Path, names: &[&[u8]], maximum: u64) -> Result<Vec<bool>, ReadError> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = rustix::fs::open(path, flags, Mode::empty()).map_err(|error| match error {
+        Errno::NXIO => ReadError::NotRegular,
+        error => ReadError::System(error.into()),
+    })?;
+    let mut file = File::from(file);
+    if !file.metadata().map_err(ReadError::System)?.is_file() {
+        return Err(ReadError::NotRegular);
+    }
+    // A name can start in one read and end in the next one.
+    let overlap = names.iter().map(|name| name.len()).max().unwrap_or(0);
+    let mut found = vec![false; names.len()];
+    let mut window = Vec::with_capacity(overlap.saturating_add(CHUNK));
+    let mut left = maximum;
+    while found.contains(&false) {
+        // One byte more tells a file of that size from a larger one.
+        let wanted = left.saturating_add(1).min(CHUNK as u64);
+        let read = (&mut file)
+            .take(wanted)
+            .read_to_end(&mut window)
+            .map_err(ReadError::System)?;
+        if read == 0 {
+            break;
+        }
+        left = left
+            .checked_sub(u64::try_from(read).unwrap_or(u64::MAX))
+            .ok_or(ReadError::TooLarge { maximum })?;
+        mark(&window, names, &mut found);
+        window.drain(..window.len().saturating_sub(overlap));
+    }
+    Ok(found)
+}
+
+/// @brief Marks the names that are in some bytes.
+///
+/// @param bytes The bytes.
+///
+/// @param names The names.
+///
+/// @param\[in,out\] found What was found until now.
+fn mark(bytes: &[u8], names: &[&[u8]], found: &mut [bool]) {
+    for (name, found) in names.iter().zip(found) {
+        let Some(first) = name.first().filter(|_| !*found) else {
+            continue;
+        };
+        let mut rest = bytes;
+        while let Some(start) = rest.iter().position(|byte| byte == first) {
+            rest = rest.get(start..).unwrap_or_default();
+            if rest.starts_with(name) {
+                *found = true;
+                break;
+            }
+            rest = rest.get(1..).unwrap_or_default();
+        }
+    }
+}
+
 /// @brief Finds a program in a list of directories.
 ///
 /// @param directories The list, in the form of `PATH`.
@@ -235,6 +326,58 @@ mod tests {
         // From the root of the file system, each of these names the program.
         for relative in ["", ".", ":.", "bin:usr/bin"] {
             assert_eq!(find_in(&relative.into(), "sh".as_ref()), None);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_name_is_found_wherever_it_is_and_nothing_else_is_read() {
+        let root = env::temp_dir().join(format!("search-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("program");
+        let names: [&[u8]; 3] = [b"__long_name", b"_x", b""];
+        let search = |path: &Path, maximum| search_program(path, &names, maximum);
+
+        // Before, across and after the end of a read, and at the end of the file.
+        for start in (0..12).map(|less| CHUNK - less).chain([0, 3 * CHUNK]) {
+            let mut bytes = vec![b'_'; start];
+            bytes.extend_from_slice(b"_long_name");
+            fs::write(&file, &bytes).unwrap();
+            // The underscore before the name is the last one of the filling.
+            let expected = [start > 0, false, false];
+            assert_eq!(search(&file, 1 << 20).unwrap(), expected, "{start}");
+        }
+        fs::write(&file, "__long_nam_x").unwrap();
+        assert_eq!(search(&file, 12).unwrap(), [false, true, false]);
+        assert!(matches!(
+            search(&file, 11),
+            Err(ReadError::TooLarge { maximum: 11 })
+        ));
+        fs::write(&file, "").unwrap();
+        assert_eq!(search(&file, 0).unwrap(), [false; 3]);
+
+        // A program is executed through a link, so it is read through one.
+        fs::write(&file, "__long_name").unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(search(&link, 99).unwrap(), [true, false, false]);
+
+        let fifo = root.join("fifo");
+        rustix::fs::mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+        for path in [&fifo, &root, Path::new("/dev/zero")] {
+            assert!(
+                matches!(search(path, 99), Err(ReadError::NotRegular)),
+                "{path:?}"
+            );
+        }
+        assert!(matches!(
+            search(&root.join("missing"), 99),
+            Err(ReadError::System(_))
+        ));
+        // Whoever is root can read everything.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o111)).unwrap();
+        if !rustix::process::geteuid().is_root() {
+            assert!(matches!(search(&file, 99), Err(ReadError::System(_))));
         }
         fs::remove_dir_all(root).unwrap();
     }

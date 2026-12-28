@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use splicefuzz_os::memfd::CappedCapture;
-use splicefuzz_os::spawn::{CoreDumps, Launch, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Launch, Limits, Supervisor};
 
 /// @brief Longer than any script needs, also on a loaded machine.
 pub const LONG: Duration = Duration::from_secs(60);
@@ -46,6 +46,7 @@ pub fn script(text: &str, capture: &CappedCapture) -> Launch {
         stderr: capture.writer().unwrap(),
         inherit: Vec::new(),
         core_dumps: CoreDumps::Suppress,
+        limits: Limits::default(),
     }
 }
 

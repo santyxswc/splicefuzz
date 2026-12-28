@@ -12,7 +12,7 @@
 //! The letters are explained in `testing/programs/contract.c`, which does what
 //! this table says.
 
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 
 use crate::{Limits, Point};
 
@@ -129,6 +129,9 @@ pub fn table(limits: &Limits) -> Vec<Row> {
             completed(UNKNOWN),
         ),
     ]);
+    if limits.file_size.is_some() {
+        rows.extend([fills(), exceeds()]);
+    }
     rows.extend([0, 1, 2, 4096, limits.input].map(sums));
     rows.extend([
         hangs(),
@@ -185,6 +188,31 @@ pub(crate) fn exits(code: u8) -> Row {
 pub(crate) fn raises(signal: u8) -> Row {
     let name = format!("raises signal {signal}");
     Row::new(Point::Verdicts, name, [b'S', signal], crashed(signal))
+}
+
+/// @brief The end of a target that writes more to a file than it may.
+const OVER: Verdict = Verdict::LimitReached {
+    resource: Resource::FileSize,
+};
+
+/// @brief The target writes to a file until it cannot.
+///
+/// @return The row, for an executor that limits the size of a file.
+pub(crate) fn fills() -> Row {
+    Row::new(Point::Verdicts, "fills a file", "F", OVER)
+}
+
+/// @brief The target sends itself the signal of that limit, which nobody can tell from
+/// the one of the kernel.
+///
+/// @return The row, for the same executors.
+fn exceeds() -> Row {
+    Row::new(
+        Point::Verdicts,
+        "raises the signal of a limit",
+        [b'S', 25],
+        OVER,
+    )
 }
 
 /// @brief The target says which bytes it received.

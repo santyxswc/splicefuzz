@@ -20,7 +20,7 @@ use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 
-use splicefuzz_core::{Escaped, Verdict};
+use splicefuzz_core::{Escaped, Resource, Verdict};
 
 use crate::{CLASS_NOTE, Class, Finding, Group, SignaturePolicy, SourceLocation, TriageReport};
 
@@ -388,6 +388,9 @@ impl fmt::Display for Ended {
             Verdict::Completed { exit_code } => write!(f, "completed with exit code {exit_code}"),
             Verdict::Crashed { signal } => write!(f, "crashed with signal {}", signal.number()),
             Verdict::TimedOut => f.write_str("timed out"),
+            Verdict::LimitReached {
+                resource: Resource::FileSize,
+            } => f.write_str("ended at the limit on the size of a file"),
         }
     }
 }

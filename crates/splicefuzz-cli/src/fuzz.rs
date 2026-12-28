@@ -23,8 +23,10 @@ use crate::text;
 ///
 /// The engine decides how often: once per second, or every 1000 executions in
 /// a deterministic campaign.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Progress {
+    /// @brief Whether only the problems are written.
+    quiet: bool,
     /// @brief How the inputs are run. `None` until it is known.
     executor: Option<ExecutorKind>,
 }
@@ -36,6 +38,13 @@ impl Watcher for Progress {
     fn chosen(&mut self, executor: ExecutorKind) {
         self.executor = Some(executor);
     }
+
+    /// @brief Writes a warning at once, also if the progress is not wanted.
+    ///
+    /// @param problem The problem.
+    fn warned(&mut self, problem: &str) {
+        output::complain(&format!("warning: {problem}"));
+    }
 }
 
 impl EventSink for Progress {
@@ -44,6 +53,7 @@ impl EventSink for Progress {
     /// @param event The event.
     fn emit(&mut self, event: &Event) {
         match event {
+            _ if self.quiet => {}
             Event::Started {
                 config,
                 entries,
@@ -123,6 +133,7 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         timeout: arguments.timeout,
         hang_timeout: arguments.hang_timeout,
         max_len: arguments.max_len,
+        limits: arguments.limits.into(),
         seed: arguments.seed,
         budget: arguments.budget,
         deterministic: arguments.deterministic,
@@ -153,11 +164,11 @@ pub fn run(arguments: FuzzArguments) -> Exit {
     // From here on a first Ctrl-C ends the campaign and not the program, also
     // if it comes while the seeds are read.
     let result = StopOnSignal::install().and_then(|stop| {
-        if arguments.quiet {
-            splicefuzz::fuzz(options, stop, ())
-        } else {
-            splicefuzz::fuzz(options, stop, Progress::default())
-        }
+        let progress = Progress {
+            quiet: arguments.quiet,
+            executor: None,
+        };
+        splicefuzz::fuzz(options, stop, progress)
     });
     let report = match result {
         Ok(report) => report,

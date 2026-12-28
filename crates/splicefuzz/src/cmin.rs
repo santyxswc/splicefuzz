@@ -14,14 +14,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use splicefuzz_core::coverage::Buckets;
-use splicefuzz_core::{Escaped, Signal};
+use splicefuzz_core::{Escaped, Resource, Signal};
 use splicefuzz_engine::{CminConfig, Fate};
 use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings, TargetCommand, TargetGuards,
+    CoreDumps, CoverageMode, ForkExec, ResourceLimits, SanitizerPolicy, Settings, TargetCommand,
+    TargetGuards,
 };
 use splicefuzz_store::{CorpusDirectory, FileName, Seed, SeedLimits, Seeds, Skipped, load_seeds};
 
 use crate::fuzz::{MAX_EDGES, MAX_LEN, report};
+use crate::limits::{self, LimitOptions};
 use crate::repro::LEFT_BEHIND;
 use crate::watched::Watched;
 use crate::{Error, target};
@@ -62,6 +64,8 @@ pub struct CminOptions {
     /// @brief Whether each file that completes is run a second time, to report the ones
     /// that do not reach the same. It is by default.
     pub check: bool,
+    /// @brief How much it may use. [`LimitOptions::default`] by default.
+    pub limits: LimitOptions,
 }
 
 impl CminOptions {
@@ -92,6 +96,7 @@ impl CminOptions {
             max_edges: MAX_EDGES,
             buckets: engine.buckets,
             check: engine.check,
+            limits: LimitOptions::default(),
         }
     }
 
@@ -106,6 +111,7 @@ impl CminOptions {
             program: target::resolve(&self.target)?,
         };
         let program = command.program.clone();
+        let limits = self.limits.resolve(&program);
         let settings = Settings {
             timeout: self.timeout,
             env: self.env.clone(),
@@ -116,10 +122,11 @@ impl CminOptions {
             coverage: CoverageMode::Guards {
                 maximum: self.max_edges,
             },
+            limits,
             ..Settings::default()
         };
         let executor = ForkExec::new(command, settings)?;
-        Ok((Watched::new(executor), program))
+        Ok((Watched::new(executor, limits), program))
     }
 }
 
@@ -167,6 +174,9 @@ pub struct CminReport {
     pub crashed: Vec<(FileName, Signal)>,
     /// @brief The files with which it did not end in time.
     pub timed_out: Vec<FileName>,
+    /// @brief The files with which it went over a limit, and which one. They are not
+    /// kept, and are no findings.
+    pub limited: Vec<(FileName, Resource)>,
     /// @brief The files that did not reach the same in two runs. They can be kept or
     /// not.
     pub unstable: Vec<FileName>,
@@ -182,6 +192,8 @@ pub struct CminReport {
     /// @brief Whether every process that the target left was ended. If not, some may
     /// still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl CminReport {
@@ -226,6 +238,14 @@ impl CminReport {
             unstable,
             "files do not reach the same each time",
         );
+        let limited = self.limited.iter().map(|(name, resource)| match resource {
+            Resource::FileSize => format!(
+                "the file {name} is not kept: with it the target ends at the limit on the size of a \
+                 file, and `--file-size-limit` changes it"
+            ),
+        });
+        first_ones(&mut found, limited, "files end at a limit and are not kept");
+        found.extend(limits::about(&self.limits));
         if self.kept.is_empty() {
             found.push("no file is kept: none completed and reached something".to_owned());
         }
@@ -324,12 +344,14 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
     let mut few: Vec<&Seed> = Vec::new();
     let mut crashed = Vec::new();
     let mut timed_out = Vec::new();
+    let mut limited = Vec::new();
     for (seed, fate) in seeds.iter().zip(&reduced.fates) {
         match fate {
             Fate::Kept => few.push(seed),
             Fate::Covered => {}
             Fate::Crashed { signal } => crashed.push((seed.name.clone(), *signal)),
             Fate::TimedOut => timed_out.push(seed.name.clone()),
+            Fate::LimitReached { resource } => limited.push((seed.name.clone(), *resource)),
         }
     }
     let names = directory.write(&few)?;
@@ -343,6 +365,7 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
         kept: kept.collect(),
         crashed,
         timed_out,
+        limited,
         unstable: reduced.unstable.iter().filter_map(name_of).collect(),
         files: seeds.len(),
         size: total(inputs.iter().map(|input| input.len())),
@@ -363,5 +386,6 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
         pairs: reduced.pairs,
         executions: reduced.executions,
         cleanup_complete: !executor.left_behind,
+        limits: executor.limits,
     })
 }

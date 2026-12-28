@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
 
 use crate::{Calls, Injected, ManualClock};
@@ -208,6 +208,18 @@ impl SyntheticTarget {
     #[must_use]
     pub fn times_out(self, condition: fn(&[u8]) -> bool) -> Self {
         self.rule(condition, Verdict::TimedOut)
+    }
+
+    /// @brief Adds a condition with which the target ends because it went over the
+    /// limit on the size of a file.
+    ///
+    /// @param condition Tells whether an input makes it write too much.
+    ///
+    /// @return The target with one more row.
+    #[must_use]
+    pub fn goes_over(self, condition: fn(&[u8]) -> bool) -> Self {
+        let resource = Resource::FileSize;
+        self.rule(condition, Verdict::LimitReached { resource })
     }
 
     /// @brief Adds a condition with which the executor sees a crash that a new

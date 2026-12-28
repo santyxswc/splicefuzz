@@ -9,10 +9,10 @@
 
 //! @brief Lays out what became of a corpus as text for people.
 
-use splicefuzz::CminReport;
+use splicefuzz::{CminReport, Verdict};
 
 use super::campaign::{name as signal, plural};
-use super::{bytes, path};
+use super::{bytes, path, verdict};
 use crate::output::{Style, Tone};
 
 /// @brief Lays out what became of a corpus.
@@ -61,6 +61,17 @@ pub fn cmin(report: &CminReport, style: Style) -> String {
     lines.extend(crashed.map(|(name, number)| format!("  {name}: {}", signal(*number))));
     let timed_out = report.timed_out.iter();
     lines.extend(timed_out.map(|name| format!("  {name}: timed out")));
+    if !report.limited.is_empty() {
+        lines.push(format!(
+            "over limit {}",
+            count(report.limited.len(), "file")
+        ));
+        lines.extend(report.limited.iter().map(|(name, resource)| {
+            let resource = *resource;
+            let ended = verdict(Verdict::LimitReached { resource }, false, style);
+            format!("  {name}: {ended}")
+        }));
+    }
     let renamed: Vec<_> = report
         .kept
         .iter()

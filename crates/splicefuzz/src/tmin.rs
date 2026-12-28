@@ -20,9 +20,10 @@ use splicefuzz_os::directory::{Directory, DirectoryError};
 use splicefuzz_triage::{Signature, SignaturePolicy};
 
 use crate::fuzz::MAX_EDGES;
+use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, Symbolizer, prepare};
 use crate::watched::Watched;
-use crate::{Error, ExecError, save_new};
+use crate::{Error, ExecError, GreetingError, ResourceLimits, save_new};
 
 mod json;
 
@@ -131,6 +132,8 @@ pub struct TminReport {
     /// @brief Whether every process that the target left was ended. If not, some may
     /// still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl TminReport {
@@ -163,6 +166,7 @@ impl TminReport {
                 self.budget
             ));
         }
+        found.extend(limits::about(&self.limits));
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -192,9 +196,10 @@ impl TminReport {
 /// be written. The name is looked at before the first run too.
 ///
 /// @retval `Err(Error::Execution(_))` The target could not be run, or was not built with
-/// [`cc`](crate::cc()) and the edges are wanted.
+/// [`cc`](crate::cc()) and the edges are wanted, or a sanitizer in it cannot start with the
+/// limit on memory.
 ///
-/// @retval `Err(Error::NoSignature(_))` The target completes, and the signature is wanted.
+/// @retval `Err(Error::NoSignature(_))` The target completes or goes over a limit, and the signature is wanted.
 ///
 /// @retval `Err(Error::NoEdges(_))` It does not, and the edges are wanted.
 ///
@@ -222,6 +227,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
             CoverageMode::Guards { maximum: max_edges },
         ),
     };
+    let limits = run.limits.resolve(&target);
     let settings = Settings {
         timeout: run.timeout,
         capture_capacity: run.capture_capacity,
@@ -229,8 +235,9 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         core_dumps: CoreDumps::Suppress,
         sanitizers,
         coverage,
+        limits,
     };
-    let mut executor = Watched::new(ForkExec::new(command, settings)?);
+    let mut executor = Watched::new(ForkExec::new(command, settings)?, limits);
     let mut config = TminConfig::default();
     if let Some(budget) = options.budget {
         config.budget = budget;
@@ -243,6 +250,13 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         }
         Keep::Edges { .. } => reduce(&mut executor, &input, &SameEdges, config, Kept::Edges),
     };
+    if let Some(limit) = executor.no_room {
+        // It did not start, so what it did says nothing about the input.
+        return Err(Error::Execution(ExecError::Greeting {
+            program: target,
+            source: GreetingError::NoAddressSpace(limit),
+        }));
+    }
     let result = result.map_err(|error| match (error, options.keep) {
         (TminError::Executor(error), _) => Error::Execution(error),
         (TminError::Nothing { .. }, Keep::Signature(_)) => Error::NoSignature(run.input.clone()),
@@ -262,6 +276,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
             config.budget
         },
         cleanup_complete: !executor.left_behind,
+        limits,
         result,
         input: options.run.input,
         output: options.output,

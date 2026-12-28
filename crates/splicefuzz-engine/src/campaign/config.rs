@@ -576,6 +576,10 @@ pub struct Summary {
     /// @brief Executions that did not end at the deadline, and did within a longer
     /// one. They are no findings, and none of their inputs became an entry.
     pub slow: u64,
+    /// @brief Executions in which the target went over a limit of the fuzzer
+    /// ([`Verdict::LimitReached`](splicefuzz_core::Verdict::LimitReached)). They are no
+    /// findings either, and none of their inputs became an entry.
+    pub limited: u64,
     /// @brief Why it ended.
     pub stop: StopReason,
     /// @brief Whether it can be repeated.

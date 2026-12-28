@@ -19,7 +19,8 @@ use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::process::{Pid, PidfdFlags};
 use splicefuzz_core::Signal;
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
-use splicefuzz_os::spawn::{CoreDumps, Exit, SpawnError};
+use splicefuzz_os::probe::hard_limits;
+use splicefuzz_os::spawn::{CoreDumps, Exit, Limits, Protection, SpawnError};
 
 use crate::support::{LONG, alone, script, supervisor, text};
 
@@ -256,6 +257,113 @@ fn targets_and_sweeps_of_several_threads_do_not_disturb_each_other() {
             });
         }
     });
+}
+
+/// @brief Runs a script with limits on what it uses.
+///
+/// @param script_text The script.
+///
+/// @param limits The limits.
+///
+/// @return How it ended, and its standard error.
+fn limited(script_text: &str, limits: Limits) -> (Exit, String) {
+    let capture = CappedCapture::new(KIB).unwrap();
+    let mut launch = script(script_text, &capture);
+    launch.limits = limits;
+    let running = supervisor().spawn(launch).unwrap();
+    let exit = running.wait(LONG).unwrap();
+    (exit, text(&capture))
+}
+
+#[test]
+fn a_file_ends_at_its_limit_and_the_target_with_it() {
+    let file = std::env::temp_dir().join(format!("limited-{}", std::process::id()));
+    let limits = Limits {
+        file_size: Some(8 * KIB),
+        address_space: None,
+    };
+    // Without the limit it would be 64 KiB. The shell is the one that writes.
+    let write = format!(
+        "exec >{}; line=$(printf %1023s); i=0; \
+         while [ $i -lt 64 ]; do echo \"$line\" || exit 7; i=$((i+1)); done",
+        file.display()
+    );
+    let size = || std::fs::metadata(&file).unwrap().len();
+    let (exit, _) = limited(&write, limits);
+    assert_eq!(exit, Exit::Signal(Signal::new(25).unwrap()));
+    assert_eq!(size(), 8 * KIB);
+    // Who ignores the signal gets an error, and the limit is still there.
+    let (exit, _) = limited(&format!("trap '' XFSZ; {write}"), limits);
+    assert_eq!(exit, Exit::Code(7));
+    assert_eq!(size(), 8 * KIB);
+    assert_eq!(limited(&write, Limits::default()).0, Exit::Code(0));
+    assert_eq!(size(), 64 * KIB);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn a_target_cannot_raise_its_limits() {
+    let limits = Limits {
+        file_size: Some(8 * KIB),
+        address_space: Some(KIB << 20),
+    };
+    let (exit, report) = limited(
+        "ulimit -Sf 17 2>/dev/null && exit 1; ulimit -v unlimited 2>/dev/null && exit 2; \
+         grep -E 'Max (file size|address)' /proc/self/limits >&2",
+        limits,
+    );
+    assert_eq!(exit, Exit::Code(0), "{report}");
+    let words: Vec<&str> = report.split_whitespace().collect();
+    assert_eq!(words[..5], ["Max", "file", "size", "8192", "8192"]);
+    let address_space = "1073741824";
+    assert_eq!(
+        words[6..11],
+        ["Max", "address", "space", address_space, address_space]
+    );
+}
+
+#[test]
+fn a_limit_that_cannot_be_set_is_an_error_and_nothing_runs() {
+    // Only a limit of this process that is not infinite can be too low, so the
+    // test runs again under one.
+    const NESTED: &str = "SPLICEFUZZ_TEST_LOW_LIMIT";
+    if std::env::var_os(NESTED).is_none() {
+        let capture = CappedCapture::new(64 * KIB).unwrap();
+        let mut launch = script(
+            "exec \"$0\" --exact spawn::a_limit_that_cannot_be_set_is_an_error_and_nothing_runs >&2",
+            &capture,
+        );
+        launch
+            .args
+            .push(std::env::current_exe().unwrap().into_os_string());
+        launch.env.push((NESTED.into(), "1".into()));
+        launch.limits.file_size = Some(KIB << 20);
+        let exit = supervisor().spawn(launch).unwrap().wait(LONG).unwrap();
+        assert_eq!(exit, Exit::Code(0), "{}", text(&capture));
+        assert!(text(&capture).contains("1 passed"), "{}", text(&capture));
+        return;
+    }
+    assert_eq!(hard_limits().file_size, Some(KIB << 20));
+    // Whoever is root can raise a hard limit.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let capture = CappedCapture::new(KIB).unwrap();
+    let mut launch = script("echo it ran >&2", &capture);
+    launch.limits.file_size = Some((KIB << 20) + 1);
+    let error = supervisor().spawn(launch).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the new process could not be protected: the limit on the size of a file"
+    );
+    assert!(matches!(
+        error,
+        SpawnError::Protect {
+            protection: Protection::FileSize,
+            ..
+        }
+    ));
+    assert_eq!(text(&capture), "");
 }
 
 #[test]
