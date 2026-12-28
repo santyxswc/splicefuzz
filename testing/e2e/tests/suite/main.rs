@@ -22,6 +22,7 @@ mod failures;
 mod hostile_map;
 mod input;
 mod limits;
+mod namespaces;
 mod support;
 mod symbolizer;
 mod tmin;

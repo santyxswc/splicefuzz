@@ -118,6 +118,35 @@ This is the session of 0.4.0, and the one of 0.5.0 differs in what [the goal](#t
 
 Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 20) gave about 4 800 with the forkserver and 133 000 in persistent mode on a trivial target on this same machine. The version, the compiler and the load are others.
 
+## What the sandbox costs
+
+This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`, on code after 0.7.0. The targets do almost nothing: `exit-code` ends at once, and `harness-nothing` is an empty harness, both of [`testing/programs`](../testing/programs). `magic-bytes` is [a roadblock](roadblocks.md). Each cell is the median of three campaigns, in turns with the others:
+
+| | `--sandbox off` | In the sandbox | |
+| --- | --- | --- | --- |
+| 100 starts, `--blind` | 66 ms | 365 ms | 3.0 ms more for each one |
+| 2 100 starts, `--blind` | 1.41 s | 8.31 s | 3.3 ms more for each one |
+| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 14.9 s | 16.1 s | 8 % longer |
+| The same with `magic-bytes` | 10.9 s | 13.4 s | 23 % longer |
+| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 16.8 s | 17.8 s | 6 % longer |
+
+- **A new process for each input pays all of it.** A target that needs 20 ms, such as many with AddressSanitizer, takes about 15 % longer. One that needs 1 ms takes four times as long.
+- **A forkserver pays it once**, and for each input the question about the processes that it left, which goes to the launcher and back.
+- The crashes and the timeouts of a campaign are run again in a new process, and each of these pays a start.
+
+`--sandbox-restart` adds a start of the target every so many inputs. The same campaigns with other values:
+
+| `--sandbox-restart` | `persistent` | `forkserver` |
+| --- | --- | --- |
+| `none` | 17.2 s | 16.2 s |
+| 50 000 | 17.4 s | |
+| 10 000 | 18.2 s | 15.9 s |
+| 1 000 | 24.4 s | 16.3 s |
+
+One start again costs about 5 ms. **50 000 is the default because that is less than 1 % of the fastest campaign**, where it happens every half a second. What it buys is empty temporary directories, and no more: the processes of an input are ended before the next one in any case.
+
+It was measured on 2026-12-28 on a Ryzen 7 5700G with Linux 7.3.9, in the container of `./dev.sh userns`, with the output on a tmpfs, one seed of two bytes, a fixed `--seed` and a release build with the C library of Debian. **The machine was not idle**: the load average was about 5, on 16 threads. The three campaigns of one cell differ by up to 15 %, and the ones of `magic-bytes` without the sandbox by 47 %. So the small percentages are not far from the noise.
+
 ## What `--cmp` costs a campaign
 
 A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares, and `fuzz --cmp --auto-dictionary` [asks once for each entry](architecture.md#input-to-state). Each cell is the median of five passes of 30 seconds, in executions per second of whole campaigns, next to AFL++ as [above](#the-goal). libxml2 is the one of the [bug bench](../bench/cves/README.md), with AddressSanitizer:

@@ -24,6 +24,15 @@ pub(super) const TASKS: &str = "/proc/self/task";
 /// so only a target that keeps creating processes gets this far.
 pub(super) const MAX_ROUNDS: usize = 100;
 
+/// @brief Whose numbers `/proc` has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Numbers {
+    /// @brief The ones of the PID namespace of this process.
+    Own,
+    /// @brief The ones of a namespace around it.
+    Outside,
+}
+
 /// @brief What a sweep found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sweep {
@@ -43,6 +52,8 @@ pub struct Sweep {
 ///
 /// @param tasks Directory with the threads of this process.
 ///
+/// @param numbers Whose numbers the list has.
+///
 /// @param max_rounds Most times that the children are listed.
 ///
 /// @return What was found.
@@ -53,6 +64,7 @@ pub struct Sweep {
 pub(super) fn sweep(
     registered: &[Pid],
     tasks: impl AsRef<Path>,
+    numbers: Numbers,
     max_rounds: usize,
 ) -> io::Result<Sweep> {
     let mut result = Sweep {
@@ -63,6 +75,11 @@ pub(super) fn sweep(
     while result.rounds < max_rounds {
         result.rounds += 1;
         let mut orphans = children(tasks.as_ref())?;
+        if numbers == Numbers::Outside {
+            for child in &mut orphans {
+                *child = inside(*child)?;
+            }
+        }
         orphans.retain(|child| !registered.contains(child));
         if orphans.is_empty() {
             result.complete = true;
@@ -99,6 +116,35 @@ fn reap(child: Pid, grace: Duration) -> io::Result<bool> {
     await_end(&pidfd, grace)?;
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG;
     Ok(rustix::process::waitid(WaitId::Pid(child), options)?.is_some())
+}
+
+/// @brief Finds the number of a child in the PID namespace of this process.
+///
+/// @param outside Its number in `/proc`. It is a child that nobody has reaped, so the
+/// number is still its own.
+///
+/// @return Its number here.
+///
+/// @retval `Err(_)` The kernel does not say it.
+fn inside(outside: Pid) -> io::Result<Pid> {
+    let status = std::fs::read(format!("/proc/{}/status", outside.as_raw_nonzero()))?;
+    last_number(&status).ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+/// @brief Reads the number of a process in its own namespace.
+///
+/// @param status Its file `status`. The name of the process, which a target chooses,
+/// is in a line of its own, where the kernel escapes a line feed.
+///
+/// @return The number.
+fn last_number(status: &[u8]) -> Option<Pid> {
+    let mut lines = status.split(|byte| *byte == b'\n');
+    let numbers = lines.find_map(|line| line.strip_prefix(b"NSpid:"))?;
+    let last = std::str::from_utf8(numbers)
+        .ok()?
+        .split_whitespace()
+        .last()?;
+    last.parse().ok().and_then(Pid::from_raw)
 }
 
 /// @brief Lists the children of this process.

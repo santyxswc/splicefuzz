@@ -40,6 +40,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Supervisor` makes the process adopt the orphans of its descendants, and kills the children that it did not start itself. Do not start other processes from the same one. It does not confine the target.
+`Supervisor` makes the process adopt the orphans of its descendants, and kills the children that it did not start itself. Do not start other processes from the same one. `Supervisor::within` starts the target in a `Sandbox`: a launcher puts it in user, PID, network and mount namespaces of its own. A layer that was asked for and does not work is an error, and the target is not started.
 
 This is the only crate of the project where `unsafe` code is allowed. Its interface is safe, and [every unsafe piece is listed](https://github.com/santyxswc/splicefuzz/blob/main/docs/unsafe.md) with the reason why it is correct.

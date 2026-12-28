@@ -22,6 +22,8 @@
 //! * [`ResourceLimits`] says how much the target may use, and [`Runtimes`] which
 //!   sanitizers it has, on which the limit on its memory depends.
 //! * [`LlvmSymbolizer`] asks another process for the names of addresses.
+//! * All of them start what they run in a [`Sandbox`], if they are given one. They
+//!   do not know whether they were.
 
 mod comparison_log;
 mod confirm;
@@ -37,14 +39,17 @@ pub use confirm::{
     Attempt, Candidate, Confirming, Mortal, Retrying, START_ATTEMPTS, Tally, hang_timeout,
 };
 pub use coverage::{CoverageMode, GreetingError, TargetGuards};
-pub use fork_exec::{Arg, ExecError, ForkExec, SanitizerPolicy, Settings, Step, TargetCommand};
+pub use fork_exec::{
+    Arg, ExecError, ForkExec, Missing, SanitizerPolicy, Settings, Step, TargetCommand,
+};
 pub use limits::{MemoryLimit, ResourceLimits, Runtimes};
 pub use served::{Forkserver, Persistent, REMEMBERED};
 pub use session::{
     Forking, Greeted, Launched, Outcome, Persisting, Run, SWEEP_INTERVAL, Session, SessionError,
     SessionSettings, Wait,
 };
-pub use splicefuzz_os::spawn::{CoreDumps, Protection, SpawnError, Sweep};
+pub use splicefuzz_os::sandbox::{Layer, Layers, Sandbox, enter as enter_launcher};
+pub use splicefuzz_os::spawn::{CoreDumps, LauncherLost, Protection, SpawnError, Sweep};
 pub use splicefuzz_proto::channel::{End, MessageError, Misuse, Refusal, Violation};
 pub use symbolizer::{LlvmSymbolizer, SymbolizerError};
 

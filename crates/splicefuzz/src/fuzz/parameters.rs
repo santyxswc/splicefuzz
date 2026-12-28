@@ -26,6 +26,8 @@ use splicefuzz_mutators::HavocConfig;
 
 use super::{ExecutorKind, FuzzOptions};
 use crate::limits::{LimitOptions, memory_kind};
+use crate::sandbox::{SandboxReport, layer_name};
+use crate::target::escaped_path;
 
 /// @brief Writes the text of `splicefuzz/parameters`.
 ///
@@ -41,6 +43,8 @@ use crate::limits::{LimitOptions, memory_kind};
 ///
 /// @param limits How much the target may use.
 ///
+/// @param sandbox Where it runs.
+///
 /// @return One line for each fact: a word, a space, and the value up to the end
 /// of the line. What the user gave is escaped. The words come last, each one as a
 /// line of a dictionary without its name.
@@ -51,6 +55,7 @@ pub fn describe(
     words: &Dictionary,
     executor: ExecutorKind,
     limits: &ResourceLimits,
+    sandbox: &SandboxReport,
 ) -> String {
     let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
     let executions = match config.budget {
@@ -116,6 +121,9 @@ pub fn describe(
     line("memory-limit", bytes(in_place.memory));
     line("memory-limit-kind", memory_kind(limits.memory).to_owned());
     line("oom-is-bug", switch(in_place.oom_is_bug));
+    for (name, value) in confinement(options, sandbox) {
+        line(name, value);
+    }
     line("target", escaped(&options.target));
     for argument in &options.args {
         line("argument", escaped(argument));
@@ -127,6 +135,45 @@ pub fn describe(
         line("token", quoted(word));
     }
     text
+}
+
+/// @brief Writes down where the target runs.
+///
+/// @param options The options.
+///
+/// @param sandbox What is in place.
+///
+/// @return The words and the values of the lines. The output directory, which is hidden
+/// too, is in none.
+fn confinement(options: &FuzzOptions, sandbox: &SandboxReport) -> Vec<(&'static str, String)> {
+    let layers = sandbox
+        .layers
+        .iter()
+        .filter(|(layer, _)| sandbox.has(*layer));
+    let layers: Vec<_> = layers.map(|(layer, _)| layer_name(*layer)).collect();
+    if layers.is_empty() {
+        return vec![("sandbox", "none".to_owned())];
+    }
+    let number = |most: Option<u64>| most.map_or_else(|| "none".to_owned(), |n| n.to_string());
+    let restart = options.sandbox_restart.map(|inputs| inputs.get().into());
+    let mut lines = vec![
+        ("sandbox", layers.join(",")),
+        (
+            "sandbox-tmp-size",
+            options.sandbox.temporary_size.to_string(),
+        ),
+        ("process-limit", number(options.sandbox.processes)),
+        ("sandbox-restart", number(restart)),
+    ];
+    let paths = [
+        ("sandbox-hide", &options.sandbox.hide),
+        ("sandbox-show", &options.sandbox.show),
+    ];
+    for (name, paths) in paths {
+        let escaped = paths.iter().map(|path| (name, escaped_path(path)));
+        lines.extend(escaped);
+    }
+    lines
 }
 
 /// @brief Writes the text of `splicefuzz/auto-dictionary`.
@@ -166,6 +213,11 @@ mod tests {
 
     use super::*;
 
+    /// @brief Describes a target without a sandbox.
+    fn no_sandbox() -> SandboxReport {
+        crate::SandboxOptions::default().resolve().unwrap().report
+    }
+
     #[test]
     fn every_parameter_has_a_line_and_none_can_add_another() {
         let mut options = FuzzOptions::new("seeds", "out", "a\nseed 9");
@@ -188,7 +240,15 @@ mod tests {
                 memory: MemoryLimit::Allocation(2048),
                 ..ResourceLimits::default()
             };
-            super::describe(options, &config, &havoc, &nothing, executor, &limits)
+            super::describe(
+                options,
+                &config,
+                &havoc,
+                &nothing,
+                executor,
+                &limits,
+                &no_sandbox(),
+            )
         };
         let text = describe(&options, ExecutorKind::Persistent);
         let version = env!("CARGO_PKG_VERSION");
@@ -204,7 +264,8 @@ mod tests {
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
                  timeout-us 1500000\nhang-timeout-us 9000000\n\
                  file-size-limit 1073741824\nmemory-limit 2147483648\n\
-                 memory-limit-kind single_allocation\noom-is-bug off\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
+                 memory-limit-kind single_allocation\noom-is-bug off\nsandbox none\n\
+                 target a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
             )
         );
@@ -271,6 +332,7 @@ mod tests {
             &words,
             ExecutorKind::ForkExec,
             &ResourceLimits::default(),
+            &no_sandbox(),
         );
         assert!(
             text.contains("\nfile-size-limit none\nmemory-limit none\nmemory-limit-kind none\n")

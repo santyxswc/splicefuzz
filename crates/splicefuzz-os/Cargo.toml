@@ -13,7 +13,7 @@ categories = ["os::linux-apis", "development-tools::testing"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "0.2", default-features = false }
-rustix = { version = "1", default-features = false, features = ["std", "event", "fs", "mm", "process", "rand", "thread"] }
+rustix = { version = "1", default-features = false, features = ["std", "event", "fs", "mm", "mount", "process", "rand", "stdio", "thread"] }
 splicefuzz-core = { path = "../splicefuzz-core", version = "0.7.0" }
 
 # The lints of the workspace, repeated because cargo cannot inherit them and
@@ -24,6 +24,8 @@ splicefuzz-core = { path = "../splicefuzz-core", version = "0.7.0" }
 unsafe_code = "allow"
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "deny"
+# Set by cargo-llvm-cov. The launcher then writes its counters before a signal ends it.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

@@ -68,8 +68,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-**Names.** `LlvmSymbolizer` runs `llvm-symbolizer` in a process of its own to give names to those addresses. It is a `Symbolizer` of the engine. It has an empty environment, a deadline for all its answers together and a maximum for each one. It reads the debug information of the target with your permissions.
+**Names.** `LlvmSymbolizer` runs `llvm-symbolizer` in a process of its own to give names to those addresses. It is a `Symbolizer` of the engine. It has an empty environment, a deadline for all its answers together and a maximum for each one. It reads the debug information of the target with your permissions, or in the sandbox that `within` gives it.
 
-The target gets a deadline, a process group, an environment with only what it was given, and an input it cannot change. **It is not confined:** run only programs you trust, or do it in a disposable machine. From `ForkExec::new` on, the process adopts the orphans of its descendants and each run kills the children that this crate did not start, so do not start others from it.
+The target gets a deadline, a process group, an environment with only what it was given, and an input it cannot change. **Without a `Sandbox` in its settings it can do what you can.** With one, a launcher puts it in namespaces of its own: `enter_launcher` has to be the first call in the `main` of that program. It can still write wherever you can and nothing is hidden, so run what you do not trust in a disposable machine. From `ForkExec::new` on, the process adopts the orphans of its descendants and each run kills the children that this crate did not start, so do not start others from it.
 
 `sanitizer_options` builds the options that make the sanitizers end with a signal, which can be told from an ordinary exit. The steps of an execution are in [the architecture document](https://github.com/santyxswc/splicefuzz/blob/main/docs/architecture.md#how-a-target-is-run). The crate works on Linux only.

@@ -49,8 +49,10 @@
 //! # }
 //! ```
 //!
-//! The target is hostile (ADR 0009) and this version does not confine it: run only
-//! what you would run without splicefuzz, or do it in a disposable machine.
+//! The target is hostile (ADR 0009). It runs in a sandbox if the options name a
+//! launcher and the system allows namespaces ([`sandbox`]), and can still write in every
+//! file that this process can write and that is not hidden. Run what you do not trust in
+//! a disposable machine.
 //!
 //! The results can be serialized. In that form everything that the target or
 //! another program chose is printable ASCII. In the fields of the types it is
@@ -86,6 +88,7 @@ pub mod fuzz;
 pub mod limits;
 pub mod lineage;
 pub mod repro;
+pub mod sandbox;
 pub mod showmap;
 mod target;
 pub mod tmin;
@@ -103,6 +106,7 @@ pub use fuzz::{
 pub use limits::LimitOptions;
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
+pub use sandbox::{LayerState, SandboxMode, SandboxOptions, SandboxReport};
 pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};
 
 pub use tmin::{Keep, Kept, TminOptions, TminReport, tmin};
@@ -120,8 +124,8 @@ pub use splicefuzz_engine::{
     Schedule, StopReason, StopSignal, Summary, TminEnd, Trimmed,
 };
 pub use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ExecError, GreetingError, MemoryLimit, ResourceLimits, Runtimes,
-    SessionError, TargetGuards,
+    CoreDumps, CoverageMode, ExecError, GreetingError, Layer, MemoryLimit, ResourceLimits,
+    Runtimes, SessionError, TargetGuards,
 };
 pub use splicefuzz_mutators::{Havoc, HavocConfig, splice, walk};
 pub use splicefuzz_os::file::ReadError;

@@ -13,7 +13,7 @@
 use splicefuzz::comparison::{Comparison, Kind, Operand};
 use splicefuzz::{ComparisonsReport, Escaped, ShowmapReport};
 
-use super::{bytes, line, name, path, verdict};
+use super::{bytes, line, name, path, sandbox, verdict};
 use crate::output::Style;
 
 /// @brief Lays out the positions that an input reached.
@@ -35,6 +35,7 @@ pub fn showmap(report: &ShowmapReport, style: Style) -> String {
             bytes(report.input_len)
         ),
         format!("target     {}", path(&report.target)),
+        sandbox(&report.sandbox),
         format!(
             "reached    {} of {} edges",
             report
@@ -87,6 +88,7 @@ pub fn comparisons(report: &ComparisonsReport, style: Style) -> String {
             bytes(report.input_len)
         ),
         format!("target     {}", path(&report.target)),
+        sandbox(&report.sandbox),
         format!(
             "compared   {} at {} places, and {repeated} again",
             report.compared.len(),

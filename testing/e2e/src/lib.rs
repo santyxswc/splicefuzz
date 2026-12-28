@@ -27,6 +27,20 @@ pub fn program(name: &str) -> PathBuf {
     Path::new(env!("SPLICEFUZZ_PROGRAMS")).join(name)
 }
 
+/// @brief Tells whether somebody promises that namespaces are allowed here, with
+/// `SPLICEFUZZ_TEST_NAMESPACES=available`.
+///
+/// @return Whether a test that needs them can go on. If not, the reason is printed.
+#[must_use]
+pub fn namespaces_are_promised() -> bool {
+    let promise = std::env::var("SPLICEFUZZ_TEST_NAMESPACES");
+    let there = promise.as_deref() == Ok("available");
+    if !there {
+        eprintln!("skipped: SPLICEFUZZ_TEST_NAMESPACES is not `available`");
+    }
+    there
+}
+
 /// @brief How many planted bugs the manifest has.
 pub const BUGS: usize = 11;
 

@@ -26,6 +26,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
+use std::num::NonZeroU32;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,7 @@ use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_engine::ComparisonLog;
 use splicefuzz_os::channel::{Channel, Received};
 use splicefuzz_os::memfd::{CappedCapture, InputFile};
+use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_os::shared::InputRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Running, Supervisor, Sweep};
 use splicefuzz_proto::channel::{Command, Dialogue, End, Event, Misuse, Mode, Report, Violation};
@@ -78,12 +80,19 @@ pub struct SessionSettings {
     pub has_log: bool,
     /// @brief How much it may use. Each child inherits it, and has it for itself.
     pub limits: ResourceLimits,
+    /// @brief Where it runs. `None` is where this process runs.
+    pub sandbox: Option<Sandbox>,
+    /// @brief After how many inputs [`Forkserver`](crate::Forkserver) and
+    /// [`Persistent`](crate::Persistent) start the target again in a new sandbox, with
+    /// new temporary files. `None` is never. Without a PID namespace of its own, it
+    /// changes nothing.
+    pub restart: Option<NonZeroU32>,
 }
 
 impl Default for SessionSettings {
     /// @brief Gives ten seconds to start, 1 MiB for an input and for the standard
     /// error, an empty environment, no core dumps, the options of the sanitizers,
-    /// no comparison log, and no limits.
+    /// no comparison log, no limits, and no sandbox.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -96,6 +105,8 @@ impl Default for SessionSettings {
             sanitizers: SanitizerPolicy::default(),
             has_log: false,
             limits: ResourceLimits::default(),
+            sandbox: None,
+            restart: None,
         }
     }
 }
@@ -336,10 +347,13 @@ impl Live {
     fn sweep(&mut self) -> Result<bool, SessionError> {
         self.unswept = 0;
         self.sweep = None;
-        let sweep = self
-            .supervisor
-            .reap_orphans()
-            .map_err(failed(Step::Sweep))?;
+        // A target in a namespace of its own leaves nothing to this process while it
+        // is alive, and everything is dead when it is.
+        let sweep = match &self.running {
+            Some(running) => self.supervisor.reap_orphans_of(running),
+            None => self.supervisor.reap_orphans(),
+        };
+        let sweep = sweep.map_err(failed(Step::Sweep))?;
         self.sweep = Some(sweep);
         Ok(sweep.complete)
     }
@@ -698,7 +712,9 @@ impl Launched {
     ) -> Result<Self, SessionError> {
         check_capture(&settings.limits, settings.capture_capacity)?;
         let env = environment(settings.env, &settings.sanitizers, &settings.limits)?;
-        let supervisor = Supervisor::install().map_err(during(Step::Supervise))?;
+        let supervisor = Supervisor::install()
+            .map_err(during(Step::Supervise))?
+            .within(settings.sandbox);
         let channel = Channel::new().map_err(failed(Step::Talk))?;
         let known = TargetGuards {
             has_log: settings.has_log,
@@ -1081,7 +1097,8 @@ impl<M> Session<M> {
 
     /// @brief Gives the main process of the target, which this process started.
     ///
-    /// @return Its PID. `None` once the session is over.
+    /// @return Its PID, which in a sandbox is the one of the launcher. `None` once the
+    /// session is over.
     #[must_use]
     pub fn server_pid(&self) -> Option<u32> {
         self.live.running.as_ref().map(Running::id)

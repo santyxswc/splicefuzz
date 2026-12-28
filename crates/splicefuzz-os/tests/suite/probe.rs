@@ -11,7 +11,7 @@
 
 use splicefuzz_core::Signal;
 use splicefuzz_os::memfd::CappedCapture;
-use splicefuzz_os::probe::{self, Access, Namespaces};
+use splicefuzz_os::probe;
 use splicefuzz_os::spawn::Exit;
 
 use crate::support::{LONG, script, supervisor};
@@ -31,53 +31,6 @@ fn every_fact_can_be_read() {
     assert!(release.starts_with(|first: char| first.is_ascii_digit()));
     assert!(!release.contains('\n'));
     assert_ne!(probe::landlock_abi().unwrap(), Some(0));
-}
-
-#[test]
-fn namespaces_agree_with_the_command_unshare() {
-    // Whether they are allowed depends on where the test runs. The command of
-    // util-linux makes the same call, so both have to get the same answer.
-    let options = [
-        (Namespaces::User, ""),
-        (Namespaces::UserPid, "--pid"),
-        (Namespaces::UserNet, "--net"),
-        (Namespaces::UserMount, "--mount"),
-    ];
-    for (wanted, option) in options {
-        let capture = CappedCapture::new(4096).unwrap();
-        // Without `--propagation unchanged` the command also changes mounts,
-        // which is a second permission.
-        let command = format!("unshare --user --propagation unchanged {option} true");
-        let running = supervisor().spawn(script(&command, &capture)).unwrap();
-        let allowed = running.wait(LONG).unwrap() == Exit::Code(0);
-        let access = probe::namespaces(wanted).unwrap();
-        assert_eq!(
-            access == Access::Available,
-            allowed,
-            "{wanted:?}: {access:?}"
-        );
-    }
-}
-
-#[test]
-fn namespaces_match_what_the_environment_promises() {
-    // `./dev.sh` denies them and `./dev.sh userns` allows them. Whoever knows
-    // where the test runs says so in this variable, as CI does.
-    let expected = match std::env::var("SPLICEFUZZ_TEST_NAMESPACES").as_deref() {
-        Ok("available") => true,
-        Ok("denied") => false,
-        Ok(other) => panic!("SPLICEFUZZ_TEST_NAMESPACES is {other}"),
-        Err(_) => return,
-    };
-    for wanted in Namespaces::ALL {
-        let access = probe::namespaces(wanted).unwrap();
-        println!("{wanted:?}: {access:?}");
-        assert_eq!(
-            access == Access::Available,
-            expected,
-            "{wanted:?}: {access:?}"
-        );
-    }
 }
 
 #[test]

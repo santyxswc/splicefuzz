@@ -20,7 +20,7 @@ use serde_json::json;
 use splicefuzz_contract::marked;
 
 use crate::campaign::{finish, start};
-use crate::support::{complaint, parse, splicefuzz, stdout, vacant};
+use crate::support::{complaint, parse, splicefuzz, stdout, take_sandbox, vacant};
 
 /// @brief A corpus and the place for the reduced one.
 struct Corpus {
@@ -125,8 +125,9 @@ fn the_smallest_file_of_each_path_is_kept() {
     assert_eq!(lines[2], "findings   0 files: 0 crashed and 0 timed out");
     assert_eq!(lines[3], "ran        12 executions");
     assert!(lines[4].starts_with("target     /") && lines[4].ends_with("/coverage"));
-    assert!(lines[5].starts_with("output     /") && lines[5].ends_with("/cmin-text/few"));
-    assert_eq!(lines.len(), 6);
+    assert!(lines[5].starts_with("sandbox    "), "{text}");
+    assert!(lines[6].starts_with("output     /") && lines[6].ends_with("/cmin-text/few"));
+    assert_eq!(lines.len(), 7);
 }
 
 #[test]
@@ -158,6 +159,7 @@ fn the_json_output_has_the_fields_of_the_document() {
     // Far more than a file needs, and `hang` spends it once.
     let output = corpus.run("--timeout 2s --format json", "coverage");
     let mut report = parse(&stdout(&output, 1));
+    take_sandbox(&mut report);
     for (field, inner) in [
         ("input", "path"),
         ("output", "path"),
@@ -180,6 +182,7 @@ fn the_json_output_has_the_fields_of_the_document() {
                 "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
                 "oom_is_bug": false,
             },
+            "sandbox": null,
             "target": program.to_str().unwrap(),
             "guards": {"announced": null, "late": 0, "all_placed": true},
             "buckets": "classic",

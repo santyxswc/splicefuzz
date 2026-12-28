@@ -11,7 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::os::unix::ffi::OsStrExt as _;
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ pub enum ValueError {
     Budget,
     /// @brief It is not a count.
     Count,
+    /// @brief It is not a number that can be left out.
+    Number,
 }
 
 impl fmt::Display for ValueError {
@@ -63,6 +65,7 @@ impl fmt::Display for ValueError {
                 "a budget is a whole number followed by x, for executions, or by s, m or h"
             }
             Self::Count => "it is not a whole number",
+            Self::Number => "it is none, or a whole number",
         })
     }
 }
@@ -145,6 +148,41 @@ pub fn bound(text: &str) -> Result<Bound, ValueError> {
         return Err(ValueError::TooLarge);
     }
     Ok(Bound(Some(bytes)))
+}
+
+/// @brief Reads a number of processes, or `none`.
+///
+/// @param text The value of the option.
+///
+/// @return The number. Zero is none.
+///
+/// @retval `Err(_)` It has another form, or is too large.
+pub fn number(text: &str) -> Result<Bound, ValueError> {
+    if text == "none" {
+        return Ok(Bound(None));
+    }
+    match positive(text, ValueError::Number) {
+        Ok(number) => Ok(Bound(Some(number))),
+        Err(ValueError::Zero) => Ok(Bound(None)),
+        Err(error) => Err(error),
+    }
+}
+
+/// @brief A number of inputs, or `None` for never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Restart(pub Option<NonZeroU32>);
+
+/// @brief Reads after how many inputs a sandbox is replaced.
+///
+/// @param text The value of the option.
+///
+/// @return The number. Zero and `none` are never.
+///
+/// @retval `Err(_)` It has another form, or is too large.
+pub fn restart(text: &str) -> Result<Restart, ValueError> {
+    let inputs = number(text)?.0.map(u32::try_from).transpose();
+    let inputs = inputs.map_err(|_| ValueError::TooLarge)?;
+    Ok(Restart(inputs.and_then(NonZeroU32::new)))
 }
 
 /// @brief Reads the maximum length of an input, in the form of a [`size`].
@@ -244,6 +282,20 @@ pub fn variable(text: OsString) -> Result<(OsString, OsString), ValueError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_can_be_left_out() {
+        for text in ["none", "0"] {
+            assert_eq!(number(text), Ok(Bound(None)));
+            assert_eq!(restart(text), Ok(Restart(None)));
+        }
+        assert_eq!(number("5000000000"), Ok(Bound(Some(5_000_000_000))));
+        assert_eq!(restart("7"), Ok(Restart(NonZeroU32::new(7))));
+        assert_eq!(restart("5000000000"), Err(ValueError::TooLarge));
+        for text in ["", "-1", "1k", "None"] {
+            assert_eq!(number(text), Err(ValueError::Number));
+        }
+    }
 
     #[test]
     fn a_time_has_one_of_three_forms() {

@@ -44,7 +44,7 @@ const ROUNDS: usize = 5;
 ///
 /// @retval `Err(_)` It could not be run.
 fn run(
-    supervisor: Supervisor,
+    supervisor: &Supervisor,
     name: &str,
     map: Option<&SharedRegion>,
 ) -> Result<(), Box<dyn Error>> {
@@ -76,7 +76,7 @@ fn run(
 fn main() -> Result<(), Box<dyn Error>> {
     let supervisor = Supervisor::install()?;
     let greeting = SharedRegion::new(MAP_HEADER_LEN)?;
-    run(supervisor, "coverage", Some(&greeting))?;
+    run(&supervisor, "coverage", Some(&greeting))?;
     let mut header = vec![0; MAP_HEADER_LEN];
     greeting.copy(0, &mut header)?;
     let guards = decode_greeting(&header, 1 << 20)?;
@@ -89,11 +89,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             let start = Instant::now();
             for _ in 0..EXECUTIONS {
                 match case {
-                    0 => run(supervisor, "coverage-plain", None)?,
-                    1 => run(supervisor, "coverage", None)?,
+                    0 => run(&supervisor, "coverage-plain", None)?,
+                    1 => run(&supervisor, "coverage", None)?,
                     _ => {
                         map.clear(0, MAP_HEADER_LEN)?;
-                        run(supervisor, "coverage", Some(&map))?;
+                        run(&supervisor, "coverage", Some(&map))?;
                         map.take(MAP_HEADER_LEN, &mut counts)?;
                     }
                 }

@@ -15,17 +15,19 @@
 //! adopted by this process and killed in [`Supervisor::reap_orphans`], and for
 //! the third the kernel kills the target when the thread that started it ends.
 //!
-//! What is not covered yet, because it needs a PID namespace (ADR 0009):
-//! descendants of the target when the fuzzer itself is killed, and a target
-//! that creates processes faster than they are killed.
+//! Two things need the PID namespace of a [`Sandbox`], and are not covered without
+//! one (ADR 0015): descendants of the target when the fuzzer itself is killed, and a
+//! target that creates processes faster than they are killed. With one, a target is
+//! started by the launcher, and everything ends with it.
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fmt, io};
 
@@ -33,6 +35,9 @@ use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, WaitIdStatus};
 use splicefuzz_core::Signal;
+
+use crate::memfd::SealedInput;
+use crate::sandbox::{self, Confinement, Layer, Link, Message, Order, Sandbox, Trouble};
 
 mod child;
 mod orphans;
@@ -45,6 +50,10 @@ pub use orphans::Sweep;
 /// unless the kernel has it in a wait that nothing interrupts, such as a file
 /// system that does not answer.
 const GRACE: Duration = Duration::from_secs(10);
+
+/// @brief Longest wait for the launcher to execute the program. It needs some
+/// milliseconds, and more only if a file system does not answer.
+const LONGEST_START: Duration = Duration::from_secs(60);
 
 /// @brief Longest single call to `poll`. A longer wait is several calls, so
 /// that no duration is too large for the kernel.
@@ -158,6 +167,18 @@ pub enum SpawnError {
     /// @brief The kernel refused to execute the program: it does not exist, it
     /// is not executable, or it is not a program for this machine.
     Execute(io::Error),
+    /// @brief A step of the confinement failed, so the program was not executed.
+    Confine {
+        /// @brief The step.
+        step: Confinement,
+        /// @brief What it is about, if it is about a path.
+        path: Option<PathBuf>,
+        /// @brief The reason.
+        source: io::Error,
+    },
+    /// @brief The launcher could not be started, or ended before it executed the
+    /// program.
+    Launcher(io::Error),
 }
 
 impl fmt::Display for SpawnError {
@@ -174,6 +195,17 @@ impl fmt::Display for SpawnError {
                 write!(f, "the new process could not be protected: {protection}")
             }
             Self::Execute(_) => f.write_str("the program could not be executed"),
+            Self::Confine { step, path, .. } => {
+                write!(f, "the sandbox could not be prepared: cannot {step}")?;
+                match path {
+                    Some(path) => {
+                        let path = path.as_os_str().as_bytes();
+                        write!(f, " ({})", splicefuzz_core::Escaped::truncated(path, 4096))
+                    }
+                    None => Ok(()),
+                }
+            }
+            Self::Launcher(_) => f.write_str("the launcher of the sandbox does not work"),
         }
     }
 }
@@ -185,12 +217,38 @@ impl Error for SpawnError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::ZeroByte => None,
-            Self::Process(source) | Self::Protect { source, .. } | Self::Execute(source) => {
-                Some(source)
-            }
+            Self::Process(source)
+            | Self::Protect { source, .. }
+            | Self::Execute(source)
+            | Self::Confine { source, .. }
+            | Self::Launcher(source) => Some(source),
         }
     }
 }
+
+/// @brief The launcher ended and did not say how the target had ended.
+///
+/// Somebody killed it, or the kernel did because there was no memory. A target cannot
+/// cause it: whatever the target does, the launcher sees its end and tells it over a
+/// connection that the target does not have. So this is never a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LauncherLost;
+
+impl fmt::Display for LauncherLost {
+    /// @brief Writes what happened.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "the launcher of the target was killed from outside, so nobody knows how the target \
+             ended",
+        )
+    }
+}
+
+impl Error for LauncherLost {}
 
 /// @brief How a target ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,10 +267,10 @@ pub enum Exit {
 /// @warning From [`Supervisor::install`] on, every child of this process has to
 /// be started with [`Supervisor::spawn`]. [`Supervisor::reap_orphans`] takes any
 /// other child for the orphan of a target and kills it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Supervisor {
-    /// @brief Keeps the type from being built without [`Supervisor::install`].
-    _installed: (),
+    /// @brief Where the targets run. `None` is where this process runs.
+    sandbox: Option<Arc<Sandbox>>,
 }
 
 impl Supervisor {
@@ -227,7 +285,28 @@ impl Supervisor {
     /// @retval `Err(_)` The kernel does not support it.
     pub fn install() -> io::Result<Self> {
         rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
-        Ok(Self { _installed: () })
+        Ok(Self { sandbox: None })
+    }
+
+    /// @brief Starts the targets in a sandbox from now on.
+    ///
+    /// @param sandbox The sandbox. `None`, or one without layers, is none.
+    ///
+    /// @return The supervisor.
+    #[must_use]
+    pub fn within(self, sandbox: Option<Sandbox>) -> Self {
+        let sandbox = sandbox.filter(|sandbox| !sandbox.layers().is_empty());
+        Self {
+            sandbox: sandbox.map(Arc::new),
+        }
+    }
+
+    /// @brief Gives the sandbox.
+    ///
+    /// @return `None` if targets run where this process does.
+    #[must_use]
+    pub fn sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox.as_deref()
     }
 
     /// @brief Starts a target in a process group of its own.
@@ -248,6 +327,11 @@ impl Supervisor {
     /// @retval `Err(SpawnError::Protect { .. })` A protection is not available.
     ///
     /// @retval `Err(SpawnError::Execute(_))` The program cannot be executed.
+    ///
+    /// @retval `Err(SpawnError::Confine { .. })` A layer of the sandbox cannot be
+    /// used. The program was not executed.
+    ///
+    /// @retval `Err(SpawnError::Launcher(_))` The launcher does not work.
     ///
     /// @warning The kernel ties the end of the target to the thread that calls
     /// this, not to the process. If that thread ends, the target is killed, and
@@ -281,6 +365,112 @@ impl Supervisor {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn spawn(&self, launch: Launch) -> Result<Running, SpawnError> {
+        match &self.sandbox {
+            Some(sandbox) => Self::confine(sandbox, launch),
+            None => Self::start(launch),
+        }
+    }
+
+    /// @brief Starts a target through the launcher.
+    ///
+    /// @param sandbox Where it runs.
+    ///
+    /// @param launch What to start.
+    ///
+    /// @return The target. What this process waits for is the launcher, which ends as
+    /// the target does.
+    ///
+    /// @retval `Err(_)` The program was not executed.
+    fn confine(sandbox: &Sandbox, launch: Launch) -> Result<Running, SpawnError> {
+        let resolved = launch.program.canonicalize().map_err(SpawnError::Execute)?;
+        let mut env = launch.env;
+        let variable = "TMPDIR";
+        if let Some(directory) = sandbox.temporary().first()
+            && env.iter().all(|(name, _)| name != variable)
+        {
+            env.push((variable.into(), directory.into()));
+        }
+        let texts = launch
+            .args
+            .iter()
+            .chain(env.iter().flat_map(|(a, b)| [a, b]));
+        if texts.into_iter().any(|text| text.as_bytes().contains(&0)) {
+            return Err(SpawnError::ZeroByte);
+        }
+        let mut inherit = launch.inherit;
+        let order = Order {
+            sandbox: sandbox.clone(),
+            directory: std::env::current_dir().ok(),
+            program: launch.program,
+            resolved,
+            args: launch.args,
+            env,
+            inherit: inherit
+                .iter()
+                .map(|descriptor| descriptor.as_raw_fd().unsigned_abs())
+                .collect(),
+            core_dumps: launch.core_dumps,
+            limits: launch.limits,
+        };
+        let order = SealedInput::new(&order.encode())
+            .and_then(|order| order.reader())
+            .map_err(SpawnError::Process)?;
+        let (link, theirs) = Link::pair().map_err(SpawnError::Process)?;
+        let numbers = [&order, &theirs].map(|descriptor| descriptor.as_raw_fd().to_string());
+        inherit.extend([order, theirs]);
+        let mut args = vec![sandbox::ENTRY.into()];
+        args.extend(numbers.map(OsString::from));
+        let mut running = Self::start(Launch {
+            program: sandbox.launcher().to_owned(),
+            args,
+            env: sandbox::environment(),
+            stdin: launch.stdin,
+            stdout: launch.stdout,
+            stderr: launch.stderr,
+            inherit,
+            core_dumps: launch.core_dumps,
+            // They are in the order. The launcher itself needs its memory.
+            limits: Limits::default(),
+        })
+        .map_err(|error| match error {
+            SpawnError::Execute(source) => SpawnError::Launcher(source),
+            other => other,
+        })?;
+
+        let refused = |code| match Failure::decode(&io::Error::from_raw_os_error(code)) {
+            Some(Failure::Protect(protection, source)) => {
+                SpawnError::Protect { protection, source }
+            }
+            Some(Failure::Execute(source)) => SpawnError::Execute(source),
+            None => SpawnError::Launcher(io::ErrorKind::InvalidData.into()),
+        };
+        match link.receive(LONGEST_START).map_err(SpawnError::Launcher)? {
+            Some(Message::Started(pid)) => {
+                running.link = Some(link);
+                running.inner = Some(pid);
+                Ok(running)
+            }
+            // The launcher is the target now, and has closed its end.
+            None if !sandbox.layers().has(Layer::Pid) => Ok(running),
+            None => Err(SpawnError::Launcher(io::Error::other(LauncherLost))),
+            Some(Message::Failed(trouble @ Trouble { step, .. })) => Err(SpawnError::Confine {
+                step,
+                path: sandbox.path(trouble.index).map(Path::to_owned),
+                source: trouble.error(),
+            }),
+            Some(Message::Refused(code)) => Err(refused(code)),
+            Some(_) => Err(SpawnError::Launcher(io::ErrorKind::InvalidData.into())),
+        }
+    }
+
+    /// @brief Starts a program where this process runs.
+    ///
+    /// @param launch What to start.
+    ///
+    /// @return The program, already running.
+    ///
+    /// @retval `Err(_)` As [`Supervisor::spawn`], without what is about a sandbox.
+    pub(crate) fn start(launch: Launch) -> Result<Running, SpawnError> {
         let child =
             Child::new(&launch, rustix::process::getpid()).map_err(|_| SpawnError::ZeroByte)?;
         // The closure executes the program itself, so this command is only the
@@ -320,6 +510,8 @@ impl Supervisor {
                     pid,
                     pidfd,
                     reaped: false,
+                    link: None,
+                    inner: None,
                 })
             }
             Err(error) => {
@@ -352,7 +544,31 @@ impl Supervisor {
     /// process ends during the listing, an orphan that it had adopted can be
     /// missed, and the next sweep finds it.
     pub fn reap_orphans(&self) -> io::Result<Sweep> {
-        orphans::sweep(&registry(), orphans::TASKS, orphans::MAX_ROUNDS)
+        let own = orphans::Numbers::Own;
+        orphans::sweep(&registry(), orphans::TASKS, own, orphans::MAX_ROUNDS)
+    }
+
+    /// @brief Kills what a target that goes on running has left.
+    ///
+    /// @param running The target. In a PID namespace of its own nothing can leave it, so
+    /// the first process of the namespace is asked. If not, this is
+    /// [`Supervisor::reap_orphans`].
+    ///
+    /// @return What was found.
+    ///
+    /// @retval `Err(_)` The orphans cannot be searched for.
+    pub fn reap_orphans_of(&self, running: &Running) -> io::Result<Sweep> {
+        let Some(link) = &running.link else {
+            return self.reap_orphans();
+        };
+        // It can wait as long as this for each process, and then it gives up.
+        let (killed, rounds, complete) = link.sweep(GRACE.saturating_mul(2))?;
+        let number = |number: u32| usize::try_from(number).unwrap_or(usize::MAX);
+        Ok(Sweep {
+            killed: number(killed),
+            rounds: number(rounds),
+            complete,
+        })
     }
 }
 
@@ -371,15 +587,31 @@ pub struct Running {
     pidfd: OwnedFd,
     /// @brief Whether it has left the registry.
     reaped: bool,
+    /// @brief The connection to the launcher, if the process is one and the target is
+    /// in a PID namespace.
+    link: Option<Link>,
+    /// @brief The PID of the target in its namespace, if it has one of its own.
+    inner: Option<u32>,
 }
 
 impl Running {
-    /// @brief Gives the PID of the target.
+    /// @brief Gives the PID of the process that this one started.
     ///
-    /// @return The PID, which is also the number of its process group.
+    /// @return The PID, which is also the number of its process group. In a sandbox it
+    /// is the launcher.
     #[must_use]
     pub fn id(&self) -> u32 {
         self.pid.as_raw_nonzero().get().unsigned_abs()
+    }
+
+    /// @brief Gives the PID that the target has for itself.
+    ///
+    /// @return The number that `getpid` gives it, to compare with the one in a report.
+    /// In a sandbox it means nothing outside of the namespace. Never send a signal to
+    /// it.
+    #[must_use]
+    pub fn own_id(&self) -> u32 {
+        self.inner.unwrap_or_else(|| self.id())
     }
 
     /// @brief Gives the descriptor that is readable when the target has ended.
@@ -397,17 +629,22 @@ impl Running {
     /// the target ends by itself before the signal reaches it.
     ///
     /// @retval `Err(_)` The kernel does not let it be watched, or it did not end
-    /// after a SIGKILL. The kind is then [`io::ErrorKind::TimedOut`].
+    /// after a SIGKILL. The kind is then [`io::ErrorKind::TimedOut`]. With
+    /// [`LauncherLost`] inside, the launcher was killed by somebody else.
     ///
-    /// @post No process of the group is running.
+    /// @post No process of the group is running. After a deadline in a sandbox, the
+    /// kernel is ending the others, and [`Supervisor::reap_orphans`] waits for them.
     pub fn wait(mut self, timeout: Duration) -> io::Result<Exit> {
         let ended = await_end(&self.pidfd, timeout)?;
         self.kill();
         let status = self.reap(GRACE)?;
-        if ended {
-            exit(&status)
-        } else {
-            Ok(Exit::TimedOut)
+        if !ended {
+            return Ok(Exit::TimedOut);
+        }
+        let exit = exit(&status)?;
+        match &self.link {
+            Some(link) => confirm(link, exit),
+            None => Ok(exit),
         }
     }
 
@@ -496,6 +733,74 @@ pub(crate) fn poll_until(
             Ok(_) => return Ok(true),
             Err(error) => return Err(error.into()),
         }
+    }
+}
+
+/// @brief Checks that the launcher ended as it said that the target had.
+///
+/// @param link The connection to it.
+///
+/// @param exit How it ended.
+///
+/// @return The same.
+///
+/// @retval `Err(_)` It said nothing, or something else.
+fn confirm(link: &Link, exit: Exit) -> io::Result<Exit> {
+    let lost = || io::Error::other(LauncherLost);
+    // It has ended, so everything that it said is there. An answer to a sweep that
+    // nobody waited for can come first.
+    while let Some(message) = link.receive(GRACE).map_err(|_| lost())? {
+        if let Message::Ended(ending) = message {
+            let said = match ending {
+                sandbox::Ending::Code(code) => Some(Exit::Code(code)),
+                sandbox::Ending::Signal(number) => Signal::new(number).map(Exit::Signal),
+            };
+            return (said == Some(exit)).then_some(exit).ok_or_else(lost);
+        }
+    }
+    Err(lost())
+}
+
+/// @brief Kills the children of process 1 of a sandbox, except the target.
+///
+/// @param target The target.
+///
+/// @param own_proc Whether `/proc` is the one of the namespace.
+///
+/// @return What was found.
+///
+/// @retval `Err(_)` They cannot be listed or watched.
+pub(crate) fn sweep_inside(target: Pid, own_proc: bool) -> io::Result<Sweep> {
+    let numbers = if own_proc {
+        orphans::Numbers::Own
+    } else {
+        orphans::Numbers::Outside
+    };
+    orphans::sweep(&[target], orphans::TASKS, numbers, orphans::MAX_ROUNDS)
+}
+
+/// @brief Protects this process and executes a program in it.
+///
+/// @param launch What to execute, and with what. Its descriptors are not used: the
+/// ones of this process are.
+///
+/// @param path A path that leads to the program.
+///
+/// @param inherit Descriptors that the program gets.
+///
+/// @param parent The parent of this process.
+///
+/// @return Why it failed, as [`Failure`] writes it. If it succeeds, it does not
+/// return.
+pub(crate) fn become_target(
+    launch: &Launch,
+    path: &Path,
+    inherit: &[OwnedFd],
+    parent: Pid,
+) -> io::Error {
+    match Child::new(launch, parent).and_then(|child| child.through(path)) {
+        Ok(child) => child.enter(inherit),
+        Err(_) => io::Error::from_raw_os_error(libc::EINVAL),
     }
 }
 

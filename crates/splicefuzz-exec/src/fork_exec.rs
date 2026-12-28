@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Escaped, Verdict};
 use splicefuzz_engine::{ComparisonLog, Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_os::shared::SharedRegion;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
 use splicefuzz_proto::layout::{
@@ -124,11 +126,14 @@ pub struct Settings {
     pub coverage: CoverageMode,
     /// @brief How much it may use.
     pub limits: ResourceLimits,
+    /// @brief Where it runs. `None` is where this process runs.
+    pub sandbox: Option<Sandbox>,
 }
 
 impl Default for Settings {
     /// @brief Gives one second, 1 MiB of standard error, an empty environment,
-    /// no core dumps, the options of the sanitizers, no coverage, and no limits.
+    /// no core dumps, the options of the sanitizers, no coverage, no limits, and no
+    /// sandbox.
     ///
     /// @return The settings.
     fn default() -> Self {
@@ -140,6 +145,7 @@ impl Default for Settings {
             sanitizers: SanitizerPolicy::default(),
             coverage: CoverageMode::default(),
             limits: ResourceLimits::default(),
+            sandbox: None,
         }
     }
 }
@@ -219,6 +225,23 @@ pub enum ExecError {
         /// @brief The reason.
         source: SpawnError,
     },
+    /// @brief The target did not start in the sandbox: something that it needs is
+    /// hidden. It is only looked for in the first run.
+    #[error(
+        "{} cannot start in the sandbox: {}. These are hidden: {}. Show what it needs with \
+         `--sandbox-show PATH`, or run it with `--sandbox off`",
+        Escaped::truncated(program.as_os_str().as_bytes(), 4096),
+        missing,
+        list(hidden)
+    )]
+    Hidden {
+        /// @brief The program.
+        program: PathBuf,
+        /// @brief What was not found.
+        missing: Missing,
+        /// @brief The paths that are hidden or empty.
+        hidden: Vec<PathBuf>,
+    },
     /// @brief The target did not say how many guards it has, or the answer is
     /// not usable. No input was run.
     #[error(
@@ -251,6 +274,68 @@ pub enum ExecError {
         /// @brief The reason.
         source: io::Error,
     },
+}
+
+/// @brief What a target needs to start and did not find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// @brief A shared library, as the loader of the target said.
+    Library,
+    /// @brief The interpreter of a script, or the loader of a program.
+    Interpreter,
+}
+
+impl fmt::Display for Missing {
+    /// @brief Writes what is missing.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Library => "a shared library was not found",
+            Self::Interpreter => "its interpreter or its loader was not found",
+        })
+    }
+}
+
+impl Missing {
+    /// @brief Exit code of a program whose loader did not find a library.
+    const NOT_LOADED: u8 = 127;
+
+    /// @brief Looks for the message of a loader.
+    ///
+    /// @param verdict How the target ended.
+    ///
+    /// @param diagnostics What it wrote.
+    ///
+    /// @return What is missing, if that is why it ended.
+    fn find(verdict: Verdict, diagnostics: &[u8]) -> Option<Self> {
+        // Of glibc, and of musl.
+        let messages: [&[u8]; 2] = [
+            b"error while loading shared libraries",
+            b"Error loading shared library",
+        ];
+        let ended = verdict
+            == Verdict::Completed {
+                exit_code: Self::NOT_LOADED,
+            };
+        let said = |message: &&[u8]| diagnostics.windows(message.len()).any(|at| at == *message);
+        (ended && messages.iter().any(said)).then_some(Self::Library)
+    }
+}
+
+/// @brief Writes a list of paths.
+///
+/// @param paths The paths.
+///
+/// @return The paths with a comma between them.
+fn list(paths: &[PathBuf]) -> String {
+    let paths = paths.iter().map(|path| {
+        let path = path.as_os_str().as_bytes();
+        Escaped::truncated(path, 4096).to_string()
+    });
+    paths.collect::<Vec<_>>().join(", ")
 }
 
 /// @brief Names the step in which the system failed.
@@ -327,6 +412,8 @@ pub struct ForkExec {
     wanted: bool,
     /// @brief The comparisons of the last execution.
     comparisons: ComparisonLog,
+    /// @brief Whether the target has not started yet.
+    first: bool,
 }
 
 impl ForkExec {
@@ -373,7 +460,9 @@ impl ForkExec {
             capture_capacity: settings.capture_capacity,
             core_dumps: settings.core_dumps,
             limits: settings.limits,
-            supervisor: Supervisor::install().map_err(during(Step::Supervise))?,
+            supervisor: Supervisor::install()
+                .map_err(during(Step::Supervise))?
+                .within(settings.sandbox),
             diagnostics: Vec::new(),
             sweep: None,
             pid: None,
@@ -381,6 +470,7 @@ impl ForkExec {
             log: None,
             wanted: false,
             comparisons: ComparisonLog::NotAsked,
+            first: true,
         };
         if let CoverageMode::Guards { maximum } = settings.coverage {
             let guards = executor.greet(maximum, None)?;
@@ -397,6 +487,13 @@ impl ForkExec {
     #[must_use]
     pub fn guards(&self) -> Option<TargetGuards> {
         self.map.as_ref().map(CoverageMap::guards)
+    }
+
+    /// @brief Changes where the target runs, from the next execution on.
+    ///
+    /// @param sandbox The sandbox. `None` is where this process runs.
+    pub fn set_sandbox(&mut self, sandbox: Option<Sandbox>) {
+        self.supervisor = self.supervisor.clone().within(sandbox);
     }
 
     /// @brief Asks the target where its guards are, in another greeting.
@@ -477,8 +574,9 @@ impl ForkExec {
 
     /// @brief Tells which process the last execution was.
     ///
-    /// @return Its PID, to compare with the one that a report claims. The
-    /// process has ended, so by now the number can belong to another one. `None`
+    /// @return The PID that it had for itself, to compare with the one that a report
+    /// claims. In a sandbox it is a number of the namespace. The process has ended, so
+    /// by now the number can belong to another one. `None`
     /// if there was no run or the last one failed.
     #[must_use]
     pub fn last_pid(&self) -> Option<u32> {
@@ -572,11 +670,8 @@ impl ForkExec {
         let running = self
             .supervisor
             .spawn(launch)
-            .map_err(|source| ExecError::Start {
-                program: self.command.program.clone(),
-                source,
-            })?;
-        let pid = running.id();
+            .map_err(|source| self.not_started(source))?;
+        let pid = running.own_id();
         let ended = running.wait(self.timeout);
         let elapsed = start.elapsed();
 
@@ -592,7 +687,55 @@ impl ForkExec {
         self.diagnostics = capture.contents().map_err(during(Step::Capture))?;
         self.sweep = Some(sweep);
         self.pid = Some(pid);
+        // Later it would be a target that says so, to stop the fuzzer.
+        if mem::take(&mut self.first)
+            && let Some(missing) = Missing::find(verdict, &self.diagnostics)
+            && let Some(error) = self.hidden(missing)
+        {
+            return Err(error);
+        }
         Ok(Execution::firm(verdict, elapsed))
+    }
+
+    /// @brief Explains why the target was not started.
+    ///
+    /// @param source The error of the start.
+    ///
+    /// @return The error. The kernel says that a program does not exist also if it is
+    /// its interpreter that does not.
+    fn not_started(&self, source: SpawnError) -> ExecError {
+        let program = &self.command.program;
+        if let SpawnError::Execute(error) = &source
+            && error.kind() == io::ErrorKind::NotFound
+            && program.exists()
+            && let Some(error) = self.hidden(Missing::Interpreter)
+        {
+            return error;
+        }
+        ExecError::Start {
+            program: program.clone(),
+            source,
+        }
+    }
+
+    /// @brief Describes a target that needs something that may be hidden.
+    ///
+    /// @param missing What it needs.
+    ///
+    /// @return The error, or `None` if nothing is hidden.
+    fn hidden(&self, missing: Missing) -> Option<ExecError> {
+        let sandbox = self.supervisor.sandbox()?;
+        let mut hidden = sandbox.hidden().to_vec();
+        for directory in sandbox.temporary() {
+            if !hidden.contains(directory) {
+                hidden.push(directory.clone());
+            }
+        }
+        (!hidden.is_empty()).then(|| ExecError::Hidden {
+            program: self.command.program.clone(),
+            missing,
+            hidden,
+        })
     }
 }
 
@@ -903,6 +1046,26 @@ mod tests {
                 format!("the variable {name} is only for splicefuzz")
             );
         }
+    }
+
+    #[test]
+    fn a_loader_that_finds_no_library_is_told_from_an_exit() {
+        let code = |exit_code| Verdict::Completed { exit_code };
+        let glibc = b"x: error while loading shared libraries: liby.so: cannot open";
+        assert_eq!(Missing::find(code(127), glibc), Some(Missing::Library));
+        let musl = b"Error loading shared library liby.so: No such file";
+        assert_eq!(Missing::find(code(127), musl), Some(Missing::Library));
+        assert_eq!(Missing::find(code(1), glibc), None);
+        assert_eq!(Missing::find(code(127), b"command not found"), None);
+        assert_eq!(Missing::find(Verdict::TimedOut, glibc), None);
+        let error = ExecError::Hidden {
+            program: "/a".into(),
+            missing: Missing::Interpreter,
+            hidden: vec!["/home/u".into(), "/tmp\n".into()],
+        };
+        let text = error.to_string();
+        assert!(text.contains("/home/u, /tmp\\x0a. "), "{text}");
+        assert!(text.contains("--sandbox-show") && text.contains("--sandbox off"));
     }
 
     #[test]

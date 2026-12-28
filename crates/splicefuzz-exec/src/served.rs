@@ -25,6 +25,7 @@ use std::time::Duration;
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
+use splicefuzz_os::sandbox::Layer;
 use splicefuzz_proto::channel::End;
 
 use crate::confirm::{Attempt, Candidate, Mortal};
@@ -62,6 +63,8 @@ struct Served<M> {
     wanted: bool,
     /// @brief What the last input made the target compare.
     comparisons: ComparisonLog,
+    /// @brief Inputs since the target was started.
+    ran: u32,
 }
 
 impl<M> Served<M> {
@@ -95,6 +98,7 @@ impl<M> Served<M> {
             quiet: true,
             wanted: false,
             comparisons: ComparisonLog::NotAsked,
+            ran: 0,
         }
     }
 
@@ -133,9 +137,25 @@ impl<M> Served<M> {
         }
         // The old one ends first, and with it all of its processes.
         self.session = None;
+        self.ran = 0;
         let launched = Launched::start(&self.command, self.guards.guards, self.settings.clone())?;
         self.session = Some(choose(launched.greet()?)?);
         Ok(true)
+    }
+
+    /// @brief Ends the target if it ran as many inputs as one sandbox may, so that the
+    /// next one gets a new one. Processes are looked for after each input, but the
+    /// files that a target leaves in its temporary directories stay.
+    fn renew(&mut self) {
+        let sandbox = self.settings.sandbox.as_ref();
+        let own = sandbox.is_some_and(|sandbox| sandbox.layers().has(Layer::Pid));
+        let due = self
+            .settings
+            .restart
+            .is_some_and(|most| self.ran >= most.get());
+        if own && due {
+            self.session = None;
+        }
     }
 
     /// @brief Ends the session, if it goes on.
@@ -164,6 +184,7 @@ impl<M> Served<M> {
     /// @retval `Err(SessionError::Over)` There is none.
     fn ready(&mut self) -> Result<&mut Session<M>, SessionError> {
         let wanted = self.wanted;
+        self.ran = self.ran.saturating_add(1);
         let session = self.session()?;
         session.log_comparisons(wanted);
         Ok(session)
@@ -296,6 +317,7 @@ impl Mortal for Forkserver {
     ///
     /// @retval `Err(_)` It cannot be started, or it broke the protocol.
     fn revive(&mut self) -> Result<(), SessionError> {
+        self.served.renew();
         self.served.revive(Greeted::forking).map(|_| ())
     }
 }
@@ -502,6 +524,10 @@ impl Persistent {
     ///
     /// @retval `Err(_)` There is none.
     fn prepare(&mut self) -> Result<(), SessionError> {
+        // Never under a child: which inputs one process runs would depend on it.
+        if self.child.is_none() {
+            self.served.renew();
+        }
         if self.served.revive(Greeted::persistent)? {
             self.child = None;
         }

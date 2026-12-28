@@ -18,6 +18,7 @@ Decisions that shape splicefuzz, written in the [MADR](https://adr.github.io/mad
 | [0012](0012-two-pipes-to-a-forkserver.md) | Talk to a forkserver, and to its persistent child, through two pipes |
 | [0013](0013-comparison-log.md) | Record what the target compares in a sealed log that the fuzzer arms |
 | [0014](0014-crash-signature.md) | Tell crashes apart by the kind of error and three functions of the program |
+| [0015](0015-launcher-of-the-target.md) | Start the target through a launcher that is this program again |
 
 A record is not edited once accepted, except to fix errors. A dated note at its end can say how a version built what the record left open, or what it does not have yet. A decision that changes gets a new record that supersedes the old one.
 

@@ -21,6 +21,7 @@ use splicefuzz_triage::{
 
 use super::{ReproReport, Symbolizer};
 use crate::limits::InPlace;
+use crate::sandbox;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -47,6 +48,8 @@ struct Document<'a> {
     pid: Option<u32>,
     /// @brief How much the target could use.
     limits: InPlace,
+    /// @brief Where the target ran.
+    sandbox: sandbox::InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief What was found in the standard error.
@@ -387,6 +390,7 @@ impl Serialize for ReproReport {
             target: escaped_path(&self.target),
             pid: self.pid,
             limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
             cleanup_complete: self.cleanup_complete,
             sanitizer: match &result.report {
                 ReportOutcome::None => Sanitizer::None,

@@ -89,6 +89,8 @@ fn the_same_symbolizer_would_query_a_server_it_was_told_about() {
     let home = std::env::temp_dir();
     let count = connections(|command, url| {
         command
+            // In a sandbox it has no network.
+            .args(["--sandbox", "off"])
             .arg("--env")
             .arg(format!("DEBUGINFOD_URLS={url}"))
             .arg("--env")

@@ -44,6 +44,7 @@ fn a_run_with_a_report_has_every_documented_field() {
             "limits",
             "pid",
             "report_pid_matches",
+            "sandbox",
             "sanitizer",
             "schema",
             "symbolization",

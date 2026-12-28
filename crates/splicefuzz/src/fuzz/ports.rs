@@ -20,6 +20,7 @@ use splicefuzz_store::Skipped;
 
 use super::ExecutorKind;
 use crate::Error;
+use crate::sandbox::SandboxReport;
 
 /// @brief Ends a campaign when this process gets a SIGINT or a SIGTERM.
 ///
@@ -79,6 +80,11 @@ pub trait Watcher: EventSink {
     ///
     /// @param _executor The executor that was chosen.
     fn chosen(&mut self, _executor: ExecutorKind) {}
+
+    /// @brief Receives where the target runs, before the first input.
+    ///
+    /// @param _sandbox What is in place, and what is not.
+    fn confined(&mut self, _sandbox: &SandboxReport) {}
 
     /// @brief Is told about a problem that should be solved before the campaign goes
     /// on for long. It comes before the first event, and is not in the report.

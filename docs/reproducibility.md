@@ -86,6 +86,8 @@ repeat     not exactly: execution 2 reached its deadline, and what follows it ma
 
 What was saved before that execution repeats. What came after it may or may not. That is also so if the input was only slow. An execution that almost timed out leaves no sign: in another run it can go over the deadline. If a target is slow, give it a longer `--timeout`.
 
+**What the target finds in [the sandbox](cli.md#sandbox).** A target that needs no hidden file, no network and no other process does the same in it and without it, and the campaign is the same, except for the lines about the sandbox in `splicefuzz/parameters` (`a_campaign_finds_the_same_in_namespaces` in `crates/splicefuzz-cli/tests/suite/namespaces.rs`). Any other target can do something else on a machine that does not allow it. `--sandbox require` or `--sandbox off` make sure that two machines do the same.
+
 **A target that is not a function of its input.** splicefuzz cannot detect one that looks at the time, at its addresses, at its process number or at files that change. With `--blind`, the inputs it is given are still the same in each run, because nothing that the target does decides what is made next, except for a seed that crashes, which is not mutated. Which of the inputs are findings can differ. With coverage, which is the default, more depends on the target: see [below](#with-coverage).
 
 ### With coverage

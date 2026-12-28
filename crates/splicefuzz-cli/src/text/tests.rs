@@ -14,7 +14,7 @@ use std::time::Duration;
 use splicefuzz::doctor::Check;
 use splicefuzz::repro::Symbolizer;
 use splicefuzz::triage::{Limits, diagnose};
-use splicefuzz::{Reproduction, Signal};
+use splicefuzz::{Layer, LayerState, Reproduction, SandboxOptions, Signal};
 
 use super::*;
 
@@ -46,6 +46,19 @@ fn run(verdict: Verdict, diagnostics: &[u8]) -> ReproReport {
             memory: MemoryLimit::AddressSpace(2 << 30),
             ..ResourceLimits::default()
         },
+        sandbox: no_sandbox(),
+    }
+}
+
+/// @brief A machine that allows no layer.
+pub(super) fn no_sandbox() -> SandboxReport {
+    let missing = |layer| (layer, LayerState::Missing("why".to_owned()));
+    SandboxReport {
+        options: SandboxOptions::default(),
+        layers: Layer::ALL.map(missing).to_vec(),
+        hidden: Vec::new(),
+        working_directory_hidden: false,
+        symbolizer_hidden: None,
     }
 }
 
@@ -65,6 +78,7 @@ fn a_run_without_a_report_takes_a_few_lines() {
          input      input (1 byte)\n\
          target     /target\n\
          limits     1GiB for a file, 2GiB of address space\n\
+         sandbox    none: why\n\
          report     no AddressSanitizer or UndefinedBehaviorSanitizer report\n\
          standard error: empty\n"
     );
@@ -141,7 +155,7 @@ fn every_form_of_a_frame_has_a_line() {
         let _ = writeln!(diagnostics, "    #{index} 0x5 in h /src/a.c:1:1");
     }
     let text = repro(&run(crashed(), diagnostics.as_bytes()), Style::PLAIN);
-    let lines: Vec<&str> = text.lines().skip(5).take(8).collect();
+    let lines: Vec<&str> = text.lines().skip(6).take(8).collect();
     assert_eq!(lines[0], "report     AddressSanitizer: SEGV");
     assert_eq!(lines[1], "access     write at 0x10, in the first page");
     assert_eq!(lines[2], "stack");

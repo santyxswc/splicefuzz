@@ -44,7 +44,7 @@ fn every_check_has_a_known_status_and_says_what_it_means() {
     let report = doctor(None);
     assert_eq!(report["schema"], "splicefuzz.doctor/1");
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 20);
+    assert_eq!(checks.len(), 22);
     for check in checks {
         let status = check["status"].as_str().unwrap();
         assert!(["ok", "warning", "missing", "unknown"].contains(&status));
@@ -133,11 +133,21 @@ fn namespaces_are_reported_as_the_environment_promises() {
         "namespace_user_pid",
         "namespace_user_net",
         "namespace_user_mount",
+        "namespace_proc",
+        "process_limit",
     ] {
         let check = check(&report, name);
         assert_eq!(check["status"], expected, "{check}");
+        let value = check["value"].as_str().unwrap();
+        let expected = if expected == "ok" {
+            value == "works"
+        } else {
+            // The first step fails, and the others need it.
+            value.starts_with("cannot create the namespaces: ")
+        };
+        assert!(expected, "{value}");
         let note = check["note"].as_str().unwrap();
-        assert!(note.contains("the target is not confined yet"), "{note}");
+        assert!(note.contains("unless `--sandbox off` is given"), "{note}");
     }
 }
 
@@ -145,6 +155,6 @@ fn namespaces_are_reported_as_the_environment_promises() {
 fn the_text_has_two_lines_for_each_check() {
     let output = splicefuzz().arg("doctor").output().unwrap();
     let text = stdout(&output, 0);
-    assert_eq!(text.lines().count(), 40, "{text}");
+    assert_eq!(text.lines().count(), 44, "{text}");
     assert!(text.starts_with("ok       kernel: "), "{text}");
 }
