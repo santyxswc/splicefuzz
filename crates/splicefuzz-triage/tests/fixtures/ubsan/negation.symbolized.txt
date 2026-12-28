@@ -1,0 +1,7 @@
+/src/negation.c:2:91: runtime error: negation of -2147483648 cannot be represented in type 'int'; cast to an unsigned type to negate this value to itself
+    #0 0x55ef48b5e834 in main /src/negation.c:2:91
+    #1 0x7fe5133d6ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fe5133d6d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55ef48b313c0 in _start (/build/negation+0x53c0) (BuildId: c8f324802d61dd39ffc1d45f3dff3fb2ea6d2f2f)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/negation.c:2:91

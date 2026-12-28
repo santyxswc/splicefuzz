@@ -1,0 +1,8 @@
+/src/function-type.c:2:99: runtime error: call to function add through pointer to incorrect function type 'int (*)(long)'
+/src/function-type.c:1: note: add defined here
+    #0 0x55b1b9ddf836 in main /src/function-type.c:2:99
+    #1 0x7fa0f37c6ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fa0f37c6d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55b1b9db23c0 in _start (/build/function-type+0x53c0) (BuildId: 10f972e67edd14623e8c9a70d5ffba5877301e12)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/function-type.c:2:99

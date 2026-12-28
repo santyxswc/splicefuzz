@@ -1,0 +1,7 @@
+/src/clz-zero.c:1:110: runtime error: passing zero to __builtin_clz(), which is not a valid argument
+    #0 0x55bd7bfd4814 in main /src/clz-zero.c:1:96
+    #1 0x7ff59aa50ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7ff59aa50d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55bd7bfa73c0 in _start (/build/clz-zero+0x53c0) (BuildId: dab9cec0d6fbf9365920c82bfdc77a36aeb24fd2)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/clz-zero.c:1:110

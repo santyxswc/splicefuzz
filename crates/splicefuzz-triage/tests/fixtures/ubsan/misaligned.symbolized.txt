@@ -1,0 +1,11 @@
+/src/misaligned.c:3:33: runtime error: load of misaligned address 0x558b2c222e71 for type 'const int', which requires 4 byte alignment
+0x558b2c222e71: note: pointer points here
+ 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  00 00 00 00 00
+              ^
+    #0 0x558b2b8c97d3 in get /src/misaligned.c:3:33
+    #1 0x558b2b8c987e in main /src/misaligned.c:4:54
+    #2 0x7f4fa84f2ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f4fa84f2d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x558b2b89c3c0 in _start (/build/misaligned+0x53c0) (BuildId: 58ea172e5f78e9dd5142332501d9e1022ef19c2d)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/misaligned.c:3:33

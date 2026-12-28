@@ -1,7 +1,7 @@
 # Fuzz targets of the parsers that read hostile input, of the operations that
 # such input asks for, of the map of the coverage and the comparison log that a
-# target writes, and of the set of favored entries. A workspace of its own, because it needs the nightly toolchain and links
-# libFuzzer.
+# target writes, of the set of favored entries, and of what is said about a crash. A
+# workspace of its own, because it needs the nightly toolchain and links libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
 version = "0.0.0"
@@ -49,6 +49,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "crash_signature"
+path = "fuzz_targets/crash_signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "dictionary"
 path = "fuzz_targets/dictionary.rs"
 test = false
@@ -86,6 +93,13 @@ bench = false
 [[bin]]
 name = "symbols"
 path = "fuzz_targets/symbols.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ubsan_report"
+path = "fuzz_targets/ubsan_report.rs"
 test = false
 doc = false
 bench = false

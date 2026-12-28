@@ -9,14 +9,16 @@
 
 //! @brief Properties of every report, whatever the text.
 
-use splicefuzz_triage::{AsanReport, ErrorKind, Limits, ParseError, StackRole, Text, parse_asan};
+use splicefuzz_triage::{
+    AsanReport, ErrorKind, Limits, ParseError, Stack, StackRole, Text, parse_asan,
+};
 
 /// @brief Asserts that a text displays as printable ASCII and is short enough.
 ///
 /// @param text The text.
 ///
 /// @param limits The limits it was read with.
-fn check_text(text: &Text, limits: &Limits) {
+pub fn check_text(text: &Text, limits: &Limits) {
     assert!(text.as_bytes().len() <= limits.max_name_len);
     for shown in [text.to_string(), format!("{text:?}")] {
         assert!(is_printable(&shown), "{shown:?}");
@@ -46,8 +48,17 @@ pub fn check_report(report: &AsanReport, limits: &Limits) {
     if let Some(summary) = &report.summary {
         check_text(summary, limits);
     }
-    assert!(report.stacks.len() <= limits.max_stacks);
-    for (at, stack) in report.stacks.iter().enumerate() {
+    check_stacks(&report.stacks, limits);
+}
+
+/// @brief Asserts that stacks respect the limits and can be displayed.
+///
+/// @param stacks The stacks.
+///
+/// @param limits The limits they were read with.
+pub fn check_stacks(stacks: &[Stack], limits: &Limits) {
+    assert!(stacks.len() <= limits.max_stacks);
+    for (at, stack) in stacks.iter().enumerate() {
         assert!(stack.role != StackRole::Error || at == 0);
         assert!(stack.frames.len() <= limits.max_frames);
         assert!(!stack.frames.is_empty() || stack.omitted > 0);

@@ -15,6 +15,13 @@
 //!
 //! * [`parse_asan`]: reads the last AddressSanitizer report of a text. The
 //!   last, because what a program prints before it crashes can look like one.
+//! * [`parse_ubsan`]: the same for UndefinedBehaviorSanitizer.
+//! * [`diagnose`]: joins how a process ended and what it wrote, and [`Cause`] says
+//!   what ended it.
+//! * [`SignaturePolicy`]: says which crashes are probably the same bug.
+//! * [`assess`]: says how bad a kind of error usually is, and its CWE.
+//! * [`TriageReport`]: the findings of a target in groups, which [`markdown`] writes
+//!   as a page.
 //! * [`parse_symbols`]: reads the names that `llvm-symbolizer` gives to
 //!   addresses.
 //! * [`Limits`]: how much of it is read and kept.
@@ -63,20 +70,33 @@
 extern crate alloc;
 
 mod asan;
+mod body;
+mod class;
+mod diagnosis;
 mod error;
 mod limits;
+mod markdown;
+mod report;
 mod scan;
+mod signature;
 mod symbols;
 mod text;
+mod ubsan;
 
 pub use asan::{
     Access, AccessKind, AsanReport, ErrorKind, Frame, Hints, SourceLocation, Stack, StackRole,
     parse_asan,
 };
+pub use class::{Assessment, CLASS_NOTE, Class, Cwe, assess};
+pub use diagnosis::{Cause, Diagnosis, ReportOutcome, SANITIZER_SIGNAL, diagnose};
 pub use error::{HeaderPart, LimitKind, ParseError};
 pub use limits::Limits;
+pub use markdown::markdown;
+pub use report::{Finding, Full, Group, Origin, TriageLimits, TriageReport};
+pub use signature::{Precision, Signature, SignaturePolicy};
 pub use symbols::{Symbol, SymbolsError, parse_symbols};
 pub use text::Text;
+pub use ubsan::{UbsanKind, UbsanReport, parse_ubsan};
 
 /// @brief Compiles the example of the README with the other examples.
 #[cfg(doctest)]

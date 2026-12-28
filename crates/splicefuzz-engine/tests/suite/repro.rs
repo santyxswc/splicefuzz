@@ -15,7 +15,7 @@ use std::time::Duration;
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{Execution, Executor, ReportOutcome, repro};
-use splicefuzz_triage::{ErrorKind, HeaderPart, LimitKind, Limits, ParseError};
+use splicefuzz_triage::{ErrorKind, HeaderPart, LimitKind, Limits, ParseError, UbsanKind};
 
 const ELAPSED: Duration = Duration::from_millis(12);
 
@@ -93,11 +93,17 @@ fn only_a_completed_target_with_a_report_is_contradictory() {
         (Verdict::Crashed { signal }, false),
         (Verdict::TimedOut, false),
     ];
-    let reports: [(&[u8], bool, Expected); 4] = [
+    let reports: [(&[u8], bool, Expected); 5] = [
         (b"", false, |report| *report == ReportOutcome::None),
+        // Not a sentence of the sanitizer, nor is there a summary.
         (b"a.c:3:5: runtime error: overflow\n", false, |report| {
             *report == ReportOutcome::None
         }),
+        (
+            b"a.c:3:5: runtime error: division by zero\n",
+            true,
+            |report| matches!(report, ReportOutcome::Ubsan(report) if report.kind == UbsanKind::DivisionByZero),
+        ),
         (
             REPORT,
             true,
@@ -117,6 +123,7 @@ fn only_a_completed_target_with_a_report_is_contradictory() {
             assert_eq!(result.elapsed, ELAPSED);
             assert_eq!(result.diagnostics, diagnostics);
             assert!(expected(&result.report), "{:?}", result.report);
+            assert_eq!(result.cause().is_none(), completed);
             assert_eq!(
                 result.is_contradictory(),
                 completed && present,

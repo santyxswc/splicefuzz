@@ -137,14 +137,14 @@ impl ErrorKind {
     }
 }
 
-impl fmt::Display for ErrorKind {
-    /// @brief Writes the name of the kind. An unknown one is escaped.
+impl ErrorKind {
+    /// @brief Gives the name of the kind.
     ///
-    /// @param f Destination.
-    ///
-    /// @return The result of writing.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    /// @return The name that the summary of a report uses, or `None` for
+    /// [`ErrorKind::Other`], whose words come from the target.
+    #[must_use]
+    pub const fn name(&self) -> Option<&'static str> {
+        Some(match self {
             Self::HeapBufferOverflow => "heap-buffer-overflow",
             Self::StackBufferOverflow => "stack-buffer-overflow",
             Self::StackBufferUnderflow => "stack-buffer-underflow",
@@ -176,7 +176,21 @@ impl fmt::Display for ErrorKind {
             Self::Ill => "ILL",
             Self::Abrt => "ABRT",
             Self::Trap => "TRAP",
-            Self::Other(text) => return write!(f, "{text}"),
+            Self::Other(_) => return None,
         })
+    }
+}
+
+impl fmt::Display for ErrorKind {
+    /// @brief Writes the name of the kind. An unknown one is escaped.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self, self.name()) {
+            (Self::Other(text), _) => write!(f, "{text}"),
+            (_, name) => f.write_str(name.unwrap_or_default()),
+        }
     }
 }

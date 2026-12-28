@@ -15,7 +15,7 @@ The files whose names start with `no-report` hold what must not be taken for a r
 They come from two compilers:
 
 - **clang 23.1.7**: `allocation-size-too-big`, `double-free`, `fpe`, `heap-buffer-overflow-read`, `heap-buffer-overflow-write`, `heap-use-after-free`, `segv-null-write`, `stack-buffer-overflow`, `stack-overflow` and the `no-report` files except `no-report.nested-error`.
-- **clang 23.1.9**, the one of the development image: the rest. They were run with `detect_leaks=0`, `handle_abort=1`, `handle_sigill=1`, `detect_stack_use_after_return=1`, `strict_string_checks=1` and `detect_odr_violation=2`, except `container-overflow` and the four below, which used the defaults.
+- **clang 23.1.9**, the one of the development image: the rest. `cxx-names` was compiled as C++ with `-O1`, for the names of templates, lambdas and inlined functions. They were run with `detect_leaks=0`, `handle_abort=1`, `handle_sigill=1`, `detect_stack_use_after_return=1`, `strict_string_checks=1` and `detect_odr_violation=2`, except `container-overflow` and the four below, which used the defaults.
 
 Four files show what the runtime does when there is more than one error:
 

@@ -1,0 +1,7 @@
+/src/implicit-conversion.c:1:94: runtime error: implicit conversion from type 'int' of value 300 (32-bit, signed) to type 'unsigned char' changed the value to 44 (8-bit, unsigned)
+    #0 0x5595941c680f in main /src/implicit-conversion.c:1:94
+    #1 0x7f82a6efbca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f82a6efbd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5595941993c0 in _start (/build/implicit-conversion+0x53c0) (BuildId: ef844301b86a41cb3b5f7ec6c296520c5c97dcd5)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/implicit-conversion.c:1:94

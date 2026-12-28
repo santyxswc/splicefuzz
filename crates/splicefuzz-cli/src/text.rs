@@ -18,7 +18,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 use splicefuzz::doctor::Status;
-use splicefuzz::triage::{AccessKind, AsanReport, Frame, SourceLocation, Stack, Text};
+use splicefuzz::triage::{Access, AccessKind, Frame, Hints, SourceLocation, Stack, Text};
 use splicefuzz::{DoctorReport, Escaped, ReportOutcome, ReproReport, Verdict, signal_name};
 
 use crate::output::{Style, Tone};
@@ -30,6 +30,9 @@ mod map;
 pub use campaign::{fuzz, lineage, progress, started};
 pub use corpus::cmin;
 pub use map::{comparisons, showmap};
+
+/// @brief The line of a run without a report.
+const NO_REPORT: &str = "report     no AddressSanitizer or UndefinedBehaviorSanitizer report";
 
 /// @brief Most bytes of the standard error that are shown.
 const SHOWN_DIAGNOSTICS: usize = 16 << 10;
@@ -63,11 +66,33 @@ pub fn repro(report: &ReproReport, style: Style) -> String {
         format!("target     {}", path(&report.target)),
     ];
     match &result.report {
-        ReportOutcome::None => lines.push("report     no AddressSanitizer report".to_owned()),
+        ReportOutcome::None => lines.push(NO_REPORT.to_owned()),
         ReportOutcome::Malformed(error) => {
             lines.push(format!("report     cannot be read: {error}"));
         }
-        ReportOutcome::Asan(asan) => describe(asan, report.why_not_symbolized(), &mut lines),
+        ReportOutcome::Asan(asan) => {
+            lines.push(format!("report     AddressSanitizer: {}", asan.kind));
+            access(asan.access, asan.address, asan.hints, &mut lines);
+        }
+        ReportOutcome::Ubsan(ubsan) => {
+            lines.push(format!(
+                "report     UndefinedBehaviorSanitizer: {}",
+                ubsan.kind
+            ));
+            if let Some(message) = &ubsan.message {
+                lines.push(format!("message    {}", name(message)));
+            }
+            if let Some(place) = &ubsan.place {
+                lines.push(format!("place      {}", line(place)));
+            }
+            access(ubsan.access, ubsan.address, ubsan.hints, &mut lines);
+        }
+    }
+    if let Some(stack) = result.report.error_stack() {
+        let why = report.why_not_symbolized();
+        let why = why.map(|why| format!(" (no names: {why})"));
+        lines.push(format!("stack{}", why.unwrap_or_default()));
+        frames(stack, &mut lines);
     }
     for warning in report.warnings() {
         lines.push(format!(
@@ -111,16 +136,18 @@ fn verdict(verdict: Verdict, doubtful: bool, style: Style) -> String {
     }
 }
 
-/// @brief Adds what an AddressSanitizer report says.
+/// @brief Adds what a report says about the access that failed, if it says
+/// something.
 ///
-/// @param report The report.
+/// @param access The access.
 ///
-/// @param unnamed Why its frames have no names, if they have none.
+/// @param address Its address.
 ///
-/// @param lines Receives the lines.
-fn describe(report: &AsanReport, unnamed: Option<&str>, lines: &mut Vec<String>) {
-    lines.push(format!("report     AddressSanitizer: {}", report.kind));
-    let mut access = match report.access {
+/// @param hints The remarks about the pointer.
+///
+/// @param lines Receives the line.
+fn access(access: Option<Access>, address: Option<u64>, hints: Hints, lines: &mut Vec<String>) {
+    let mut words = match access {
         None => String::new(),
         Some(access) => {
             let kind = match access.kind {
@@ -133,20 +160,15 @@ fn describe(report: &AsanReport, unnamed: Option<&str>, lines: &mut Vec<String>)
             }
         }
     };
-    if let Some(address) = report.address {
-        let separator = if access.is_empty() { "" } else { " " };
-        let _ = write!(access, "{separator}at {address:#x}");
+    if let Some(address) = address {
+        let separator = if words.is_empty() { "" } else { " " };
+        let _ = write!(words, "{separator}at {address:#x}");
     }
-    if report.hints.address_in_zero_page {
-        access.push_str(", in the first page");
+    if hints.address_in_zero_page {
+        words.push_str(", in the first page");
     }
-    if !access.is_empty() {
-        lines.push(format!("access     {access}"));
-    }
-    if let Some(stack) = report.error_stack() {
-        let why = unnamed.map(|why| format!(" (no names: {why})"));
-        lines.push(format!("stack{}", why.unwrap_or_default()));
-        frames(stack, lines);
+    if !words.is_empty() {
+        lines.push(format!("access     {words}"));
     }
 }
 

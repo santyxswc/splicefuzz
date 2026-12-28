@@ -9,6 +9,7 @@
 
 //! @brief Runs every test program through the executor.
 
+mod bugs;
 mod cmin;
 mod comparisons;
 mod coverage;

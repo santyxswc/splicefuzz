@@ -47,6 +47,17 @@ impl Text {
         }
     }
 
+    /// @brief Copies the text with a lower limit.
+    ///
+    /// @param max How many bytes are kept at most.
+    ///
+    /// @return The text, which knows how many bytes are missing in all.
+    pub(crate) fn shorter(&self, max: usize) -> Self {
+        let mut text = Self::new(&self.bytes, max);
+        text.omitted = text.omitted.saturating_add(self.omitted);
+        text
+    }
+
     /// @brief Gives the bytes as the target wrote them.
     ///
     /// @return The bytes that were kept.

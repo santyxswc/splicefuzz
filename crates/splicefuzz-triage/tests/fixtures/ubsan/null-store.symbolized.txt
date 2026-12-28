@@ -1,0 +1,8 @@
+/src/null-store.c:2:20: runtime error: store to null pointer of type 'int'
+    #0 0x5588b303d7d3 in put /src/null-store.c:2:23
+    #1 0x5588b303d80f in main /src/null-store.c:3:18
+    #2 0x7f01ee06fca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f01ee06fd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x5588b30103c0 in _start (/build/null-store+0x53c0) (BuildId: 7c9cd7a81add0073aecdc8393081f1bd2861c457)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/null-store.c:2:20

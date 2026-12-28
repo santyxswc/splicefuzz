@@ -1,0 +1,8 @@
+/src/null-member.c:3:43: runtime error: member access within null pointer of type 'const struct node'
+    #0 0x564b6145e7d3 in get /src/null-member.c:3:43
+    #1 0x564b6145e83f in main /src/null-member.c:4:25
+    #2 0x7fec0b3a8ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7fec0b3a8d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x564b614313c0 in _start (/build/null-member+0x53c0) (BuildId: 7fdffedd30f7102f1cf79e8d8a6978faf96c0ea4)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/null-member.c:3:43

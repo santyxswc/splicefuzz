@@ -14,21 +14,9 @@ use core::time::Duration;
 
 use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::Trace;
-use splicefuzz_triage::{AsanReport, Limits, ParseError, parse_asan};
+use splicefuzz_triage::{Cause, Diagnosis, Limits, ReportOutcome, diagnose};
 
 use crate::{Execution, Executor};
-
-/// @brief What the diagnostics of the target have of an AddressSanitizer
-/// report.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReportOutcome {
-    /// @brief No report. Those of other sanitizers do not count.
-    None,
-    /// @brief A report. It is what the target wrote, and not what happened.
-    Asan(AsanReport),
-    /// @brief The beginning of a report that cannot be read.
-    Malformed(ParseError),
-}
 
 /// @brief What one execution of the target gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,8 +37,8 @@ pub struct Reproduction {
 impl Reproduction {
     /// @brief Tells whether the verdict and the report contradict each other.
     ///
-    /// With the options that the fuzzer sets, a process that AddressSanitizer
-    /// stops ends by a signal. If the target completed and there is a report,
+    /// With the options that the fuzzer sets, a process that a sanitizer stops
+    /// ends by a signal. If the target completed and there is a report,
     /// even a malformed one, the options did not take effect, or the target
     /// wrote the text itself.
     ///
@@ -59,12 +47,22 @@ impl Reproduction {
     pub fn is_contradictory(&self) -> bool {
         matches!(self.verdict, Verdict::Completed { .. }) && self.report != ReportOutcome::None
     }
+
+    /// @brief Says what ended the run.
+    ///
+    /// @return The cause, or `None` if the target completed.
+    ///
+    /// @see [`Cause::of`]
+    #[must_use]
+    pub fn cause(&self) -> Option<Cause<'_>> {
+        Cause::of(self.verdict, &self.report)
+    }
 }
 
-/// @brief Runs the target once and looks for an AddressSanitizer report.
+/// @brief Runs the target once and looks for the report of a sanitizer.
 ///
 /// The report is looked for whatever the verdict is. See
-/// [`Reproduction::is_contradictory`]. What the execution reached is not looked at.
+/// [`Reproduction::is_contradictory`] and [`Reproduction::cause`]. What the execution reached is not looked at.
 ///
 /// @param executor Runs the target.
 ///
@@ -85,11 +83,7 @@ pub fn repro<E: Executor>(
         verdict, elapsed, ..
     } = executor.run(input, &mut Trace::new())?;
     let diagnostics = executor.diagnostics().to_vec();
-    let report = match parse_asan(&diagnostics, limits) {
-        Ok(report) => ReportOutcome::Asan(report),
-        Err(ParseError::NoReport) => ReportOutcome::None,
-        Err(error) => ReportOutcome::Malformed(error),
-    };
+    let Diagnosis { verdict, report } = diagnose(verdict, &diagnostics, limits);
     Ok(Reproduction {
         verdict,
         elapsed,

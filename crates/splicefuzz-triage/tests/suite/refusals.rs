@@ -183,7 +183,7 @@ fn errors_are_displayed_without_text_of_the_target() {
     let header = |part| ParseError::MalformedHeader { part };
     let limit = |limit| ParseError::LimitExceeded { limit, maximum: 9 };
     let cases = [
-        (ParseError::NoReport, "no AddressSanitizer report found"),
+        (ParseError::NoReport, "no report of the sanitizer found"),
         (
             header(HeaderPart::ProcessId),
             "the header of the report has no valid process number",

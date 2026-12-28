@@ -1,0 +1,7 @@
+/src/bool-load.c:3:126: runtime error: load of value 2, which is not a valid value for type '_Bool'
+    #0 0x5558466c6849 in main /src/bool-load.c:3:126
+    #1 0x7f690a8f4ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f690a8f4d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5558466993c0 in _start (/build/bool-load+0x53c0) (BuildId: 527cdddb67a12db27994286560ef5d576756c14a)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/bool-load.c:3:126

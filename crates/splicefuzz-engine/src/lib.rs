@@ -85,12 +85,13 @@ pub use feedback::{CoverageFeedback, Ending, Feedback, PositionCounts};
 pub use finding::{Finding, FindingKind, FindingSink};
 pub use mutator::Mutator;
 pub use policy::FindingCounts;
-pub use repro::{ReportOutcome, Reproduction, repro};
+pub use repro::{Reproduction, repro};
 pub use scheduler::{
     Candidate, Choice, Configured, CycleState, Cycles, Favored, PathCounts, Power, Scheduler,
     Uniform,
 };
 pub use showmap::{Place, Reached, Shown, Symbolizer, showmap};
+pub use splicefuzz_triage::ReportOutcome;
 pub use stage::{Material, Random, Stage, Turn, Unreadable};
 
 /// @brief Compiles the example of the README with the other examples.

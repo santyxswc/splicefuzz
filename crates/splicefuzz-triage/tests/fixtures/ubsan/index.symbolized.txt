@@ -1,0 +1,7 @@
+/src/index.c:2:81: runtime error: index 4 out of bounds for type 'int[4]'
+    #0 0x5574c153f802 in main /src/index.c:2:81
+    #1 0x7fd6843b3ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7fd6843b3d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x5574c15123c0 in _start (/build/index+0x53c0) (BuildId: a988485967787f34901a6d0cc01defdb9a22e1ad)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/index.c:2:81

@@ -13,13 +13,13 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use splicefuzz_engine::{ReportOutcome, Reproduction};
+use splicefuzz_engine::Reproduction;
 use splicefuzz_exec::sanitizer_options::Symbolize;
 use splicefuzz_exec::{
     CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings, TargetCommand,
 };
 use splicefuzz_os::file::{find_program, read_regular};
-use splicefuzz_triage::Limits;
+use splicefuzz_triage::{Cause, Limits, SANITIZER_SIGNAL};
 
 use crate::{Error, target};
 
@@ -167,14 +167,13 @@ impl ReproReport {
     /// @brief Tells whether the report comes from the process that was started.
     ///
     /// @return `false` if it names another one: a child wrote it, or it is
-    /// forged. `None` without a report. A match proves nothing, because a
+    /// forged. `None` without a report, or if the report names no process, as
+    /// the one of a failed check of UndefinedBehaviorSanitizer. A match proves nothing, because a
     /// process knows its own number.
     #[must_use]
     pub fn report_pid_matches(&self) -> Option<bool> {
-        match &self.result.report {
-            ReportOutcome::Asan(report) => Some(self.pid == Some(report.pid)),
-            ReportOutcome::None | ReportOutcome::Malformed(_) => None,
-        }
+        let pid = self.result.report.pid()?;
+        Some(self.pid == Some(pid))
     }
 
     /// @brief Tells whether the stack of the error has names of functions.
@@ -182,10 +181,7 @@ impl ReproReport {
     /// @return `None` if there is no such stack.
     #[must_use]
     pub fn symbolized(&self) -> Option<bool> {
-        let ReportOutcome::Asan(report) = &self.result.report else {
-            return None;
-        };
-        let stack = report.error_stack()?;
+        let stack = self.result.report.error_stack()?;
         Some(stack.frames.iter().any(|frame| frame.function.is_some()))
     }
 
@@ -220,22 +216,29 @@ impl ReproReport {
                     .to_owned(),
             );
         }
-        if let ReportOutcome::Asan(report) = &self.result.report {
-            if self.report_pid_matches() == Some(false) {
-                let pid = self.pid.map_or("unknown".to_owned(), |pid| pid.to_string());
-                found.push(format!(
-                    "the report is of process {}, and the target was process {pid}: \
-                     a child process wrote it, or it is forged",
-                    report.pid
-                ));
-            }
-            if report.reports_seen > 1 {
-                found.push(format!(
-                    "the standard error has {} reports, and only the last one is shown here: \
-                     an earlier one may be the real one",
-                    report.reports_seen
-                ));
-            }
+        let report = &self.result.report;
+        if let Some(Cause::Signal(signal)) = self.result.cause()
+            && report.reports_seen() > 0
+        {
+            found.push(format!(
+                "the target ended with signal {}, and a sanitizer ends it with signal \
+                 {SANITIZER_SIGNAL}: the report is not the reason, or it is forged",
+                signal.number()
+            ));
+        }
+        if let Some(reported) = report.pid().filter(|pid| self.pid != Some(*pid)) {
+            let pid = self.pid.map_or("unknown".to_owned(), |pid| pid.to_string());
+            found.push(format!(
+                "the report is of process {reported}, and the target was process {pid}: \
+                 a child process wrote it, or it is forged"
+            ));
+        }
+        if report.reports_seen() > 1 {
+            found.push(format!(
+                "the standard error has {} reports, and only the last one is shown here: \
+                 an earlier one may be the real one",
+                report.reports_seen()
+            ));
         }
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());

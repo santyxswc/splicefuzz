@@ -1,0 +1,8 @@
+/src/signed-add.c:2:34: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    #0 0x55b67cf236f9 in add /src/signed-add.c:2:34
+    #1 0x55b67cf2373a in main /src/signed-add.c:3:54
+    #2 0x7f730bb88ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f730bb88d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55b67ce30350 in _start (/build/with-asan+0x2d350) (BuildId: 2b6e93f1914f258bae2de0060c2886ab1debaca7)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/signed-add.c:2:34

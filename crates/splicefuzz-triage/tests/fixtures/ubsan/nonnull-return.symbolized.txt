@@ -1,0 +1,9 @@
+/src/nonnull-return.c:2:55: runtime error: null pointer returned from function declared to never return null
+/src/nonnull-return.c:2:16: note: returns_nonnull attribute specified here
+    #0 0x558ea423f7e6 in get /src/nonnull-return.c:2:55
+    #1 0x558ea423f827 in main /src/nonnull-return.c:3:50
+    #2 0x7f28cd9eaca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7f28cd9ead64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x558ea42123c0 in _start (/build/nonnull-return+0x53c0) (BuildId: b1bcc5c98d71c5c3d99e4ae4d575301e4e839ee7)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/nonnull-return.c:2:55

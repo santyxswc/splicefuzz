@@ -1,0 +1,16 @@
+UndefinedBehaviorSanitizer:DEADLYSIGNAL
+==203==ERROR: UndefinedBehaviorSanitizer: FPE on unknown address 0x561b4779679e (pc 0x561b4779679e bp 0x7ffd60d63d60 sp 0x7ffd60d63d60 T203)
+    #0 0x561b4779679e in d /src/sigfpe.c:1:74
+    #1 0x561b4779680a in main /src/sigfpe.c:2:54
+    #2 0x7fb6ea0e9ca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7fb6ea0e9d64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x561b477693c0 in _start (/build/sigfpe+0x53c0) (BuildId: 43001244cffcd5319196c350ec214ba09268ff38)
+
+==203==Register values:
+rax = 0x0000000000000001  rbx = 0x00007ffd60d63ea8  rcx = 0x0000561b477ab658  rdx = 0x0000000000000000
+rdi = 0x0000000000000001  rsi = 0x0000000000000000  rbp = 0x00007ffd60d63d60  rsp = 0x00007ffd60d63d60
+ r8 = 0x0000000000000000   r9 = 0x00007fb6ea3f4ae0  r10 = 0x000000000000000a  r11 = 0x000000000000000f
+r12 = 0x0000000000000000  r13 = 0x00007ffd60d63eb8  r14 = 0x00007fb6ea425000  r15 = 0x0000561b477ab658
+UndefinedBehaviorSanitizer can not provide additional info.
+SUMMARY: UndefinedBehaviorSanitizer: FPE /src/sigfpe.c:1:74 in d
+==203==ABORTING

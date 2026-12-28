@@ -16,10 +16,10 @@ use core::fmt;
 /// The error holds no text of the target, so it is safe to print.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {
-    /// @brief The text has no AddressSanitizer report.
+    /// @brief The text has no report of the sanitizer that was asked for.
     ///
-    /// Reports of other sanitizers do not count, nor do the messages that
-    /// AddressSanitizer writes when it cannot start.
+    /// Reports of other sanitizers do not count, nor do the messages that a
+    /// sanitizer writes when it cannot start.
     NoReport,
     /// @brief The header announces a value and does not give a valid one.
     MalformedHeader {
@@ -64,6 +64,8 @@ pub enum HeaderPart {
     Thread,
     /// @brief The size of the access.
     AccessSize,
+    /// @brief The line or the column of the error in the source code.
+    Place,
 }
 
 /// @brief A limit that stops the parser.
@@ -93,6 +95,7 @@ impl fmt::Display for HeaderPart {
             Self::StackPointer => "stack pointer",
             Self::Thread => "thread number",
             Self::AccessSize => "access size",
+            Self::Place => "place in the source code",
         })
     }
 }
@@ -119,7 +122,7 @@ impl fmt::Display for ParseError {
     /// @return The result of writing.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoReport => f.write_str("no AddressSanitizer report found"),
+            Self::NoReport => f.write_str("no report of the sanitizer found"),
             Self::MalformedHeader { part } => {
                 write!(f, "the header of the report has no valid {part}")
             }

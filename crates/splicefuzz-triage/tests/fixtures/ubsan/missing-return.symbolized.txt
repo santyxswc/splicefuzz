@@ -1,0 +1,8 @@
+/src/missing-return.cc:1:5: runtime error: execution reached the end of a value-returning function without returning a value
+    #0 0x55c4c54fd7c5 in f(int) /src/missing-return.cc:1:24
+    #1 0x55c4c54fd7f5 in main /src/missing-return.cc:2:38
+    #2 0x7ff5a7abaca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x7ff5a7abad64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #4 0x55c4c54d03c0 in _start (/build/missing-return+0x53c0) (BuildId: 653c1f7e50dc34cca3f3ce9eca9712a572f4fc08)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/missing-return.cc:1:5

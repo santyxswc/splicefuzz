@@ -1,0 +1,7 @@
+/src/unsigned-overflow.c:2:89: runtime error: unsigned integer overflow: 4294967295 + 1 cannot be represented in type 'unsigned int'
+    #0 0x55bf016a2802 in main /src/unsigned-overflow.c:2:89
+    #1 0x7f9e8c23cca7  (/lib/x86_64-linux-gnu/libc.so.6+0x29ca7) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #2 0x7f9e8c23cd64 in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29d64) (BuildId: e907bd205d03af51e2d0b55c81ba97353bd2e3f5)
+    #3 0x55bf016753c0 in _start (/build/unsigned-overflow+0x53c0) (BuildId: c4648496184226c5a9d3e62385d9908f17a30510)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior /src/unsigned-overflow.c:2:89

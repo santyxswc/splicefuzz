@@ -1,6 +1,6 @@
 [package]
 name = "splicefuzz-monitor"
-description = "What a campaign of the splicefuzz fuzzer reports while it runs, as JSON Lines"
+description = "What the splicefuzz fuzzer reports to other programs: a campaign as JSON Lines, and its crashes as JSON and SARIF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 splicefuzz-core = { path = "../splicefuzz-core", version = "0.6.0" }
 splicefuzz-engine = { path = "../splicefuzz-engine", version = "0.6.0" }
 splicefuzz-os = { path = "../splicefuzz-os", version = "0.6.0" }
+splicefuzz-triage = { path = "../splicefuzz-triage", version = "0.6.0" }
 
 # A campaign without processes, whose events are written.
 [dev-dependencies]

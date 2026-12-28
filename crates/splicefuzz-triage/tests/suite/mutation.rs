@@ -10,10 +10,11 @@
 //! @brief Damaged reports never make the parser panic, and what is read from
 //! them respects the limits and can be displayed.
 
-use splicefuzz_triage::Limits;
+use splicefuzz_triage::{Limits, parse_ubsan};
 
 use crate::check::check_input;
 use crate::fixtures::{names, read};
+use crate::ubsan;
 
 /// @brief Damaged versions of each fixture, besides the cut ones.
 const VERSIONS: usize = 1000;
@@ -63,6 +64,11 @@ const PIECES: &[&[u8]] = &[
     b" on address ",
     b" (pc ",
     b"\nfreed by thread T0 here:\n",
+    b": runtime error: ",
+    b"\na.c:1:2: runtime error: division by zero\n",
+    b"\n==3==ERROR: UndefinedBehaviorSanitizer: SEGV\n",
+    b"SUMMARY: UndefinedBehaviorSanitizer: ",
+    b" misaligned address ",
 ];
 
 /// @brief Generates the same numbers in every run (xorshift64).
@@ -178,6 +184,32 @@ fn damaged_reports_are_read_or_refused() {
         }
     }
     // Damage that is always fatal, or never, would not test much.
+    assert!(accepted > 10_000, "{accepted}");
+    assert!(refused > 3_000, "{refused}");
+}
+
+#[test]
+fn damaged_reports_of_ubsan_are_read_or_refused() {
+    let mut generator = Generator(0x5eed);
+    let (mut accepted, mut refused) = (0, 0);
+    for name in ubsan::names() {
+        let original = ubsan::read(&name);
+        for _ in 0..VERSIONS {
+            let mut text = original.clone();
+            for _ in 0..=generator.below(4) {
+                mutate(&mut text, &mut generator);
+            }
+            for limits in [Limits::default(), TIGHT] {
+                match parse_ubsan(&text, &limits) {
+                    Ok(report) => {
+                        ubsan::check_report(&report, &limits);
+                        accepted += 1;
+                    }
+                    Err(_) => refused += 1,
+                }
+            }
+        }
+    }
     assert!(accepted > 10_000, "{accepted}");
     assert!(refused > 3_000, "{refused}");
 }

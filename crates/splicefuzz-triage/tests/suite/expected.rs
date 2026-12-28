@@ -143,6 +143,22 @@ pub const REPORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "cxx-names.symbolized",
+        &[
+            "pid 53, reports 1",
+            "heap-buffer-overflow; access READ 4; address 0x7b33f7fe0020; pc 0x55fcee805d62; bp 0x7ffe772d7100; sp 0x7ffe772d70f8; thread 0; hints -",
+            "summary heap-buffer-overflow /src/names.cc:4:102 in (anonymous namespace)::Box<int>::get(unsigned long) const",
+            "Error 8",
+            "#0 0x55fcee805d61 fn=(anonymous namespace)::Box<int>::get(unsigned long) const source=/src/names.cc:4:102",
+            "#1 0x55fcee805d15 fn=int twice<int>((anonymous namespace)::Box<int> const&, unsigned long) source=/src/names.cc:6:95",
+            "#2 0x55fcee805ccf fn=inlined(Index const&, (anonymous namespace)::Box<int> const&) source=/src/names.cc:8:102",
+            "#7 0x55fcee711370 fn=_start module=/build/names offset=0x2e370 build=367c6e9a83f2b8f2cd309c15a3a9f291ab8bc062",
+            "AllocatedBy 3",
+            "#0 0x55fcee7c14f8 fn=malloc module=/build/names offset=0xde4f8 build=367c6e9a83f2b8f2cd309c15a3a9f291ab8bc062",
+            "#1 0x55fcee805c3c fn=main source=/src/names.cc:10:33",
+        ],
+    ),
+    (
         "double-free.symbolized",
         &[
             "pid 337160, reports 1",
