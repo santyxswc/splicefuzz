@@ -48,7 +48,9 @@ pub use session::{
     Forking, Greeted, Launched, Outcome, Persisting, Run, SWEEP_INTERVAL, Session, SessionError,
     SessionSettings, Wait,
 };
-pub use splicefuzz_os::sandbox::{Layer, Layers, Sandbox, enter as enter_launcher};
+pub use splicefuzz_os::sandbox::{
+    Denial, Hiding, Landlock, Layer, Layers, Sandbox, enter as enter_launcher,
+};
 pub use splicefuzz_os::spawn::{CoreDumps, LauncherLost, Protection, SpawnError, Sweep};
 pub use splicefuzz_proto::channel::{End, MessageError, Misuse, Refusal, Violation};
 pub use symbolizer::{LlvmSymbolizer, SymbolizerError};

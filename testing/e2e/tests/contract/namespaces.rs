@@ -42,6 +42,8 @@ fn sandbox() -> Sandbox {
 
 /// @brief Prepares a new process for each input.
 ///
+/// @param sandbox Where the target runs.
+///
 /// @param command The target.
 ///
 /// @param timeout The deadline.
@@ -49,15 +51,21 @@ fn sandbox() -> Sandbox {
 /// @return The executor.
 ///
 /// @retval `Err(_)` It could not be prepared.
-fn covered(command: TargetCommand, timeout: Duration) -> Result<ForkExec, ExecError> {
+fn covered(
+    sandbox: &Sandbox,
+    command: TargetCommand,
+    timeout: Duration,
+) -> Result<ForkExec, ExecError> {
     let settings = Settings {
-        sandbox: Some(sandbox()),
+        sandbox: Some(sandbox.clone()),
         ..process(timeout, COVERAGE)
     };
     ForkExec::new(command, settings)
 }
 
 /// @brief Asks a target for its guards, and describes how to keep it alive.
+///
+/// @param sandbox Where the target runs.
 ///
 /// @param command The target.
 ///
@@ -67,13 +75,14 @@ fn covered(command: TargetCommand, timeout: Duration) -> Result<ForkExec, ExecEr
 ///
 /// @retval `Err(_)` The target did not answer.
 fn known(
+    sandbox: &Sandbox,
     command: &TargetCommand,
     restart: Option<NonZeroU32>,
 ) -> Result<(TargetGuards, SessionSettings), SessionError> {
-    let asked = covered(command.clone(), Duration::from_secs(120))?;
+    let asked = covered(sandbox, command.clone(), Duration::from_secs(120))?;
     let known = asked.guards().unwrap();
     let settings = SessionSettings {
-        sandbox: Some(sandbox()),
+        sandbox: Some(sandbox.clone()),
         restart,
         ..settings(known)
     };
@@ -82,6 +91,8 @@ fn known(
 
 /// @brief Prepares a child for each input.
 ///
+/// @param sandbox Where the target runs.
+///
 /// @param command The target.
 ///
 /// @param timeout The deadline.
@@ -89,75 +100,88 @@ fn known(
 /// @return The executor.
 ///
 /// @retval `Err(_)` The target did not say how many guards it has.
-fn forkserver(command: TargetCommand, timeout: Duration) -> Result<Forkserver, SessionError> {
-    let (known, settings) = known(&command, None)?;
+fn forkserver(
+    sandbox: &Sandbox,
+    command: TargetCommand,
+    timeout: Duration,
+) -> Result<Forkserver, SessionError> {
+    let (known, settings) = known(sandbox, &command, None)?;
     Ok(Forkserver::new(command, known.guards, timeout, settings))
 }
 
-/// @brief Prepares a child for many inputs.
+/// @brief Checks the contract with a new process for each input.
 ///
-/// @param command The target.
-///
-/// @param timeout The deadline.
-///
-/// @return The executor.
-///
-/// @retval `Err(_)` The target did not say how many guards it has.
-fn persistent(command: TargetCommand, timeout: Duration) -> Result<Persistent, SessionError> {
-    let (known, settings) = known(&command, None)?;
-    let guards = known.guards;
-    Ok(Persistent::new(
-        command, guards, timeout, ITERATIONS, settings,
-    ))
+/// @param sandbox Where the target runs.
+pub fn a_process_for_each_input(sandbox: &Sandbox) {
+    let build = |command, timeout| covered(sandbox, command, timeout);
+    keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), build));
 }
 
-#[test]
-fn a_process_for_each_input_keeps_the_contract_in_namespaces() {
-    if promised() {
-        keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), covered));
-    }
+/// @brief Checks the contract with a child for each input.
+///
+/// @param sandbox Where the target runs.
+pub fn a_child_for_each_input(sandbox: &Sandbox) {
+    let build = |command, timeout| forkserver(sandbox, command, timeout);
+    keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), build));
 }
 
-#[test]
-fn a_child_for_each_input_keeps_the_contract_in_namespaces() {
-    if promised() {
-        keeps_the_contract_with_comparisons(&Real::new("contract-cmp", Vec::new(), forkserver));
-    }
+/// @brief Checks the contract with a child for many inputs.
+///
+/// @param sandbox Where the target runs.
+pub fn a_child_for_many_inputs(sandbox: &Sandbox) {
+    let build = |command: TargetCommand, timeout| {
+        let (known, settings) = known(sandbox, &command, None)?;
+        let guards = known.guards;
+        Ok::<_, SessionError>(Persistent::new(
+            command, guards, timeout, ITERATIONS, settings,
+        ))
+    };
+    let name = "contract-harness-cmp";
+    keeps_the_contract_with_comparisons(&Real::new(name, Vec::new(), build));
 }
 
-#[test]
-fn a_child_for_many_inputs_keeps_the_contract_in_namespaces() {
-    if promised() {
-        let name = "contract-harness-cmp";
-        keeps_the_contract_with_comparisons(&Real::new(name, Vec::new(), persistent));
-    }
+/// @brief Checks the contract with a new process that confirms what a child said.
+///
+/// @param sandbox Where the target runs.
+pub fn a_new_process_that_confirms(sandbox: &Sandbox) {
+    let build = |command: TargetCommand, timeout| {
+        let clean = covered(sandbox, command.clone(), timeout)?;
+        let fast = forkserver(sandbox, command, timeout)?;
+        Ok(confirming(fast, clean, timeout))
+    };
+    keeps_the_contract_with_coverage(&Real::new("contract-coverage", Vec::new(), build));
 }
 
-#[test]
-fn a_new_process_that_confirms_keeps_the_contract_in_namespaces() {
-    if promised() {
-        let build = |command: TargetCommand, timeout| {
-            let clean = covered(command.clone(), timeout)?;
-            Ok(confirming(forkserver(command, timeout)?, clean, timeout))
+/// @brief Checks the contract with a target that has no instrumentation.
+///
+/// @param sandbox Where the target runs.
+pub fn a_target_without_instrumentation(sandbox: &Sandbox) {
+    let build = |command, timeout| {
+        let settings = Settings {
+            sandbox: Some(sandbox.clone()),
+            ..process(timeout, CoverageMode::Off)
         };
-        keeps_the_contract_with_coverage(&Real::new("contract-coverage", Vec::new(), build));
-    }
+        ForkExec::new(command, settings)
+    };
+    crate::keeps_the_contract_without_coverage(&Real::new("contract", Vec::new(), build));
 }
 
 /// @brief Counts the launchers that some inputs need.
 ///
+/// @param sandbox Where the target runs.
+///
 /// @param restart How many inputs one lasts.
 ///
-/// @param has_pid_namespace Whether the target is in a PID namespace.
+/// @param is_confined Whether the target is in the sandbox after all.
 ///
 /// @return How many there were for 12 inputs.
-fn launchers(restart: u32, has_pid_namespace: bool) -> usize {
+pub fn launchers(sandbox: &Sandbox, restart: u32, is_confined: bool) -> usize {
     let command = TargetCommand {
         program: program("contract-harness"),
         args: Vec::new(),
     };
-    let (known, mut settings) = known(&command, NonZeroU32::new(restart)).unwrap();
-    if !has_pid_namespace {
+    let (known, mut settings) = known(sandbox, &command, NonZeroU32::new(restart)).unwrap();
+    if !is_confined {
         settings.sandbox = None;
     }
     let timeout = Duration::from_secs(120);
@@ -175,25 +199,46 @@ fn launchers(restart: u32, has_pid_namespace: bool) -> usize {
 }
 
 #[test]
+fn a_process_for_each_input_keeps_the_contract_in_namespaces() {
+    if promised() {
+        a_process_for_each_input(&sandbox());
+    }
+}
+
+#[test]
+fn a_child_for_each_input_keeps_the_contract_in_namespaces() {
+    if promised() {
+        a_child_for_each_input(&sandbox());
+    }
+}
+
+#[test]
+fn a_child_for_many_inputs_keeps_the_contract_in_namespaces() {
+    if promised() {
+        a_child_for_many_inputs(&sandbox());
+    }
+}
+
+#[test]
+fn a_new_process_that_confirms_keeps_the_contract_in_namespaces() {
+    if promised() {
+        a_new_process_that_confirms(&sandbox());
+    }
+}
+
+#[test]
 fn a_launcher_is_replaced_after_some_inputs_in_namespaces() {
     if promised() {
-        assert_eq!(launchers(5, true), 3);
-        assert_eq!(launchers(12, true), 1);
+        assert_eq!(launchers(&sandbox(), 5, true), 3);
+        assert_eq!(launchers(&sandbox(), 12, true), 1);
         // The sweep after each input is enough without a launcher.
-        assert_eq!(launchers(5, false), 1);
+        assert_eq!(launchers(&sandbox(), 5, false), 1);
     }
 }
 
 #[test]
 fn a_target_without_instrumentation_ends_the_same_in_namespaces() {
     if promised() {
-        let build = |command, timeout| {
-            let settings = Settings {
-                sandbox: Some(sandbox()),
-                ..process(timeout, CoverageMode::Off)
-            };
-            ForkExec::new(command, settings)
-        };
-        crate::keeps_the_contract_without_coverage(&Real::new("contract", Vec::new(), build));
+        a_target_without_instrumentation(&sandbox());
     }
 }

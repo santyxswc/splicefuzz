@@ -210,8 +210,8 @@ impl TminReport {
 /// @retval `Err(Error::Unstable { .. })` The input does not do the same each time.
 ///
 /// @warning Without the sandbox of the options, or where the system allows none, the
-/// target can do whatever this process can. In it, it can still write in every file that
-/// this process can write and that is not hidden.
+/// target can do whatever this process can. In it, it can still read every file that
+/// this process can read and that is not hidden.
 pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
     let TminOptions { run, output, .. } = &options;
     let (input, command) = prepare(run)?;
@@ -222,6 +222,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         });
     }
     check_parent(output)?;
+    run.sandbox.keep_from([output])?;
     let target = command.program.clone();
     let mut confined = run.sandbox.resolve()?.about(&command.args, None);
     let (sanitizers, coverage) = match options.keep {

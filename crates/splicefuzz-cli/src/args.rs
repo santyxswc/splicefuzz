@@ -852,8 +852,10 @@ pub struct SandboxArguments {
         value_enum,
         value_name = "MODE",
         default_value_t = Confinement::Auto,
-        help = "Whether the target gets namespaces of its own: no network, only its own processes, \
-                and your home, /root, /run, /mnt, /media and the output directory hidden"
+        help = "Whether the target gets namespaces of its own and is denied files by Landlock: \
+                writes only in temporary directories of its own, no network, only its own \
+                processes, and your home, /root, /run, /mnt, /media and the output directory \
+                hidden"
     )]
     pub mode: Confinement,
     /// @brief What else is hidden.
@@ -871,6 +873,14 @@ pub struct SandboxArguments {
                 library that it needs, for example. The program is always there. Can be repeated"
     )]
     pub show: Vec<PathBuf>,
+    /// @brief What can be written.
+    #[arg(
+        long = "sandbox-write",
+        value_name = "PATH",
+        help = "Let the target write in this file or directory, also if it is hidden. It cannot be \
+                the output, in it, or above it. Can be repeated"
+    )]
+    pub write: Vec<PathBuf>,
     /// @brief Most bytes in the temporary directories.
     #[arg(
         long = "sandbox-tmp-size",
@@ -909,6 +919,7 @@ impl From<SandboxArguments> for SandboxOptions {
             launcher: Some(THIS_PROGRAM.into()),
             hide: arguments.hide,
             show: arguments.show,
+            write: arguments.write,
             temporary_size: arguments.temporary_size,
             processes: arguments.process_limit.0,
         }

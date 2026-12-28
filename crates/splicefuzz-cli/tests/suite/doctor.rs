@@ -10,6 +10,7 @@
 //! @brief What `doctor` says here, and about a compiler that is not one.
 
 use serde_json::Value;
+use splicefuzz::Denial;
 
 use crate::support::{parse, splicefuzz, stdout};
 
@@ -44,7 +45,7 @@ fn every_check_has_a_known_status_and_says_what_it_means() {
     let report = doctor(None);
     assert_eq!(report["schema"], "splicefuzz.doctor/1");
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 22);
+    assert_eq!(checks.len(), 23);
     for check in checks {
         let status = check["status"].as_str().unwrap();
         assert!(["ok", "warning", "missing", "unknown"].contains(&status));
@@ -135,6 +136,7 @@ fn namespaces_are_reported_as_the_environment_promises() {
         "namespace_user_mount",
         "namespace_proc",
         "process_limit",
+        "namespace_user_ipc",
     ] {
         let check = check(&report, name);
         assert_eq!(check["status"], expected, "{check}");
@@ -152,9 +154,38 @@ fn namespaces_are_reported_as_the_environment_promises() {
 }
 
 #[test]
+fn landlock_is_tried_and_what_it_denies_is_said() {
+    let report = doctor(None);
+    let check = check(&report, "landlock");
+    let value = check["value"].as_str().unwrap();
+    let Some(landlock) = splicefuzz_e2e::landlock() else {
+        assert_eq!(check["status"], "missing");
+        assert!(value.starts_with("cannot find Landlock with ABI 3"));
+        return;
+    };
+    assert_eq!(check["status"], "ok", "{value}");
+    let names = |denials: Vec<Denial>| {
+        let names: Vec<_> = denials.into_iter().map(Denial::name).collect();
+        names.join(", ")
+    };
+    let mut expected = format!(
+        "works, ABI {}: denies {}",
+        landlock.version(),
+        names(landlock.denials().collect())
+    );
+    // An older kernel leaves something open, and that is said next to it.
+    let open = names(landlock.lacks().collect());
+    if !open.is_empty() {
+        expected = format!("{expected}; too old to deny: {open}");
+    }
+    assert!(expected.starts_with("works, ABI ") && expected.contains(": denies writes"));
+    assert_eq!(value, expected);
+}
+
+#[test]
 fn the_text_has_two_lines_for_each_check() {
     let output = splicefuzz().arg("doctor").output().unwrap();
     let text = stdout(&output, 0);
-    assert_eq!(text.lines().count(), 44, "{text}");
+    assert_eq!(text.lines().count(), 46, "{text}");
     assert!(text.starts_with("ok       kernel: "), "{text}");
 }

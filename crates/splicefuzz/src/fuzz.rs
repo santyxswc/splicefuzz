@@ -196,7 +196,8 @@ pub struct FuzzOptions {
     pub sandbox: SandboxOptions,
     /// @brief After how many inputs a target that stays alive is started again in a new
     /// sandbox, with new temporary files. [`RESTART`] by default, and `None` for never.
-    /// Without [`Layer::Pid`](crate::Layer::Pid) it changes nothing.
+    /// It changes nothing without [`Layer::Pid`](crate::Layer::Pid) if nothing is hidden
+    /// either.
     pub sandbox_restart: Option<NonZeroU32>,
 }
 
@@ -607,7 +608,8 @@ impl FuzzOptions {
 /// could not be saved. What was saved before stays.
 ///
 /// @warning Without a launcher in the options of the sandbox, or where the system
-/// denies namespaces, the target can do whatever this process can.
+/// allows no layer, the target can do whatever this process can. In it, it can still
+/// read every file that this process can read and that is not hidden.
 ///
 /// @example
 ///
@@ -660,6 +662,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     };
     let config = options.config(seed)?;
     let (words, words_above_level) = options.words()?;
+    options.sandbox.keep_from([&options.output])?;
     let command = options.command()?;
     let limits = options.limits.resolve(&command.program);
     let mut confined = options.sandbox.resolve()?.about(&command.args, None);

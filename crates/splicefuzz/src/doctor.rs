@@ -15,12 +15,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use splicefuzz_core::Escaped;
-use splicefuzz_exec::Layer;
+use splicefuzz_exec::{Landlock, Layer};
 use splicefuzz_os::file::find_program;
 use splicefuzz_os::probe::{self, CorePattern, MemoryControl};
 use splicefuzz_os::sandbox::{self, Trial};
 
 use crate::limits::{FILE_SIZE, MEMORY, size};
+use crate::sandbox::denied;
 
 mod clang;
 
@@ -150,7 +151,6 @@ pub fn doctor(launcher: Option<&Path>) -> DoctorReport {
         None => Err("this program named no launcher".to_owned()),
     };
     checks.extend(layers(&trial));
-    checks.push(landlock(probe::landlock_abi()));
     checks.push(memory_cgroup(probe::memory_control()));
     checks.extend(clang::checks());
     checks.push(symbolizer(find_program("llvm-symbolizer".as_ref())));
@@ -391,7 +391,7 @@ fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
         let (name, purpose) = match layer {
             Layer::User => (
                 "namespace_user",
-                "A target has no capability in it, and all the others need it.",
+                "A target has no capability in it, and every other layer but `landlock` needs it.",
             ),
             Layer::Pid => (
                 "namespace_user_pid",
@@ -411,12 +411,32 @@ fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
                 "process_limit",
                 "A target has a limit on the number of its processes, which counts no other.",
             ),
+            Layer::Ipc => (
+                "namespace_user_ipc",
+                "A target does not find the System V objects and message queues of the host.",
+            ),
+            Layer::Landlock => (
+                "landlock",
+                "A target writes only in its temporary directories and in what \
+                 `--sandbox-write` names, and where nothing can be mounted it hides files too.",
+            ),
         };
         let note = format!("{purpose} It is used if it is there, unless `--sandbox off` is given.");
         match trial {
             Err(reason) => Check::new(name, Status::Unknown, reason, note),
             Ok(trial) => match trial.trouble(layer) {
-                None => Check::new(name, Status::Ok, "works", note),
+                None => {
+                    let landlock = Landlock::of_this_kernel();
+                    let value = match landlock.filter(|_| layer == Layer::Landlock) {
+                        Some(landlock) => format!(
+                            "works, ABI {}: denies {}",
+                            landlock.version(),
+                            denied(landlock)
+                        ),
+                        None => "works".to_owned(),
+                    };
+                    Check::new(name, Status::Ok, value, note)
+                }
                 Some(trouble) => {
                     let value = format!("cannot {}: {}", trouble.step, trouble.error());
                     Check::new(name, Status::Missing, value, note)
@@ -424,21 +444,6 @@ fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
             },
         }
     })
-}
-
-/// @brief Describes whether the kernel has Landlock.
-///
-/// @param version The version of its interface.
-///
-/// @return The check.
-fn landlock(version: io::Result<Option<u32>>) -> Check {
-    let name = "landlock";
-    let note = format!("It would limit which files a target can open. {NOT_USED}");
-    match version {
-        Ok(Some(version)) => Check::new(name, Status::Ok, format!("ABI {version}"), note),
-        Ok(None) => Check::new(name, Status::Missing, "not available", note),
-        Err(error) => Check::unknown(name, &error, note),
-    }
 }
 
 /// @brief Describes whether memory can be limited with a control group.

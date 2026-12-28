@@ -104,7 +104,8 @@ fn the_summary_says_what_was_kept_and_what_it_took() {
     assert_eq!(lines[2], "verdict    crashed with SIGABRT (signal 6)");
     assert!(lines[3].starts_with("ran        3 executions of the input and "));
     assert_eq!(lines[4], "stopped    at a fixed point");
-    assert_eq!(lines.len(), 8);
+    assert!(lines[7].starts_with("sandbox    "), "{text}");
+    assert_eq!(lines.len(), 9);
 }
 
 #[test]
@@ -204,8 +205,10 @@ fn a_hang_stops_at_its_own_budget() {
 fn an_input_that_cannot_be_judged_is_refused() {
     let reduction = Reduction::new("tmin-refused", b"u");
     let state = vacant("tmin-refused-state");
+    fs::create_dir(&state).unwrap();
     let mut command = reduction.tmin("--env");
-    command.arg(format!("STATE={}", state.display()));
+    command.arg(format!("STATE={}/file", state.display()));
+    command.arg("--sandbox-write").arg(&state);
     command.arg("--").arg(program("hostile-triage"));
     let line = complaint(&finish(start(&mut command)), 2);
     assert!(

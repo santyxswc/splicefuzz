@@ -50,8 +50,8 @@
 //! ```
 //!
 //! The target is hostile (ADR 0009). It runs in a sandbox if the options name a
-//! launcher and the system allows namespaces ([`sandbox`]), and can still write in every
-//! file that this process can write and that is not hidden. Run what you do not trust in
+//! launcher, with the layers that the system allows ([`sandbox`]), and can still read every
+//! file that this process can read and that is not hidden. Run what you do not trust in
 //! a disposable machine.
 //!
 //! The results can be serialized. In that form everything that the target or
@@ -124,8 +124,8 @@ pub use splicefuzz_engine::{
     Schedule, StopReason, StopSignal, Summary, TminEnd, Trimmed,
 };
 pub use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ExecError, GreetingError, Layer, MemoryLimit, ResourceLimits,
-    Runtimes, SessionError, TargetGuards,
+    CoreDumps, CoverageMode, Denial, ExecError, GreetingError, Hiding, Landlock, Layer,
+    MemoryLimit, ResourceLimits, Runtimes, SessionError, TargetGuards,
 };
 pub use splicefuzz_mutators::{Havoc, HavocConfig, splice, walk};
 pub use splicefuzz_os::file::ReadError;

@@ -79,9 +79,9 @@ pub enum Error {
     /// allow one. Nothing was run.
     #[error("the target was not run, because `--sandbox require` asks for every layer: {0}")]
     NoSandbox(String),
-    /// @brief A path cannot be hidden from the target or shown to it.
+    /// @brief A path cannot be hidden from the target, shown to it, or written by it.
     #[error(
-        "cannot hide or show {} in the sandbox",
+        "cannot hide, show or make writable {} in the sandbox",
         Escaped::truncated(path.as_os_str().as_bytes(), SHOWN)
     )]
     SandboxPath {
@@ -89,6 +89,19 @@ pub enum Error {
         path: PathBuf,
         /// @brief The reason.
         source: io::Error,
+    },
+    /// @brief The target would write in the result, or in the directory of the result.
+    /// Nothing was run.
+    #[error(
+        "`--sandbox-write` cannot be {}: the target could write in {}, which this command uses",
+        Escaped::truncated(path.as_os_str().as_bytes(), SHOWN),
+        Escaped::truncated(output.as_os_str().as_bytes(), SHOWN)
+    )]
+    WritableOutput {
+        /// @brief What was to be writable.
+        path: PathBuf,
+        /// @brief What it is, contains, or is in.
+        output: PathBuf,
     },
     /// @brief The target has coverage, and does not stay alive to take inputs. No
     /// input was run.
@@ -371,6 +384,7 @@ impl Error {
             Self::Input { .. }
             | Self::Placeholder(_)
             | Self::SandboxPath { .. }
+            | Self::WritableOutput { .. }
             | Self::NotSaved(_)
             | Self::Seeds(_)
             | Self::NoSeeds { .. }
@@ -513,8 +527,14 @@ mod tests {
         assert_eq!(path.class(), ErrorClass::Rejected);
         assert_eq!(
             path.to_string(),
-            r"cannot hide or show /a\x1b in the sandbox"
+            r"cannot hide, show or make writable /a\x1b in the sandbox"
         );
+        let output = Error::WritableOutput {
+            path: "/a\x1b".into(),
+            output: "/a\x1b/out".into(),
+        };
+        assert_eq!(output.class(), ErrorClass::Rejected);
+        assert!(output.to_string().contains(r"write in /a\x1b/out"));
         let hidden = Error::from(ExecError::Hidden {
             program: "/a".into(),
             missing: Missing::Library,

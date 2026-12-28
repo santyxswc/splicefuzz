@@ -30,7 +30,7 @@ use rustix::thread::{CapabilitySet, CapabilitySets, UnshareFlags};
 
 use super::link::{Ending, Link, Message, SWEEP};
 use super::order::Order;
-use super::{Confinement, ENTRY, Layer, Layers, Trouble, failed, mounts, trial};
+use super::{Confinement, ENTRY, Layer, Layers, Trouble, failed, landlock, mounts, trial};
 use crate::spawn::{self, Launch};
 
 /// @brief Exit code after an error that the fuzzer was told about, or that has nobody
@@ -208,6 +208,8 @@ fn start(order: OwnedFd, link: &Link) -> Result<Ending, Stop> {
     let program = if layers.has(Layer::Mount) {
         mounts::separate()?;
         mounts::arrange(&order)?
+    } else if layers.has(Layer::Landlock) {
+        mounts::stay(&order)?
     } else {
         order.program.clone()
     };
@@ -221,7 +223,7 @@ fn start(order: OwnedFd, link: &Link) -> Result<Ending, Stop> {
     } else {
         // Without a PID namespace nobody has to wait inside: this process becomes the
         // target, and the fuzzer is its parent.
-        renounce()?;
+        renounce(layers)?;
         Err(target.execute(parent, link))
     }
 }
@@ -257,6 +259,7 @@ pub(super) fn isolate(layers: Layers) -> Result<(), Trouble> {
         (Layer::Pid, UnshareFlags::NEWPID),
         (Layer::Network, UnshareFlags::NEWNET),
         (Layer::Mount, UnshareFlags::NEWNS),
+        (Layer::Ipc, UnshareFlags::NEWIPC),
     ] {
         if layers.has(layer) {
             flags |= flag;
@@ -299,10 +302,17 @@ fn end_with(parent: Option<Pid>) -> Result<(), Trouble> {
 
 /// @brief Gives up every capability, also for what is executed later.
 ///
+/// Outside of a user namespace of its own, a normal user has none, and may not change
+/// the set that limits them. It does not matter: this process cannot gain privileges,
+/// so what it executes gets none that it does not have. Root gives up its own there, as
+/// in a namespace. It is still the owner of its files.
+///
+/// @param layers The layers in place.
+///
 /// @return Nothing.
 ///
 /// @retval `Err(_)` The kernel refuses.
-fn renounce() -> Result<(), Trouble> {
+fn renounce(layers: Layers) -> Result<(), Trouble> {
     // What a program of root gets when it is executed is limited by this set.
     for number in 0..u64::BITS {
         let capability = CapabilitySet::from_bits_retain(1 << number);
@@ -310,6 +320,7 @@ fn renounce() -> Result<(), Trouble> {
             Ok(()) => {}
             // The first number that is no capability.
             Err(Errno::INVAL) if number > 0 => break,
+            Err(Errno::PERM) if !layers.has(Layer::User) => break,
             Err(error) => return Err(failed(Confinement::Capabilities)(error)),
         }
     }
@@ -427,8 +438,9 @@ fn supervise(target: Target<'_>, link: &Link) -> Result<Ending, Stop> {
         };
         process::exit(code);
     };
+    let layers = target.order.sandbox.layers;
     drop((target, writer));
-    renounce()?;
+    renounce(layers)?;
     be_quiet()?;
     // When process 1 has ended, the kernel has ended every other one.
     wait_for(first).map_err(|_| Stop::Silent)?;
@@ -474,7 +486,7 @@ fn first_process(target: Target<'_>, link: &Link, above: &OwnedFd) -> Result<End
     }
     // The target gets no terminal that it could type into.
     rustix::process::setsid().map_err(failed(Confinement::Closed))?;
-    renounce()?;
+    renounce(target.order.sandbox.layers)?;
     let ends = Ends::watch().map_err(failed(Confinement::Wait))?;
     let (mut executed, waiting) = io::pipe().map_err(failed(Confinement::Fork))?;
     let Some(child) = fork()? else {
@@ -490,8 +502,12 @@ fn first_process(target: Target<'_>, link: &Link, above: &OwnedFd) -> Result<End
         let _ = (&waiting).write_all(&[1]);
         process::exit(FAILED);
     };
+    let landlock = target.order.sandbox.landlock;
     drop((target, waiting));
     be_quiet()?;
+    if let Some(landlock) = landlock {
+        landlock::withdraw(landlock)?;
+    }
     if executed.read(&mut [0]).map_err(failed(Confinement::Wait))? != 0 {
         return Err(Stop::Silent);
     }
@@ -765,9 +781,15 @@ impl Target<'_> {
             core_dumps: order.core_dumps,
             limits: order.limits,
         };
+        // The files are the ones that the target will find, and the limits, which can be
+        // too low for this, are not in place yet.
+        let rules = match landlock::prepare(order, &self.inherit) {
+            Ok(rules) => rules,
+            Err(error) => return error.into(),
+        };
         // Executing the program would lose them.
         write_counters();
-        let error = spawn::become_target(&launch, self.program, &self.inherit, parent);
+        let error = spawn::become_target(&launch, self.program, &self.inherit, rules, parent);
         let code = error.raw_os_error().unwrap_or(libc::EIO);
         let _ = link.send(Message::Refused(code));
         Stop::Silent

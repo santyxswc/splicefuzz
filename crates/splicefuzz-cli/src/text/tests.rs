@@ -56,7 +56,10 @@ pub(super) fn no_sandbox() -> SandboxReport {
     SandboxReport {
         options: SandboxOptions::default(),
         layers: Layer::ALL.map(missing).to_vec(),
+        landlock: None,
+        hiding: None,
         hidden: Vec::new(),
+        writable: Vec::new(),
         working_directory_hidden: false,
         symbolizer_hidden: None,
     }

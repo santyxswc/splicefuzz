@@ -74,3 +74,5 @@ What was rejected:
 
 * `user_namespaces(7)`, `pid_namespaces(7)` and `mount_namespaces(7)` in the Linux manual pages.
 * What a target can still do is in the [threat model](../threat-model.md#what-the-sandbox-leaves-open).
+
+**Note after 0.7.0 (2026-12-28).** Landlock exists ([ADR 0016](0016-landlock-for-the-target.md)), and so does one more namespace, for System V objects and message queues. A target is started through the launcher whenever there is any layer, also with Landlock and no namespace.

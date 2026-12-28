@@ -96,14 +96,15 @@ jobs:
       - name: Check the C runtime
         run: ./dev.sh cargo xtask runtime
       - name: Run the tests with coverage
-        run: ./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied cargo llvm-cov nextest --workspace --locked --profile ci --no-report
+        run: ./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied SPLICEFUZZ_TEST_LANDLOCK=available cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Run the examples of the documentation
         run: ./dev.sh cargo test --workspace --locked --doc
       # In the threads of one process, where the tests share the list of
       # children. nextest gives each test a process of its own.
       - name: Run the tests that start processes in one process
         run: ./dev.sh cargo test --locked --package splicefuzz-os --package splicefuzz-e2e --package splicefuzz --package splicefuzz-cli --tests
-      # The steps above run where namespaces are denied. This one runs where
+      # The steps above run where namespaces are denied, and Landlock is not: a
+      # test that does not find it fails. This one runs where
       # they are allowed, and the same tests expect the other answer. What they
       # execute counts too: much of the launcher runs nowhere else.
       # Ubuntu takes the capabilities away from a user namespace created by a
@@ -115,7 +116,7 @@ jobs:
           sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/apparmor-userns"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests about namespaces where they are allowed
-        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo llvm-cov nextest --locked --profile ci --no-report --package splicefuzz-cli --package splicefuzz-e2e namespaces
+        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available SPLICEFUZZ_TEST_LANDLOCK=available cargo llvm-cov nextest --locked --profile ci --no-report --package splicefuzz-cli --package splicefuzz-e2e namespaces
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
       # they do is running other programs. The code in testing does not ship.

@@ -109,8 +109,10 @@ fn a_campaign_with_comparisons_is_the_same_through_every_executor() {
     ] {
         let campaign = |executor: &str| {
             let place = Place::new(&format!("cmp-executors-{program}-{executor}"), &SEED);
-            let options =
-                format!("{options} --quiet --seed 5 --budget 2000x --executor {executor}");
+            // Without the sandbox it starts thousands of processes faster.
+            let options = format!(
+                "{options} --quiet --seed 5 --budget 2000x --executor {executor} --sandbox off"
+            );
             stdout(&run(&place, &options, program), code);
             assert!(all_rebuild(&place) > 1);
             tree(&place)

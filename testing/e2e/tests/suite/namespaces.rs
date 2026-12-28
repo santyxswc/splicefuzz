@@ -49,7 +49,7 @@ fn sandbox(layers: &[Layer]) -> Sandbox {
 /// @return How it ended and what it wrote.
 ///
 /// @retval `Err(_)` It was not executed.
-fn run(target: TargetCommand, sandbox: Sandbox) -> Result<(Verdict, String), ExecError> {
+pub fn run(target: TargetCommand, sandbox: Sandbox) -> Result<(Verdict, String), ExecError> {
     let settings = Settings {
         sandbox: Some(sandbox),
         ..patient()
@@ -65,7 +65,7 @@ fn run(target: TargetCommand, sandbox: Sandbox) -> Result<(Verdict, String), Exe
 /// @param text The script.
 ///
 /// @return The target.
-fn script(text: &str) -> TargetCommand {
+pub fn script(text: &str) -> TargetCommand {
     TargetCommand {
         program: "/bin/sh".into(),
         args: ["-c", text].map(|arg| Arg::Literal(arg.into())).to_vec(),
@@ -77,7 +77,7 @@ fn script(text: &str) -> TargetCommand {
 /// @param result What came instead.
 ///
 /// @return The reason.
-fn refused(result: Result<(Verdict, String), ExecError>) -> SpawnError {
+pub fn refused(result: Result<(Verdict, String), ExecError>) -> SpawnError {
     match result {
         Err(ExecError::Start { source, .. }) => source,
         other => panic!("{other:?}"),

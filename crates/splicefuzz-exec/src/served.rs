@@ -25,7 +25,7 @@ use std::time::Duration;
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
 use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
-use splicefuzz_os::sandbox::Layer;
+use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_proto::channel::End;
 
 use crate::confirm::{Attempt, Candidate, Mortal};
@@ -148,7 +148,7 @@ impl<M> Served<M> {
     /// files that a target leaves in its temporary directories stay.
     fn renew(&mut self) {
         let sandbox = self.settings.sandbox.as_ref();
-        let own = sandbox.is_some_and(|sandbox| sandbox.layers().has(Layer::Pid));
+        let own = sandbox.is_some_and(Sandbox::is_renewable);
         let due = self
             .settings
             .restart

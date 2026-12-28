@@ -58,9 +58,9 @@ splicefuzz tmin <INPUT> -o <MINIMAL> [--keep signature|edges] [--budget 10000]
 splicefuzz doctor [--format text|json]
 ```
 
-`[SANDBOX]` stands for the options of [the sandbox](#sandbox): `[--sandbox auto|require|off] [--sandbox-hide PATH]... [--sandbox-show PATH]... [--sandbox-tmp-size 64MiB] [--process-limit 256]`.
+`[SANDBOX]` stands for the options of [the sandbox](#sandbox): `[--sandbox auto|require|off] [--sandbox-hide PATH]... [--sandbox-show PATH]... [--sandbox-write PATH]... [--sandbox-tmp-size 64MiB] [--process-limit 256]`.
 
-**The target runs in [a sandbox](#sandbox) where the system allows it.** It also gets a deadline, a clean environment and [limits on what it uses](#limits). It can still write wherever you can and nothing is hidden, and where the sandbox cannot be made it can do what you can. Run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
+**The target runs in [a sandbox](#sandbox) where the system allows it.** It also gets a deadline, a clean environment and [limits on what it uses](#limits). Where namespaces are denied it has less of the sandbox, and with `--sandbox off` it can do what you can. Run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
 
 ## Exit codes
 
@@ -68,7 +68,7 @@ splicefuzz doctor [--format text|json]
 | --- | --- |
 | 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones. For `triage`, no input made the target fail again. For `tmin`, the result was written |
 | 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete. For `triage`, there is at least one group |
-| 2 | The arguments, the input, the seeds, the output directory or a path of `--sandbox-hide` or `--sandbox-show` were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
+| 2 | The arguments, the input, the seeds, the output directory or a path of `--sandbox-hide`, `--sandbox-show` or `--sandbox-write` were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
 | 3 | The target is missing or cannot be executed. Also that it needs something that [the sandbox](#sandbox) hides, or that `--sandbox require` finds a layer missing. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
 | 5 | For `repro` and `showmap`: the target went over [a limit](#limits) of splicefuzz. It did not fail, and it did not end by itself. The other commands count or list such an input, and it does not change their code |
@@ -85,44 +85,84 @@ An error is one line on the standard error that starts with `splicefuzz: `, in b
 
 ## Sandbox
 
-Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` and `tmin`) puts it in namespaces of its own, if the system allows them to a normal user:
+Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` and `tmin`) puts it in namespaces of its own and denies it files with [Landlock](https://docs.kernel.org/userspace-api/landlock.html), as far as the system allows that to a normal user. All of it came after v0.7.0:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--sandbox MODE` | `auto` | `auto` uses the layers that work here. `require` refuses to run the target if one is missing. `off` uses none |
 | `--sandbox-hide PATH` | | Hides one more file or directory. Can be repeated |
 | `--sandbox-show PATH` | | Shows a file or a directory that is hidden, read-only. Can be repeated. It must have no other mount in it |
-| `--sandbox-tmp-size SIZE` | `64MiB` | How much fits in the temporary directories together. They can have one file for each 1024 bytes of it, and never fewer than 1024 |
+| `--sandbox-write PATH` | | Lets the target write in a file or a directory, and puts it back if it is hidden. Can be repeated. It cannot be `/`, nor the output of the command, something in it or a directory above it, nor have something in it that is hidden |
+| `--sandbox-tmp-size SIZE` | `64MiB` | How much fits in the temporary directories together, with the layer `mount`. They can have one file for each 1024 bytes of it, and never fewer than 1024 |
 | `--process-limit N` | `256` | How many processes and threads the target can have at the same time, or `none`. Without the sandbox there is no such limit, because the kernel would count every process of yours |
 | `--sandbox-restart N` | `50000` | Only in `fuzz`: after how many inputs a target that stays alive is started again in a new sandbox, or `none` |
 
-There are six layers, and the output names the ones that are in place:
+There are eight layers, and the output names the ones that are in place:
 
 | Layer | What the target gets |
 | --- | --- |
-| `user` | Your own user number, and no privilege. All the others need it |
+| `user` | Your own user number, and no privilege. All the others but `landlock` need it |
 | `pid` | It sees no process but its own, and **nothing that it starts outlives it** |
 | `network` | No network. Not even the machine itself can be reached |
-| `mount` | **Hidden, as empty directories:** your home, `/root`, `/run`, `/mnt`, `/media`, the output directory of the command and what `--sandbox-hide` names. **New and empty:** `/tmp`, `/var/tmp` and `/dev/shm`, with a maximum size. `TMPDIR` is the first of them, unless `--env` says something else |
+| `mount` | **Hidden, as empty directories:** your home, `/root`, `/run`, `/mnt`, `/media`, `/dev/mqueue`, the output directory of the command and what `--sandbox-hide` names. **New and empty:** `/tmp`, `/var/tmp` and `/dev/shm`, with a maximum size. `TMPDIR` is the first of them, unless `--env` says something else |
 | `proc` | A `/proc` with its own processes |
 | `process_limit` | At most `--process-limit` processes and threads |
+| `ipc` | It finds none of the System V objects and message queues of the machine |
+| `landlock` | **It writes nowhere but in its temporary directories, in five devices and in what `--sandbox-write` names.** What else it is denied depends on [the kernel](#what-landlock-denies). Where the layer `mount` is missing, it [hides files too](#without-namespaces) |
 
 **The program is always there**, also if it is in a hidden directory. What it needs from there is not: a library, a configuration, a file among its arguments. The file that takes the place of `@@` needs nothing.
 
-**It is not a boundary for everything.** The target can still read every file that is not hidden and that you can read, and **write in every one that you can write**. Its memory is only limited by [`--memory-limit`](#memory), for each process. [The threat model](threat-model.md#what-the-sandbox-leaves-open) has the list.
+**It is not a boundary for everything.** The target can still read every file that is not hidden and that you can read. Its memory is only limited by [`--memory-limit`](#memory), for each process. [The threat model](threat-model.md#what-the-sandbox-leaves-open) has the list.
+
+### What Landlock denies
+
+Each version of its interface, the ABI, can deny more than the one before. splicefuzz asks the kernel and uses all of this that it has. **The output names what was denied in that run, and nothing else.** If the kernel is older than the last row that splicefuzz uses, the output also names what was left open, after `too old to deny`: with ABI 8 that is `unix_sockets, udp`.
+
+| ABI | Linux | What splicefuzz denies since then | Name in the output |
+| --- | --- | --- | --- |
+| 1 | 5.13 | Writing, creating and removing files, directories, links, sockets, fifos and devices | |
+| 2 | 5.19 | Linking and renaming from one directory to another, which ABI 1 denies always | |
+| 3 | 6.2 | Truncating a file. **This is the oldest one that is used**: before it, a target could empty every file that you can write | `writes` |
+| 4 | 6.7 | Taking a TCP port and connecting to one | `tcp` |
+| 5 | 6.10 | Commands (`ioctl`) for a device that the target opens itself | `device_ioctl` |
+| 6 | 6.12 | Abstract Unix sockets of other processes, and signals to them | `abstract_sockets`, `signals` |
+| 7, 8 | 6.15, 7.0 | Nothing. They are about the log and about programs with threads | |
+| 9 | 7.1 | Connecting to a Unix socket with a path that another process created | `unix_sockets` |
+| 10 | 7.2 | Taking a UDP port and sending to one | `udp` |
+
+ABI 11 and 12 add nothing that splicefuzz uses. `--sandbox require` needs the layer, and not the newest ABI.
+
+**What the target can write:**
+
+- `/tmp`, `/var/tmp` and `/dev/shm`, which are its own, or [one directory](#without-namespaces) without the layer `mount`.
+- The devices `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and `/dev/urandom`.
+- What `--sandbox-write` names. If the program itself is in there, the target can change it for the next run.
+- What it was given open: the standard streams and what it shares with splicefuzz. A file that it opens again through `/proc/self/fd` is checked as any other.
+
+It cannot write in `/proc`, so a program cannot give a name to another of its threads (`pthread_setname_np` works for the thread that calls it). It cannot write in `/dev/tty`. With ABI 5 `isatty` on a device that it opened fails with `EACCES` and not with `ENOTTY`, and the answer is still no. The sanitizers need nothing more than this.
+
+### Without namespaces
+
+Most containers deny them. Landlock then does what it can of the work of the others:
+
+- **What is hidden cannot be read, listed or executed**, and neither can the `/tmp`, `/var/tmp` and `/dev/shm` of the machine. The target can find out that something is there, with its size and its dates, if it knows the name.
+- Landlock can only allow. So everything next to what is hidden is allowed one by one, when the target starts. **A file that appears there later cannot be read**, and the directories above what is hidden cannot be listed: `ls /` fails. If one of them has more than 4096 entries, the target does not start, and the error names it. Choose another output directory then, or `--sandbox off`.
+- **It gets one temporary directory of its own**, and `TMPDIR` names it. It is in the one of the system, with a random name and for your user only, and it is removed when the target has ended. **Nothing limits its size.** A program that writes in `/tmp` by its name gets an error, and so do `shm_open` and `sem_open`: give it `--sandbox-write PATH`, or `--sandbox off`. If splicefuzz is killed, the directory stays, with a name that starts with `splicefuzz-target-`.
+- The network, the signals and the sockets are denied as far as the table above says.
+- Nothing hides the other processes, and nothing limits how many the target has. What it leaves is looked for and ended, as in v0.7.0.
 
 ### What the output says
 
 A line `sandbox` in the text of every command, and in `fuzz` also one on the standard error before the campaign starts:
 
 ```text
-sandbox    user, pid, network, mount, proc, process_limit; no process outlives it
+sandbox    user, pid, network, mount, proc, process_limit, ipc, landlock; no process outlives it; denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by mounts
 ```
 
-Where the system denies them, as in the default container of Docker, the target runs as in v0.7.0, and the line says why:
+Where the system denies the namespaces, as in the default container of Docker, Landlock is what is left, and the line says why:
 
 ```text
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 ```
 
 The JSON of every command except `triage` has it in the object `sandbox`. The state of a layer is `in_place`, `missing`, with a reason, or `off`. This one is of the container of `./dev.sh userns`, where the home is `/tmp`. **The examples of JSON in the rest of this document leave this object out.**
@@ -160,19 +200,47 @@ The JSON of every command except `triage` has it in the object `sandbox`. The st
       "name": "process_limit",
       "state": "in_place",
       "reason": null
+    },
+    {
+      "name": "ipc",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "landlock",
+      "state": "in_place",
+      "reason": null
     }
   ],
+  "landlock": {
+    "abi": 11,
+    "denied": [
+      "writes",
+      "tcp",
+      "device_ioctl",
+      "abstract_sockets",
+      "signals",
+      "unix_sockets",
+      "udp"
+    ],
+    "not_denied": []
+  },
+  "hidden_by": "mounts",
   "hidden": [
     "/tmp",
     "/root",
     "/run",
     "/mnt",
-    "/media"
+    "/media",
+    "/dev/mqueue"
   ],
+  "writable": [],
   "tmp_size": 67108864,
   "process_limit": 256
 }
 ```
+
+`landlock` is `null` if the layer is not in place. Its `not_denied` has the names that a newer kernel would deny and this one left open. `hidden_by` is `mounts`, `landlock` or `null`, and `writable` has the paths of `--sandbox-write`. `tmp_size` is `null` without the layer `mount`.
 
 `splicefuzz/parameters`, in the output directory of a campaign, has it too, and `triage` puts the options of the sandbox in the command of each package.
 
@@ -181,11 +249,12 @@ The JSON of every command except `triage` has it in the object `sandbox`. The st
 - **It cannot find a library, or the interpreter of a script.** The first run ends with an error, with the code 3, that lists what is hidden. Show it with `--sandbox-show`.
 
 ```text
-splicefuzz: /work/target/app/reader cannot start in the sandbox: a shared library was not found. These are hidden: /tmp, /root, /run, /mnt, /media, /work/target/app, /var/tmp, /dev/shm. Show what it needs with `--sandbox-show PATH`, or run it with `--sandbox off`
+splicefuzz: /work/target/app/reader cannot start in the sandbox: a shared library was not found. These are hidden: /tmp, /root, /run, /mnt, /media, /dev/mqueue, /work/target/app, /var/tmp, /dev/shm. Show what it needs with `--sandbox-show PATH`, or run it with `--sandbox off`
 ```
 
 - **It completes at once with an error of its own**, because a file that it needs is hidden. splicefuzz cannot tell that from any other exit code. Look at what it writes with `repro`.
-- **Its arguments have relative paths and you are in your home.** The working directory is hidden then, and the target starts in the empty `/tmp`. A warning says so. Give absolute paths, and show them.
+- **Its arguments have relative paths and you are in your home.** The working directory is hidden then, and the target starts in its empty temporary directory. A warning says so. Give absolute paths, and show them.
+- **It has to write somewhere**, and gets the error `Permission denied`. `--sandbox-write` is for that. Do not give it a directory with something that you want to keep.
 - **It needs the network or a service.** There is no way to give it only that. Use `--sandbox off`.
 - **A sanitizer gives no names**, because its symbolizer is in your home. A warning says which path to show.
 
@@ -193,22 +262,23 @@ If a step fails that worked at the start, the run stops with an error. The targe
 
 ### What it costs
 
-Each start of the target needs some milliseconds more, and `elapsed` in the output of `repro` has them. A campaign with `--executor forkexec` pays it for every input, and the other two only when the target starts again. [`docs/performance.md`](performance.md#what-the-sandbox-costs) has the numbers.
+Each start of the target needs some milliseconds more, and `elapsed` in the output of `repro` has them. A campaign with `--executor forkexec` pays it for every input, and the other two only when the target starts again. Where namespaces are denied, it also grows with the number of files next to the output directory and next to everything else that is hidden. [`docs/performance.md`](performance.md#what-the-sandbox-costs) has the numbers.
 
 `--sandbox-restart` is about what a target leaves in its temporary directories. The processes of an input are ended before the next one in any case, but a file in `/tmp` stays for the inputs after it, until there is no room.
 
 ### Where it works
 
-| Place | `user`, `pid`, `network`, `mount` | `proc`, `process_limit` |
+| Place | `user`, `pid`, `network`, `mount`, `proc`, `process_limit` | `landlock` |
 | --- | --- | --- |
-| The development container, `./dev.sh`, with the default seccomp profile of Docker | denied | denied, because they need the others |
-| The same with `./dev.sh userns` | work | work |
-| A hosted runner of GitHub (Ubuntu, Linux 7.0.0-1020-azure), in the container of `./dev.sh userns` | denied as the runner comes: `cannot map the user: Permission denied` | denied, because they need the others |
-| The same after `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which is how CI runs the tests of the sandbox | work | work |
-| A hosted runner of GitHub, outside of a container | could be created with v0.7.0 | not known yet |
-| The development machine (Linux 7.3.9, Arch Linux) | could be created with v0.7.0 | not known yet |
+| The development container, `./dev.sh`, with the default seccomp profile of Docker | denied: `cannot create the namespaces: Operation not permitted` | works, ABI 11 |
+| The same with `./dev.sh userns` | work | works, ABI 11 |
+| A hosted runner of GitHub (Ubuntu, Linux 7.0.0-1018-aws), outside of a container | denied as it comes: `cannot map the user: Permission denied` | ABI 8 |
+| The same runner, in the plain container | denied: `cannot create the namespaces: Operation not permitted` | ABI 8 |
+| The same runner, in the container of `./dev.sh userns` | denied as it comes: `cannot map the user: Permission denied` | ABI 8 |
+| The last two places that say "as it comes", after `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which is how CI runs the tests of the sandbox | work | ABI 8 |
+| The development machine (Linux 7.3.9, Arch Linux), outside of a container | not known yet | not known yet |
 
-"Could be created" is what `doctor` of v0.7.0 found: it did not write the maps or mount anything. Since then it does, and CI keeps its answer in the artifact `doctor` of each run.
+`ipc` needs the same as the ones before it, and has been tried in the two containers of the development machine only. On the runner, `doctor` found the ABI before splicefuzz used Landlock. CI keeps the answer of each run in the artifact `doctor`. **On a hosted runner, as it comes, Landlock is the only layer.**
 
 **Ubuntu** lets a program without an AppArmor profile of its own create a user namespace and then gives it no capability there, so nothing can be done in it. `doctor` and the line `sandbox` then say `cannot map the user: Permission denied`. The setting `kernel.apparmor_restrict_unprivileged_userns=0` turns that off for the whole machine, which is a decision about the machine and not about splicefuzz.
 
@@ -270,7 +340,7 @@ elapsed    1.7 ms
 input      target/w (1 byte)
 target     /work/target/resources
 limits     2MiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -287,7 +357,7 @@ elapsed    21.4 ms
 input      target/m (1 byte)
 target     /work/target/resources-asan
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     AddressSanitizer: allocation-size-too-big
 stack
   #0   malloc /work/target/resources-asan+0xde518
@@ -585,7 +655,7 @@ The program is [`testing/programs/planted-overflow.c`](../testing/programs/plant
 The standard error:
 
 ```text
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 started    --seed 7, 1 seed in the queue, forkexec executor
 progress   1000 executions in 4.5 s (219 per second), 4 findings saved, 176 more not saved
 progress   2000 executions in 9.2 s (216 per second), 4 findings saved, 364 more not saved
@@ -602,7 +672,7 @@ findings   4 findings saved, 364 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 364 over the limit
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
@@ -794,7 +864,7 @@ reached    8 positions with 35 buckets, the same as the whole corpus
 findings   0 files: 0 crashed and 0 timed out
 ran        54 executions
 target     /work/target/echo-records
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 output     target/reduced
 ```
 
@@ -911,7 +981,7 @@ It runs a target once on an input, and lists the edges that the input reached, o
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 reached    2 of 8 edges
 position  count  place
        1      1  /work/target/roadblock/magic-bytes+0x1250 main /work/targets/roadblocks/magic-bytes.c:44
@@ -1000,7 +1070,7 @@ The same run with `--format json`, with only the last position:
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 compared   4 at 4 places, and 0 again
 dropped    0
 kind        size  operands, place
@@ -1153,7 +1223,7 @@ elapsed    22.2 ms
 input      LICENSE (11358 bytes)
 target     /work/target/heap-overflow
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     AddressSanitizer: heap-buffer-overflow
 access     write of 1 byte at 0x7b3b421e0020
 stack
@@ -1338,7 +1408,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     target/triage
 ```
 
@@ -1352,7 +1422,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/guided
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 ```
 
 Without `llvm-symbolizer` in `PATH`, or with `--no-symbolize`, a frame is a module and an offset. There is a warning, because another build has other offsets and with them other signatures:
@@ -1366,7 +1436,7 @@ names      none: symbolization was turned off
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 ```
 
 The text shows at most 50 groups, and 10 inputs of each kind that has no group. The other forms have them all.
@@ -1436,7 +1506,7 @@ ran        3 executions of the input and 16 smaller or simpler ones: 6 did the s
 stopped    at a fixed point
 input      target/persistent/crashes/id:000001,sig:06
 target     /work/target/echo-records
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 output     target/small
 ```
 
@@ -1506,9 +1576,9 @@ output     target/small
 
 It looks at the kernel, the limits and the tools, and says what splicefuzz does about each one in this version. It changes nothing. The only program it runs is `clang`, with a deadline, to ask for its version, its libraries and whether it has the instrumentation.
 
-The status is `ok`; `warning`, if there is a limitation; `missing`; or `unknown`, if it could not be found out. The lines of the namespaces come from a trial: a process that is thrown away writes the maps, mounts and takes the limit, as [the sandbox](#sandbox) does. Landlock and the memory cgroup are reported and **not used yet**.
+The status is `ok`; `warning`, if there is a limitation; `missing`; or `unknown`, if it could not be found out. The lines of the namespaces and of Landlock come from a trial: a process that is thrown away writes the maps, mounts and takes the limit, as [the sandbox](#sandbox) does, and another one denies itself every write and tries one. The memory cgroup is reported and **not used yet**.
 
-This is the output in the development container (`./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor`), which denies namespaces. With `./dev.sh userns` in place of `./dev.sh` the six lines of the sandbox are `ok`, with the value `works`.
+This is the output in the development container (`./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor`), which denies namespaces. With `./dev.sh userns` in place of `./dev.sh` the seven lines that are missing here are `ok`, with the value `works`.
 
 ```text
 ok       kernel: 7.3.9-arch1-1
@@ -1530,7 +1600,7 @@ ok       file_size_limit: 1GiB
 ok       memory_limit: 2GiB
          It is the address space of a target. One with AddressSanitizer, or another sanitizer that needs much, has this limit for each allocation and none for all of them together. `--memory-limit` changes it.
 missing  namespace_user: cannot create the namespaces: Operation not permitted (os error 1)
-         A target has no capability in it, and all the others need it. It is used if it is there, unless `--sandbox off` is given.
+         A target has no capability in it, and every other layer but `landlock` needs it. It is used if it is there, unless `--sandbox off` is given.
 missing  namespace_user_pid: cannot create the namespaces: Operation not permitted (os error 1)
          A target reaches only its own processes, and all of them end with it. It is used if it is there, unless `--sandbox off` is given.
 missing  namespace_user_net: cannot create the namespaces: Operation not permitted (os error 1)
@@ -1541,8 +1611,10 @@ missing  namespace_proc: cannot create the namespaces: Operation not permitted (
          A target sees only its own processes in /proc. It is used if it is there, unless `--sandbox off` is given.
 missing  process_limit: cannot create the namespaces: Operation not permitted (os error 1)
          A target has a limit on the number of its processes, which counts no other. It is used if it is there, unless `--sandbox off` is given.
-ok       landlock: ABI 11
-         It would limit which files a target can open. This version only reports it, and does not use it.
+missing  namespace_user_ipc: cannot create the namespaces: Operation not permitted (os error 1)
+         A target does not find the System V objects and message queues of the host. It is used if it is there, unless `--sandbox off` is given.
+ok       landlock: works, ABI 11: denies writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
+         A target writes only in its temporary directories and in what `--sandbox-write` names, and where nothing can be mounted it hides files too. It is used if it is there, unless `--sandbox off` is given.
 missing  memory_cgroup: not delegated to this process
          It would limit the memory of a target. This version only reports it, and does not use it.
 ok       clang: Debian clang version 23.1.9 (++20261222104032+e3402e4cd501-1~exp1~20261222104045.109) in /usr/lib/llvm-23/bin/clang

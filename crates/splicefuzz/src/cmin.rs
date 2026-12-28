@@ -111,6 +111,7 @@ impl CminOptions {
     ///
     /// @retval `Err(_)` The arguments are not valid, or the target cannot be used.
     fn executor(&self) -> Result<(Watched, PathBuf, Confined), Error> {
+        self.sandbox.keep_from([&self.output])?;
         let command = TargetCommand {
             args: target::arguments(&self.args)?,
             program: target::resolve(&self.target)?,
@@ -326,8 +327,8 @@ fn total(sizes: impl Iterator<Item = usize>) -> u64 {
 /// @retval `Err(Error::Reduced(_))` A file of the result was not written.
 ///
 /// @warning Without the sandbox of the options, or where the system allows none, the
-/// target can do whatever this process can. In it, it can still write in every file that
-/// this process can write and that is not hidden.
+/// target can do whatever this process can. In it, it can still read every file that
+/// this process can read and that is not hidden.
 pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
     if options.max_len > MAX_LEN {
         return Err(Error::MaxLen { maximum: MAX_LEN });

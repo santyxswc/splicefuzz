@@ -33,25 +33,26 @@ use splicefuzz_contract::marked;
 use splicefuzz_e2e::{namespaces_are_promised as promised, program};
 
 use crate::campaign::{Place, SEEDS, finish, start};
+use crate::landlock;
 use crate::roadblocks::{Kind, Roadblock};
 use crate::support::{complaint, input, parse, repro, splicefuzz, stdout, take_sandbox, vacant};
 
 /// @brief The exit code of `escape` when it got nothing.
-const NOTHING: i64 = 7;
+pub const NOTHING: i64 = 7;
 
 /// @brief What the files hold that a target must not read.
-const SECRET: &str = "the-witness-of-the-test";
+pub const SECRET: &str = "the-witness-of-the-test";
 
 /// @brief How long something may take that needs no time.
-const LONG: Duration = Duration::from_secs(60);
+pub const LONG: Duration = Duration::from_secs(60);
 
 /// @brief The layers, as the reports name them.
-const LAYERS: &str = "user, pid, network, mount, proc, process_limit";
+const LAYERS: &str = "user, pid, network, mount, proc, process_limit, ipc";
 
 /// @brief Tells whether namespaces are denied here.
 ///
 /// @return What `doctor` finds.
-fn denied() -> bool {
+pub fn denied() -> bool {
     let output = splicefuzz().args(["doctor", "--format", "json"]).output();
     let report = parse(&stdout(&output.unwrap(), 0));
     let checks = report["checks"].as_array().unwrap();
@@ -70,7 +71,7 @@ fn denied() -> bool {
 /// @param target The target and its arguments.
 ///
 /// @return The command.
-fn target(test: &str, options: &str, target: &[&str]) -> Command {
+pub fn target(test: &str, options: &str, target: &[&str]) -> Command {
     let mut command = splicefuzz();
     command.args(["repro", "--no-core", "--format", "json"]);
     if !options.contains("--timeout") {
@@ -91,7 +92,7 @@ fn target(test: &str, options: &str, target: &[&str]) -> Command {
 /// @param arguments What it tries.
 ///
 /// @return Its exit code and what it wrote.
-fn escape(test: &str, options: &str, arguments: &[&str]) -> (i64, String) {
+pub fn escape(test: &str, options: &str, arguments: &[&str]) -> (i64, String) {
     let path = program("escape");
     let arguments = [&[path.to_str().unwrap()], arguments].concat();
     told(&target(test, options, &arguments).output().unwrap())
@@ -102,7 +103,7 @@ fn escape(test: &str, options: &str, arguments: &[&str]) -> (i64, String) {
 /// @param output What `repro` did.
 ///
 /// @return The exit code of the target, and what it wrote.
-fn told(output: &Output) -> (i64, String) {
+pub fn told(output: &Output) -> (i64, String) {
     let report = parse(&stdout(output, 0));
     let text = report["diagnostics"]["text"].as_str().unwrap();
     let code = report["verdict"]["exit_code"].as_i64();
@@ -114,7 +115,7 @@ fn told(output: &Output) -> (i64, String) {
 /// @param longest How long, before the test fails.
 ///
 /// @param is_true Asks.
-fn wait_until(longest: Duration, mut is_true: impl FnMut() -> bool) {
+pub fn wait_until(longest: Duration, mut is_true: impl FnMut() -> bool) {
     let begin = Instant::now();
     while !is_true() {
         assert!(begin.elapsed() < longest, "it never happened");
@@ -603,7 +604,7 @@ fn the_mounts_of_the_host_do_not_change_in_namespaces() {
 ///
 /// @return Its files, without the lines about the sandbox, and its summary without
 /// the parts that say where it ran and for how long.
-fn campaign(name: &str, options: &str, target: &str) -> (Vec<(PathBuf, Vec<u8>)>, Value) {
+pub fn campaign(name: &str, options: &str, target: &str) -> (Vec<(PathBuf, Vec<u8>)>, Value) {
     let place = Place::new(name, &SEEDS);
     let options = format!("--deterministic --quiet --seed 2 --max-len 48 --format json {options}");
     let mut command = place.guided(&options);
@@ -627,28 +628,70 @@ fn campaign(name: &str, options: &str, target: &str) -> (Vec<(PathBuf, Vec<u8>)>
 
 #[test]
 fn a_campaign_finds_the_same_in_namespaces() {
+    if promised() {
+        landlock::finds_the_same("namespaces-same", "require");
+    }
+}
+
+#[test]
+fn a_target_changes_nothing_outside_in_namespaces() {
+    if promised() {
+        landlock::changes_nothing_outside("namespaces-changes", "require");
+    }
+}
+
+#[test]
+fn a_target_writes_where_it_is_allowed_in_namespaces() {
+    if promised() {
+        landlock::writes_where_it_is_allowed("namespaces-writes", "require");
+    }
+}
+
+/// @brief The objects of the host that `escape` looks for. They are removed with it.
+struct Objects(Vec<String>);
+
+impl Drop for Objects {
+    /// @brief Removes them.
+    fn drop(&mut self) {
+        let _ = self.ask("remove");
+    }
+}
+
+impl Objects {
+    /// @brief Runs `escape` outside of any sandbox.
+    ///
+    /// @param what What it does with them.
+    ///
+    /// @return What it wrote.
+    fn ask(&self, what: &str) -> String {
+        let output = Command::new(program("escape"))
+            .arg(what)
+            .args(&self.0)
+            .output();
+        String::from_utf8(output.unwrap().stderr).unwrap()
+    }
+}
+
+#[test]
+fn the_ipc_objects_of_the_host_are_not_found_in_namespaces() {
     if !promised() {
         return;
     }
-    for (executor, budget) in [
-        ("forkexec", 600),
-        ("forkserver", 1500),
-        ("persistent", 4000),
-    ] {
-        let run = |mode: &str| {
-            let name = format!("namespaces-same-{executor}-{mode}");
-            let options = format!("--executor {executor} --budget {budget}x --sandbox {mode}");
-            campaign(&name, &options, "planted-harness")
-        };
-        let (files, summary) = run("require");
-        assert_eq!(summary["executions"], budget);
-        assert_ne!(summary["findings"].as_array().unwrap().len(), 0);
-        assert_eq!(run("off"), (files.clone(), summary.clone()), "{executor}");
-        // Nor does it matter how often the launcher is replaced.
-        if executor != "forkexec" {
-            assert_eq!(run("require --sandbox-restart 100"), (files, summary));
-        }
-    }
+    let number = 0x5f00_0000 + std::process::id();
+    let objects = Objects(vec![number.to_string(), format!("/splicefuzz-{number}")]);
+    let made = objects.ask("offer");
+    assert_eq!(made.matches(": done\n").count(), 4, "{made}");
+    let find = ["find", &objects.0[0], &objects.0[1]];
+    let (code, text) = escape("ipc", "--sandbox require", &find);
+    assert_eq!(code, NOTHING, "{text}");
+    // It is ENOENT: they are not there.
+    assert_eq!(text.matches(r": errno 2\x0a").count(), 4, "{text}");
+    let (code, text) = escape("ipc", "--sandbox off", &find);
+    assert_eq!(
+        (code, text.matches(r": done\x0a").count()),
+        (0, 4),
+        "{text}"
+    );
 }
 
 #[test]
@@ -686,8 +729,10 @@ fn every_command_says_what_the_sandbox_is_in_namespaces() {
             splicefuzz.arg(&bytes).arg("--").arg(target);
             stdout(&splicefuzz.output().unwrap(), 0)
         };
-        let line = format!("\nsandbox    {LAYERS}; no process outlives it\n");
-        assert!(run("text").contains(&line), "{}", run("text"));
+        let line = format!("\nsandbox    {LAYERS}, landlock; no process outlives it; denied by ");
+        let text = run("text");
+        assert!(text.contains(&line), "{text}");
+        assert!(text.contains("; files hidden by mounts\n"), "{text}");
         let mut report = parse(&run("json"));
         assert_eq!(report["sandbox"]["mode"], "require");
         report["sandbox"]["mode"] = "auto".into();
@@ -787,10 +832,16 @@ fn a_place_without_namespaces_is_told_and_can_be_refused() {
     };
     let text = stdout(&run(&[]), 0);
     assert!(text.starts_with("verdict    completed with exit code 7\n"));
-    let line = format!("\nsandbox    none: {reason}\n");
+    // Landlock needs no namespace.
+    let line = if splicefuzz_e2e::landlock().is_some() {
+        let missing = format!("landlock; no {LAYERS}: {reason}; denied by Landlock (ABI ");
+        format!("\nsandbox    {missing}")
+    } else {
+        "\nsandbox    none: ".to_owned()
+    };
     assert_eq!(text.matches(&line).count(), 1, "{text}");
     let mut report = parse(&stdout(&run(&["--format", "json"]), 0));
-    for layer in report["sandbox"]["layers"].as_array().unwrap() {
+    for layer in &report["sandbox"]["layers"].as_array().unwrap()[..7] {
         assert_eq!(layer["reason"], reason);
     }
     assert!(!take_sandbox(&mut report));

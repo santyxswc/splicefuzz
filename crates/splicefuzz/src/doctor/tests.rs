@@ -43,7 +43,6 @@ fn a_fact_that_cannot_be_found_out_is_unknown_with_its_reason() {
         cpus(refused()),
         cpu_governor(refused()),
         core_pattern(refused(), false),
-        landlock(refused()),
         memory_cgroup(refused()),
     ] {
         assert_eq!(check.status, Status::Unknown, "{}", check.name);
@@ -124,15 +123,11 @@ fn a_layer_that_nobody_tried_is_unknown() {
 #[test]
 fn a_part_that_this_version_lacks_is_never_said_to_be_in_use() {
     let checks = [
-        landlock(Ok(Some(7))),
-        landlock(Ok(None)),
         memory_cgroup(Ok(MemoryControl::Delegated)),
         memory_cgroup(Ok(MemoryControl::NotDelegated)),
         memory_cgroup(Ok(MemoryControl::NoCgroup2)),
     ];
     let expected = [
-        (Status::Ok, "ABI 7"),
-        (Status::Missing, "not available"),
         (Status::Ok, "delegated to this process"),
         (Status::Missing, "not delegated to this process"),
         (Status::Missing, "no control groups of version 2"),
@@ -200,6 +195,7 @@ fn every_fact_has_its_own_name() {
             "namespace_user_mount",
             "namespace_proc",
             "process_limit",
+            "namespace_user_ipc",
             "landlock",
             "memory_cgroup",
             "clang",

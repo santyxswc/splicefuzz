@@ -37,7 +37,9 @@ use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, WaitIdStatus};
 use splicefuzz_core::Signal;
 
 use crate::memfd::SealedInput;
-use crate::sandbox::{self, Confinement, Layer, Link, Message, Order, Sandbox, Trouble};
+use crate::sandbox::landlock::Rules;
+use crate::sandbox::scratch::{Abandoned, Scratch};
+use crate::sandbox::{self, Confinement, Hiding, Layer, Link, Message, Order, Sandbox, Trouble};
 
 mod child;
 mod orphans;
@@ -197,15 +199,35 @@ impl fmt::Display for SpawnError {
             Self::Execute(_) => f.write_str("the program could not be executed"),
             Self::Confine { step, path, .. } => {
                 write!(f, "the sandbox could not be prepared: cannot {step}")?;
-                match path {
-                    Some(path) => {
-                        let path = path.as_os_str().as_bytes();
-                        write!(f, " ({})", splicefuzz_core::Escaped::truncated(path, 4096))
-                    }
-                    None => Ok(()),
+                if let Some(path) = path {
+                    let path = path.as_os_str().as_bytes();
+                    write!(f, " ({})", splicefuzz_core::Escaped::truncated(path, 4096))?;
                 }
+                if *step == Confinement::Crowded {
+                    f.write_str(", so only `--sandbox off` can run the target")?;
+                }
+                Ok(())
             }
             Self::Launcher(_) => f.write_str("the launcher of the sandbox does not work"),
+        }
+    }
+}
+
+impl From<Failure> for SpawnError {
+    /// @brief Names what failed in the new process.
+    ///
+    /// @param failure What it said.
+    ///
+    /// @return The error.
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Protect(protection, source) => Self::Protect { protection, source },
+            Failure::Restrict(source) => Self::Confine {
+                step: Confinement::Restrict,
+                path: None,
+                source,
+            },
+            Failure::Execute(source) => Self::Execute(source),
         }
     }
 }
@@ -382,10 +404,53 @@ impl Supervisor {
     ///
     /// @retval `Err(_)` The program was not executed.
     fn confine(sandbox: &Sandbox, launch: Launch) -> Result<Running, SpawnError> {
+        let scratch = match sandbox.hiding() {
+            Some(Hiding::Landlock) => {
+                Some(Scratch::create().map_err(|source| SpawnError::Confine {
+                    step: Confinement::Scratch,
+                    path: Some(std::env::temp_dir()),
+                    source,
+                })?)
+            }
+            Some(Hiding::Mounts) | None => None,
+        };
+        let started = Self::launch(sandbox, launch, scratch.as_ref().map(Scratch::path));
+        match (started, scratch) {
+            (Ok(mut running), scratch) => {
+                running.scratch = scratch;
+                Ok(running)
+            }
+            (Err(error), scratch) => {
+                // Nobody has written in it, and nobody may sweep after this.
+                if let Some(scratch) = scratch {
+                    scratch.remove();
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// @brief Starts the launcher and waits until it has started the target.
+    ///
+    /// @param sandbox Where the target runs.
+    ///
+    /// @param launch What to start.
+    ///
+    /// @param scratch The temporary directory of the host for it, if it gets one.
+    ///
+    /// @return As [`Supervisor::confine`].
+    ///
+    /// @retval `Err(_)` The program was not executed.
+    fn launch(
+        sandbox: &Sandbox,
+        launch: Launch,
+        scratch: Option<&Path>,
+    ) -> Result<Running, SpawnError> {
         let resolved = launch.program.canonicalize().map_err(SpawnError::Execute)?;
         let mut env = launch.env;
         let variable = "TMPDIR";
-        if let Some(directory) = sandbox.temporary().first()
+        let first = sandbox.temporary().first().map(PathBuf::as_path);
+        if let Some(directory) = scratch.or(first)
             && env.iter().all(|(name, _)| name != variable)
         {
             env.push((variable.into(), directory.into()));
@@ -400,6 +465,7 @@ impl Supervisor {
         let mut inherit = launch.inherit;
         let order = Order {
             sandbox: sandbox.clone(),
+            scratch: scratch.map(Path::to_owned),
             directory: std::env::current_dir().ok(),
             program: launch.program,
             resolved,
@@ -437,12 +503,11 @@ impl Supervisor {
             other => other,
         })?;
 
-        let refused = |code| match Failure::decode(&io::Error::from_raw_os_error(code)) {
-            Some(Failure::Protect(protection, source)) => {
-                SpawnError::Protect { protection, source }
-            }
-            Some(Failure::Execute(source)) => SpawnError::Execute(source),
-            None => SpawnError::Launcher(io::ErrorKind::InvalidData.into()),
+        let refused = |code| {
+            Failure::decode(&io::Error::from_raw_os_error(code)).map_or_else(
+                || SpawnError::Launcher(io::ErrorKind::InvalidData.into()),
+                SpawnError::from,
+            )
         };
         match link.receive(LONGEST_START).map_err(SpawnError::Launcher)? {
             Some(Message::Started(pid)) => {
@@ -496,10 +561,7 @@ impl Supervisor {
         let mut process = command
             .spawn()
             .map_err(|error| match Failure::decode(&error) {
-                Some(Failure::Protect(protection, source)) => {
-                    SpawnError::Protect { protection, source }
-                }
-                Some(Failure::Execute(source)) => SpawnError::Execute(source),
+                Some(failure) => failure.into(),
                 None => SpawnError::Process(error),
             })?;
         let pid = Pid::from_child(&process);
@@ -512,6 +574,7 @@ impl Supervisor {
                     reaped: false,
                     link: None,
                     inner: None,
+                    scratch: None,
                 })
             }
             Err(error) => {
@@ -545,7 +608,15 @@ impl Supervisor {
     /// missed, and the next sweep finds it.
     pub fn reap_orphans(&self) -> io::Result<Sweep> {
         let own = orphans::Numbers::Own;
-        orphans::sweep(&registry(), orphans::TASKS, own, orphans::MAX_ROUNDS)
+        // They are taken before the sweep. The target of one that is left meanwhile, by
+        // another thread, can have processes that this sweep did not see.
+        let left = Abandoned::take();
+        let sweep = orphans::sweep(&registry(), orphans::TASKS, own, orphans::MAX_ROUNDS)?;
+        if sweep.complete {
+            // Now nobody is left who could write in them.
+            left.remove();
+        }
+        Ok(sweep)
     }
 
     /// @brief Kills what a target that goes on running has left.
@@ -592,6 +663,9 @@ pub struct Running {
     link: Option<Link>,
     /// @brief The PID of the target in its namespace, if it has one of its own.
     inner: Option<u32>,
+    /// @brief The temporary directory of the target, if it is one of the host. It goes
+    /// with the next sweep after this.
+    scratch: Option<Scratch>,
 }
 
 impl Running {
@@ -788,6 +862,8 @@ pub(crate) fn sweep_inside(target: Pid, own_proc: bool) -> io::Result<Sweep> {
 ///
 /// @param inherit Descriptors that the program gets.
 ///
+/// @param rules What Landlock denies the program, if anything.
+///
 /// @param parent The parent of this process.
 ///
 /// @return Why it failed, as [`Failure`] writes it. If it succeeds, it does not
@@ -796,10 +872,11 @@ pub(crate) fn become_target(
     launch: &Launch,
     path: &Path,
     inherit: &[OwnedFd],
+    rules: Option<Rules>,
     parent: Pid,
 ) -> io::Error {
     match Child::new(launch, parent).and_then(|child| child.through(path)) {
-        Ok(child) => child.enter(inherit),
+        Ok(child) => child.under(rules).enter(inherit),
         Err(_) => io::Error::from_raw_os_error(libc::EINVAL),
     }
 }
