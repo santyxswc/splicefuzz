@@ -228,15 +228,7 @@ const CHUNK: usize = 1 << 16;
 /// # Ok::<(), splicefuzz_os::file::ReadError>(())
 /// ```
 pub fn search_program(path: &Path, names: &[&[u8]], maximum: u64) -> Result<Vec<bool>, ReadError> {
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let file = rustix::fs::open(path, flags, Mode::empty()).map_err(|error| match error {
-        Errno::NXIO => ReadError::NotRegular,
-        error => ReadError::System(error.into()),
-    })?;
-    let mut file = File::from(file);
-    if !file.metadata().map_err(ReadError::System)?.is_file() {
-        return Err(ReadError::NotRegular);
-    }
+    let mut file = open_regular(path)?;
     // A name can start in one read and end in the next one.
     let overlap = names.iter().map(|name| name.len()).max().unwrap_or(0);
     let mut found = vec![false; names.len()];
@@ -259,6 +251,29 @@ pub fn search_program(path: &Path, names: &[&[u8]], maximum: u64) -> Result<Vec<
         window.drain(..window.len().saturating_sub(overlap));
     }
     Ok(found)
+}
+
+/// @brief Opens a regular file for reading.
+///
+/// @param path The file. Links are followed. A FIFO is refused without waiting for a
+/// writer.
+///
+/// @return The file.
+///
+/// @retval `Err(ReadError::NotRegular)` It is something else.
+///
+/// @retval `Err(ReadError::System(_))` It cannot be opened.
+pub fn open_regular(path: &Path) -> Result<File, ReadError> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = rustix::fs::open(path, flags, Mode::empty()).map_err(|error| match error {
+        Errno::NXIO => ReadError::NotRegular,
+        error => ReadError::System(error.into()),
+    })?;
+    let file = File::from(file);
+    if !file.metadata().map_err(ReadError::System)?.is_file() {
+        return Err(ReadError::NotRegular);
+    }
+    Ok(file)
 }
 
 /// @brief Marks the names that are in some bytes.

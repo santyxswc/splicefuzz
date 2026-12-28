@@ -17,7 +17,7 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 use crate::campaign::{Place, SEEDS, finish, list, on, start};
-use crate::support::{harmless, parse, repro, stdout};
+use crate::support::{harmless, parse, repro, stdout, take_sandbox};
 
 #[test]
 fn it_finds_the_planted_bug_and_repro_repeats_it() {
@@ -91,7 +91,8 @@ fn a_seed_from_the_system_can_be_given_again() {
     // It is known from the first line, before anything can go wrong.
     let errors = String::from_utf8(output.stderr).unwrap();
     let line = format!("started    --seed {seed}, 3 seeds in the queue, forkexec executor");
-    assert_eq!(errors.lines().next(), Some(line.as_str()));
+    assert!(errors.starts_with("sandbox    "), "{errors}");
+    assert_eq!(errors.lines().nth(1), Some(line.as_str()));
     assert_eq!(first.events()[0]["seed"], seed.as_str());
 
     let second = Place::new("fuzz-system-second", &SEEDS);
@@ -124,9 +125,9 @@ fn a_deterministic_campaign_reports_every_thousand_executions() {
     stdout(&output, 1);
     let shown = String::from_utf8(output.stderr).unwrap();
     let shown: Vec<&str> = shown.lines().collect();
-    assert_eq!(shown.len(), 3, "{shown:?}");
-    assert!(shown[1].starts_with("progress   1000 executions in "));
-    assert!(shown[2].starts_with("progress   2000 executions in "));
+    assert_eq!(shown.len(), 4, "{shown:?}");
+    assert!(shown[2].starts_with("progress   1000 executions in "));
+    assert!(shown[3].starts_with("progress   2000 executions in "));
     let events = place.events();
     let logged: Vec<&Value> = events
         .iter()
@@ -153,6 +154,7 @@ fn the_summary_has_the_fields_of_the_document() {
     );
 
     // The parts that change with the machine and with the mutator.
+    take_sandbox(&mut summary);
     assert!(summary["elapsed_us"].take().is_u64());
     let mut saved = 0;
     for (finding, (signal, name)) in summary["findings"]
@@ -207,6 +209,8 @@ fn the_summary_has_the_fields_of_the_document() {
                 "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
                 "oom_is_bug": false,
             },
+            "sandbox": null,
+            "sandbox_restart": null,
             "target": splicefuzz_e2e::program("planted-signal").to_str().unwrap(),
             "output": out,
             "seeds": {"used": 3, "skipped": 1},

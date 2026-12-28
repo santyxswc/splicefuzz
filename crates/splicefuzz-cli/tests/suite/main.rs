@@ -34,6 +34,7 @@ mod input_to_state;
 mod json;
 mod limits;
 mod lineage;
+mod namespaces;
 mod network;
 mod output;
 mod refusals;

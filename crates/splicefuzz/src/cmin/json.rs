@@ -20,6 +20,7 @@ use splicefuzz_monitor::json::{Ending, escaped};
 use super::CminReport;
 use crate::fuzz::report::Guards;
 use crate::limits::InPlace;
+use crate::sandbox;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -56,6 +57,8 @@ struct Document {
     skipped: Vec<NotUsed>,
     /// @brief How much the target could use.
     limits: InPlace,
+    /// @brief Where the target ran.
+    sandbox: sandbox::InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Sentences for a person.
@@ -165,6 +168,7 @@ impl Serialize for CminReport {
                 })
                 .collect(),
             limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
             cleanup_complete: self.cleanup_complete,
             warnings: self.warnings(),
         }

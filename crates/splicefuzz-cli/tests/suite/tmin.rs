@@ -19,7 +19,7 @@ use splicefuzz_contract::marked;
 use splicefuzz_e2e::program;
 
 use crate::campaign::{finish, start};
-use crate::support::{complaint, parse, splicefuzz, stdout, vacant};
+use crate::support::{complaint, parse, splicefuzz, stdout, take_sandbox, vacant};
 
 /// @brief An input and the place for the smaller one.
 struct Reduction {
@@ -114,7 +114,8 @@ fn the_object_and_the_same_result_twice() {
     let bytes = reduction.result();
     let second = stdout(&reduction.run("--format json", "bug-heap-write"), 0);
     assert_eq!((&first, &bytes), (&second, &reduction.result()));
-    let object = parse(&first);
+    let mut object = parse(&first);
+    take_sandbox(&mut object);
     let expected = json!({
         "schema": "splicefuzz.tmin/1",
         "input": { "path": reduction.input, "size": 33 },
@@ -124,6 +125,7 @@ fn the_object_and_the_same_result_twice() {
                 "memory": {"kind": "single_allocation", "bytes": 2_147_483_648_u64},
                 "oom_is_bug": false,
             },
+            "sandbox": null,
             "target": program("bug-heap-write"),
         "verdict": { "kind": "crashed", "signal": 6, "signal_name": "SIGABRT" },
         "kept": {

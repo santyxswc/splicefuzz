@@ -49,6 +49,7 @@ pub(super) fn repro(run: &ReproOptions, target: &Path, timeout: Duration) -> Str
         line.push_str(" --no-core");
     }
     line.push_str(&run.limits.arguments());
+    line.push_str(&run.sandbox.arguments());
     let _ = write!(line, " input -- {}", quoted(target.as_os_str()));
     for word in &run.args {
         let _ = write!(line, " {}", quoted(word));
@@ -63,7 +64,7 @@ pub(super) fn repro(run: &ReproOptions, target: &Path, timeout: Duration) -> Str
 /// @return The word as it is if no shell sees anything in it. In single quotes if it is
 /// printable ASCII, and otherwise in the form `$'...'`, which `bash`, `zsh` and `ksh`
 /// understand.
-fn quoted(word: &OsStr) -> String {
+pub(crate) fn quoted(word: &OsStr) -> String {
     let bytes = word.as_bytes();
     let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"/._-+,:=@%".contains(byte);
     if !bytes.is_empty() && bytes.iter().all(is_plain) {

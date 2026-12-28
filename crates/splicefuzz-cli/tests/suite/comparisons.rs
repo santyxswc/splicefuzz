@@ -16,7 +16,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::campaign::{Place, SEEDS, finish, on, start};
-use crate::support::{complaint, has_symbolizer, input, parse, splicefuzz, stdout};
+use crate::support::{complaint, has_symbolizer, input, parse, splicefuzz, stdout, take_sandbox};
 
 /// @brief Lists what a test program compares.
 ///
@@ -62,10 +62,11 @@ fn a_comparison_has_its_operands_and_its_place() {
     assert_eq!(lines[0], "verdict    completed with exit code 0");
     assert!(lines[1].ends_with(" (1 byte)"), "{text}");
     assert_eq!(lines[2], format!("target     {}", path.display()));
-    assert!(lines[3].starts_with("compared   "), "{text}");
-    assert_eq!(lines[4], "dropped    0");
-    assert_eq!(lines[5], "kind        size  operands, place");
-    assert_eq!((lines.len() - 6) % 2, 0, "{text}");
+    assert!(lines[3].starts_with("sandbox    "), "{text}");
+    assert!(lines[4].starts_with("compared   "), "{text}");
+    assert_eq!(lines[5], "dropped    0");
+    assert_eq!(lines[6], "kind        size  operands, place");
+    assert_eq!((lines.len() - 7) % 2, 0, "{text}");
     for (line, at) in [
         (r#"memory         5  "ab\x00cd" "ab\x00cX""#, "bytes"),
         (r#"text           -  "Content-Length" "Host""#, "bytes"),
@@ -94,6 +95,7 @@ fn a_comparison_has_its_operands_and_its_place() {
 fn the_json_output_has_the_fields_of_the_document() {
     let options = "--format json --no-symbolize";
     let mut report = parse(&stdout(&run("cmp-json", b"b", options, &["compare"]), 0));
+    take_sandbox(&mut report);
     let list = report["comparisons"].take();
     let list = list.as_array().unwrap();
     let find = |kind: &str, second: &str| {
@@ -163,6 +165,7 @@ fn the_json_output_has_the_fields_of_the_document() {
                 "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
                 "oom_is_bug": false,
             },
+            "sandbox": null,
             "target": path.to_str().unwrap(),
             "cleanup_complete": true,
             "symbolizer": {"status": "disabled", "path": null},

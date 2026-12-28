@@ -58,7 +58,28 @@ With coverage, the target also gets a descriptor of the memory in which it count
 
 `fuzz` does this for every input with `--executor forkexec`, and for the inputs that have to be [confirmed](#the-executors-of-a-campaign) with the other executors. It is always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for the report of a sanitizer in the standard error, whatever the verdict is, and [compares the two](#what-is-said-about-a-crash). A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
-A target that could not be started is an error and never a verdict. Nothing of this confines the target. Without a PID namespace, which is planned for v0.8.0, two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+A target that could not be started is an error and never a verdict. Nothing of this confines the target. That is what [the sandbox](#the-sandbox) does. Without its PID namespace two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+
+## The sandbox
+
+```text
+fuzzer ── A, the launcher ── B, process 1 of the PID namespace ── C, the target or its forkserver
+```
+
+`splicefuzz-os` has it in `sandbox`. [ADR 0015](adr/0015-launcher-of-the-target.md) says why it is made this way. `Supervisor::within` changes how a target is started, and nothing else: an executor still has a child, its pipes and its status.
+
+1. The fuzzer writes an **order** in a sealed memory file: the layers, what is hidden and shown, the program, its arguments, its environment, its limits. It starts the launcher, `/proc/self/exe` with a private first argument, as it starts any target, and gives it the order and one end of a socket.
+2. **A** checks that it has one thread, reads the order and refuses it if one byte is wrong. It creates the namespaces, denies `setgroups` and writes the two maps, which give the user the same number inside.
+3. It makes every mount private, so that nothing that follows reaches the host. It opens the program and what is to be shown. Then it mounts, from the root downwards: an empty read-only tmpfs over what is hidden, one tmpfs with a maximum size for the temporary directories, and read-only what is shown. Each place is opened without following a link, and mounted on through its descriptor, so a link that somebody plants in between moves nothing. No path comes from the target.
+4. **B** is created. It mounts a new `/proc`, and creates **C**, which enters the working directory, drops every capability, takes the limits, and executes the program. If any step fails, the socket says which one and nothing is executed.
+5. The socket says that the target runs, with its number inside. The fuzzer uses that number only to compare it with the one in a report.
+6. When C ends, B kills and reaps what is left, says how C ended, and ends. A ends in the same way. If both do not say the same, the launcher was killed by somebody, and that is an error.
+
+Each of the three asks the kernel to be killed with the one before, and checks that it is still there. B cannot be killed or stopped from inside.
+
+**Signals.** The fuzzer sends them to the launcher, through its descriptor or as the process group that it leads, and it has not been waited for, so the number cannot belong to another process. To look for processes that an input left in a session, it asks B through the socket. No number that came from the target gets a signal.
+
+**A launcher is used for one execution of `ForkExec`**, and for a whole session of the other executors. A session ends with a timeout, with a violation and, in `fuzz`, after `--sandbox-restart` inputs. The processes of each input are ended before the next one in any case. What a new launcher also cleans are the temporary directories.
 
 ## What is said about a crash
 

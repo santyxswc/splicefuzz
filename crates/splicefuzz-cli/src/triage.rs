@@ -31,6 +31,7 @@ pub fn run(arguments: TriageArguments) -> Exit {
     let run = ReproOptions {
         max_len: arguments.max_len.into(),
         limits: arguments.limits.into(),
+        sandbox: arguments.sandbox.into(),
         args: words.collect(),
         timeout: arguments.timeout,
         env: arguments.env,

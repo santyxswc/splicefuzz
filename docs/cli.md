@@ -17,23 +17,27 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
                 [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                [SANDBOX] [--sandbox-restart 50000]
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz showmap <INPUT> [--cmp] [--max-edges 1048576] [--timeout 5s]
                    [--max-len 1MiB] [--env NAME=VALUE]... [--no-symbolize]
                    [--no-core]
                    [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                   [SANDBOX]
                    [--format text|json]
                    -- <TARGET> [ARGUMENTS... @@]
 splicefuzz cmin -i <CORPUS> -o <REDUCED> [--timeout 5s] [--max-len 1MiB]
                 [--max-edges 1048576] [--buckets classic|v5] [--no-check]
                 [--env NAME=VALUE]... [--format text|json]
                 [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                [SANDBOX]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
                  [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                 [SANDBOX]
                  -- <TARGET> [ARGUMENTS... @@]
 splicefuzz triage <DIRECTORY> [--report <REPORT>] [--source-root <SOURCE>]
                   [--signature-frames 3] [--signature-by function|line]
@@ -41,6 +45,7 @@ splicefuzz triage <DIRECTORY> [--report <REPORT>] [--source-root <SOURCE>]
                   [--timeout 5s] [--hang-timeout TIME] [--max-len 1MiB]
                   [--env NAME=VALUE]... [--no-symbolize] [--no-core]
                   [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                  [SANDBOX]
                   [--format text|md|json|sarif]
                   -- <TARGET> [ARGUMENTS... @@]
 splicefuzz tmin <INPUT> -o <MINIMAL> [--keep signature|edges] [--budget 10000]
@@ -48,11 +53,14 @@ splicefuzz tmin <INPUT> -o <MINIMAL> [--keep signature|edges] [--budget 10000]
                 [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
                 [--env NAME=VALUE]... [--no-symbolize] [--format text|json]
                 [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
+                [SANDBOX]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz doctor [--format text|json]
 ```
 
-**The target is not confined.** It gets a deadline, a process group, a clean environment and [limits on what it uses](#limits), and otherwise it can do what you can. Until v0.8.0, run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
+`[SANDBOX]` stands for the options of [the sandbox](#sandbox): `[--sandbox auto|require|off] [--sandbox-hide PATH]... [--sandbox-show PATH]... [--sandbox-tmp-size 64MiB] [--process-limit 256]`.
+
+**The target runs in [a sandbox](#sandbox) where the system allows it.** It also gets a deadline, a clean environment and [limits on what it uses](#limits). It can still write wherever you can and nothing is hidden, and where the sandbox cannot be made it can do what you can. Run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
 
 ## Exit codes
 
@@ -60,8 +68,8 @@ splicefuzz doctor [--format text|json]
 | --- | --- |
 | 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones. For `triage`, no input made the target fail again. For `tmin`, the result was written |
 | 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete. For `triage`, there is at least one group |
-| 2 | The arguments, the input, the seeds or the output directory were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
-| 3 | The target is missing or cannot be executed. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 2 | The arguments, the input, the seeds, the output directory or a path of `--sandbox-hide` or `--sandbox-show` were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
+| 3 | The target is missing or cannot be executed. Also that it needs something that [the sandbox](#sandbox) hides, or that `--sandbox require` finds a layer missing. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
 | 5 | For `repro` and `showmap`: the target went over [a limit](#limits) of splicefuzz. It did not fail, and it did not end by itself. The other commands count or list such an input, and it does not change their code |
 
@@ -75,6 +83,135 @@ A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budg
 
 An error is one line on the standard error that starts with `splicefuzz: `, in both formats.
 
+## Sandbox
+
+Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` and `tmin`) puts it in namespaces of its own, if the system allows them to a normal user:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--sandbox MODE` | `auto` | `auto` uses the layers that work here. `require` refuses to run the target if one is missing. `off` uses none |
+| `--sandbox-hide PATH` | | Hides one more file or directory. Can be repeated |
+| `--sandbox-show PATH` | | Shows a file or a directory that is hidden, read-only. Can be repeated. It must have no other mount in it |
+| `--sandbox-tmp-size SIZE` | `64MiB` | How much fits in the temporary directories together. They can have one file for each 1024 bytes of it, and never fewer than 1024 |
+| `--process-limit N` | `256` | How many processes and threads the target can have at the same time, or `none`. Without the sandbox there is no such limit, because the kernel would count every process of yours |
+| `--sandbox-restart N` | `50000` | Only in `fuzz`: after how many inputs a target that stays alive is started again in a new sandbox, or `none` |
+
+There are six layers, and the output names the ones that are in place:
+
+| Layer | What the target gets |
+| --- | --- |
+| `user` | Your own user number, and no privilege. All the others need it |
+| `pid` | It sees no process but its own, and **nothing that it starts outlives it** |
+| `network` | No network. Not even the machine itself can be reached |
+| `mount` | **Hidden, as empty directories:** your home, `/root`, `/run`, `/mnt`, `/media`, the output directory of the command and what `--sandbox-hide` names. **New and empty:** `/tmp`, `/var/tmp` and `/dev/shm`, with a maximum size. `TMPDIR` is the first of them, unless `--env` says something else |
+| `proc` | A `/proc` with its own processes |
+| `process_limit` | At most `--process-limit` processes and threads |
+
+**The program is always there**, also if it is in a hidden directory. What it needs from there is not: a library, a configuration, a file among its arguments. The file that takes the place of `@@` needs nothing.
+
+**It is not a boundary for everything.** The target can still read every file that is not hidden and that you can read, and **write in every one that you can write**. Its memory is only limited by [`--memory-limit`](#memory), for each process. [The threat model](threat-model.md#what-the-sandbox-leaves-open) has the list.
+
+### What the output says
+
+A line `sandbox` in the text of every command, and in `fuzz` also one on the standard error before the campaign starts:
+
+```text
+sandbox    user, pid, network, mount, proc, process_limit; no process outlives it
+```
+
+Where the system denies them, as in the default container of Docker, the target runs as in v0.7.0, and the line says why:
+
+```text
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+```
+
+The JSON of every command except `triage` has it in the object `sandbox`. The state of a layer is `in_place`, `missing`, with a reason, or `off`. This one is of the container of `./dev.sh userns`, where the home is `/tmp`. **The examples of JSON in the rest of this document leave this object out.**
+
+```json
+"sandbox": {
+  "mode": "auto",
+  "layers": [
+    {
+      "name": "user",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "pid",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "network",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "mount",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "proc",
+      "state": "in_place",
+      "reason": null
+    },
+    {
+      "name": "process_limit",
+      "state": "in_place",
+      "reason": null
+    }
+  ],
+  "hidden": [
+    "/tmp",
+    "/root",
+    "/run",
+    "/mnt",
+    "/media"
+  ],
+  "tmp_size": 67108864,
+  "process_limit": 256
+}
+```
+
+`splicefuzz/parameters`, in the output directory of a campaign, has it too, and `triage` puts the options of the sandbox in the command of each package.
+
+### When a target does not work in it
+
+- **It cannot find a library, or the interpreter of a script.** The first run ends with an error, with the code 3, that lists what is hidden. Show it with `--sandbox-show`.
+
+```text
+splicefuzz: /work/target/app/reader cannot start in the sandbox: a shared library was not found. These are hidden: /tmp, /root, /run, /mnt, /media, /work/target/app, /var/tmp, /dev/shm. Show what it needs with `--sandbox-show PATH`, or run it with `--sandbox off`
+```
+
+- **It completes at once with an error of its own**, because a file that it needs is hidden. splicefuzz cannot tell that from any other exit code. Look at what it writes with `repro`.
+- **Its arguments have relative paths and you are in your home.** The working directory is hidden then, and the target starts in the empty `/tmp`. A warning says so. Give absolute paths, and show them.
+- **It needs the network or a service.** There is no way to give it only that. Use `--sandbox off`.
+- **A sanitizer gives no names**, because its symbolizer is in your home. A warning says which path to show.
+
+If a step fails that worked at the start, the run stops with an error. The target never runs with less than what was announced. If somebody kills the launcher, which is the process between splicefuzz and the target, that is an error too, and no verdict.
+
+### What it costs
+
+Each start of the target needs some milliseconds more, and `elapsed` in the output of `repro` has them. A campaign with `--executor forkexec` pays it for every input, and the other two only when the target starts again. [`docs/performance.md`](performance.md#what-the-sandbox-costs) has the numbers.
+
+`--sandbox-restart` is about what a target leaves in its temporary directories. The processes of an input are ended before the next one in any case, but a file in `/tmp` stays for the inputs after it, until there is no room.
+
+### Where it works
+
+| Place | `user`, `pid`, `network`, `mount` | `proc`, `process_limit` |
+| --- | --- | --- |
+| The development container, `./dev.sh`, with the default seccomp profile of Docker | denied | denied, because they need the others |
+| The same with `./dev.sh userns` | work | work |
+| A hosted runner of GitHub (Ubuntu, Linux 7.0.0-1020-azure), in the container of `./dev.sh userns` | denied as the runner comes: `cannot map the user: Permission denied` | denied, because they need the others |
+| The same after `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which is how CI runs the tests of the sandbox | work | work |
+| A hosted runner of GitHub, outside of a container | could be created with v0.7.0 | not known yet |
+| The development machine (Linux 7.3.9, Arch Linux) | could be created with v0.7.0 | not known yet |
+
+"Could be created" is what `doctor` of v0.7.0 found: it did not write the maps or mount anything. Since then it does, and CI keeps its answer in the artifact `doctor` of each run.
+
+**Ubuntu** lets a program without an AppArmor profile of its own create a user namespace and then gives it no capability there, so nothing can be done in it. `doctor` and the line `sandbox` then say `cannot map the user: Permission denied`. The setting `kernel.apparmor_restrict_unprivileged_userns=0` turns that off for the whole machine, which is a decision about the machine and not about splicefuzz.
+
 ## Limits
 
 Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` and `tmin`) limits what it can use:
@@ -87,7 +224,7 @@ Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` a
 
 The limits are set in the new process before it executes the target, and it cannot raise them. The one for a single allocation with a sanitizer is different: the sanitizer keeps it, inside the target. Its children have the same ones, and so have the copies that a forkserver makes. If one cannot be set, the target is not started and that is an error. If the hard limit of the shell where splicefuzz runs is lower, it is the one that is in place, and the output says so. The line `limits` of `fuzz`, `repro` and `triage`, and the object `limits` in the JSON of every command except `triage`, have what was in place.
 
-**They are not confinement.** Each file has its own limit, so a target that writes many files can still fill a disk. Nothing limits how many processes there are.
+**They are not confinement.** Each file has its own limit, so a target that writes many files can still fill a disk. How many processes there are is limited by [the sandbox](#sandbox), and by nothing without it.
 
 ### The size of a file
 
@@ -133,6 +270,7 @@ elapsed    1.7 ms
 input      target/w (1 byte)
 target     /work/target/resources
 limits     2MiB for a file, 2GiB of address space
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -149,6 +287,7 @@ elapsed    21.4 ms
 input      target/m (1 byte)
 target     /work/target/resources-asan
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 report     AddressSanitizer: allocation-size-too-big
 stack
   #0   malloc /work/target/resources-asan+0xde518
@@ -446,6 +585,7 @@ The program is [`testing/programs/planted-overflow.c`](../testing/programs/plant
 The standard error:
 
 ```text
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 started    --seed 7, 1 seed in the queue, forkexec executor
 progress   1000 executions in 4.5 s (219 per second), 4 findings saved, 176 more not saved
 progress   2000 executions in 9.2 s (216 per second), 4 findings saved, 364 more not saved
@@ -462,6 +602,7 @@ findings   4 findings saved, 364 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 364 over the limit
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
@@ -653,6 +794,7 @@ reached    8 positions with 35 buckets, the same as the whole corpus
 findings   0 files: 0 crashed and 0 timed out
 ran        54 executions
 target     /work/target/echo-records
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 output     target/reduced
 ```
 
@@ -769,6 +911,7 @@ It runs a target once on an input, and lists the edges that the input reached, o
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 reached    2 of 8 edges
 position  count  place
        1      1  /work/target/roadblock/magic-bytes+0x1250 main /work/targets/roadblocks/magic-bytes.c:44
@@ -857,6 +1000,7 @@ The same run with `--format json`, with only the last position:
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 compared   4 at 4 places, and 0 again
 dropped    0
 kind        size  operands, place
@@ -1009,6 +1153,7 @@ elapsed    22.2 ms
 input      LICENSE (11358 bytes)
 target     /work/target/heap-overflow
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 report     AddressSanitizer: heap-buffer-overflow
 access     write of 1 byte at 0x7b3b421e0020
 stack
@@ -1136,6 +1281,7 @@ With `--format json` the output is one object. This is another run of the same c
 - `finding` is `true` for a crash and a timeout. `contradictory` is `true` for the case with the exit code 4.
 - `sanitizer.status` is `none`; `asan` or `ubsan`, with `report`; or `malformed`, with `error`.
 - The `report` of `ubsan` has the same fields, and besides `message`, `file`, `line` and `column`: the sentence and the place of the error. Its `pid` is `null`, unless the runtime caught a signal. Then the four others are `null`.
+- `pid` is the number of the target as it sees it. In [the sandbox](#sandbox) that is almost always 2.
 - `report_pid_matches` and `symbolization.symbolized` are `null` if there is nothing to say.
 - `symbolization.symbolizer` is `program`, with `path`; `not_found`; or `disabled`. `reason` says why there are no names.
 - The role of a stack is `error`, `freed_by`, `allocated_by` or `other`.
@@ -1192,6 +1338,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 report     target/triage
 ```
 
@@ -1205,6 +1352,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/guided
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 ```
 
 Without `llvm-symbolizer` in `PATH`, or with `--no-symbolize`, a frame is a module and an offset. There is a warning, because another build has other offsets and with them other signatures:
@@ -1218,6 +1366,7 @@ names      none: symbolization was turned off
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 ```
 
 The text shows at most 50 groups, and 10 inputs of each kind that has no group. The other forms have them all.
@@ -1287,6 +1436,7 @@ ran        3 executions of the input and 16 smaller or simpler ones: 6 did the s
 stopped    at a fixed point
 input      target/persistent/crashes/id:000001,sig:06
 target     /work/target/echo-records
+sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
 output     target/small
 ```
 
@@ -1356,9 +1506,9 @@ output     target/small
 
 It looks at the kernel, the limits and the tools, and says what splicefuzz does about each one in this version. It changes nothing. The only program it runs is `clang`, with a deadline, to ask for its version, its libraries and whether it has the instrumentation.
 
-The status is `ok`; `warning`, if there is a limitation; `missing`; or `unknown`, if it could not be found out. The layers of confinement are reported and **not used yet**.
+The status is `ok`; `warning`, if there is a limitation; `missing`; or `unknown`, if it could not be found out. The lines of the namespaces come from a trial: a process that is thrown away writes the maps, mounts and takes the limit, as [the sandbox](#sandbox) does. Landlock and the memory cgroup are reported and **not used yet**.
 
-This is the output in the development container (`./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor`), which denies namespaces. With `./dev.sh userns` in place of `./dev.sh` the four of them are `available`.
+This is the output in the development container (`./dev.sh cargo run --quiet --package splicefuzz-cli -- doctor`), which denies namespaces. With `./dev.sh userns` in place of `./dev.sh` the six lines of the sandbox are `ok`, with the value `works`.
 
 ```text
 ok       kernel: 7.3.9-arch1-1
@@ -1379,18 +1529,22 @@ ok       file_size_limit: 1GiB
          A target that writes a larger file is ended, and it is no finding. `--file-size-limit` changes it.
 ok       memory_limit: 2GiB
          It is the address space of a target. One with AddressSanitizer, or another sanitizer that needs much, has this limit for each allocation and none for all of them together. `--memory-limit` changes it.
-missing  namespace_user: denied: Operation not permitted (os error 1)
-         It is what lets a normal user create the others. This version only reports it: the target is not confined yet.
-missing  namespace_user_pid: denied: Operation not permitted (os error 1)
-         It would end every process of a target at once. This version only reports it: the target is not confined yet.
-missing  namespace_user_net: denied: Operation not permitted (os error 1)
-         It would leave a target without network. This version only reports it: the target is not confined yet.
-missing  namespace_user_mount: denied: Operation not permitted (os error 1)
-         It would hide the files of the user from a target. This version only reports it: the target is not confined yet.
+missing  namespace_user: cannot create the namespaces: Operation not permitted (os error 1)
+         A target has no capability in it, and all the others need it. It is used if it is there, unless `--sandbox off` is given.
+missing  namespace_user_pid: cannot create the namespaces: Operation not permitted (os error 1)
+         A target reaches only its own processes, and all of them end with it. It is used if it is there, unless `--sandbox off` is given.
+missing  namespace_user_net: cannot create the namespaces: Operation not permitted (os error 1)
+         A target has no network. It is used if it is there, unless `--sandbox off` is given.
+missing  namespace_user_mount: cannot create the namespaces: Operation not permitted (os error 1)
+         The home of the user is hidden from a target, and it gets temporary directories of its own. It is used if it is there, unless `--sandbox off` is given.
+missing  namespace_proc: cannot create the namespaces: Operation not permitted (os error 1)
+         A target sees only its own processes in /proc. It is used if it is there, unless `--sandbox off` is given.
+missing  process_limit: cannot create the namespaces: Operation not permitted (os error 1)
+         A target has a limit on the number of its processes, which counts no other. It is used if it is there, unless `--sandbox off` is given.
 ok       landlock: ABI 11
-         It would limit which files a target can open. This version only reports it: the target is not confined yet.
+         It would limit which files a target can open. This version only reports it, and does not use it.
 missing  memory_cgroup: not delegated to this process
-         It would limit the memory of a target. This version only reports it: the target is not confined yet.
+         It would limit the memory of a target. This version only reports it, and does not use it.
 ok       clang: Debian clang version 23.1.9 (++20261222104032+e3402e4cd501-1~exp1~20261222104045.109) in /usr/lib/llvm-23/bin/clang
          It is what splicefuzz cc runs to compile a target, unless SPLICEFUZZ_CLANG names another one.
 ok       coverage_options: accepted

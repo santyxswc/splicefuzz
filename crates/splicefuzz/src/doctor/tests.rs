@@ -43,7 +43,6 @@ fn a_fact_that_cannot_be_found_out_is_unknown_with_its_reason() {
         cpus(refused()),
         cpu_governor(refused()),
         core_pattern(refused(), false),
-        namespace(Namespaces::User, refused()),
         landlock(refused()),
         memory_cgroup(refused()),
     ] {
@@ -109,12 +108,22 @@ fn dumps_to_a_program_cannot_be_suppressed_with_a_hard_limit_of_zero() {
 }
 
 #[test]
-fn a_layer_of_confinement_is_never_said_to_be_in_use() {
+fn a_layer_that_nobody_tried_is_unknown() {
+    let nobody = layers(&Err("why".to_owned()));
+    assert!(nobody.iter().all(|check| check.status == Status::Unknown));
+    assert!(nobody.iter().all(|check| check.value == "why"));
+    // This program is no launcher, and answers something else.
+    let report = doctor(Some(Path::new("/bin/true")));
+    let user = report
+        .checks
+        .iter()
+        .find(|check| check.name == "namespace_user");
+    assert_eq!(user.unwrap().status, Status::Unknown);
+}
+
+#[test]
+fn a_part_that_this_version_lacks_is_never_said_to_be_in_use() {
     let checks = [
-        namespace(Namespaces::User, Ok(Access::Available)),
-        namespace(Namespaces::UserPid, Ok(Access::Available)),
-        namespace(Namespaces::UserNet, Ok(Access::Denied(1))),
-        namespace(Namespaces::UserMount, Ok(Access::Denied(1))),
         landlock(Ok(Some(7))),
         landlock(Ok(None)),
         memory_cgroup(Ok(MemoryControl::Delegated)),
@@ -122,16 +131,6 @@ fn a_layer_of_confinement_is_never_said_to_be_in_use() {
         memory_cgroup(Ok(MemoryControl::NoCgroup2)),
     ];
     let expected = [
-        (Status::Ok, "available"),
-        (Status::Ok, "available"),
-        (
-            Status::Missing,
-            "denied: Operation not permitted (os error 1)",
-        ),
-        (
-            Status::Missing,
-            "denied: Operation not permitted (os error 1)",
-        ),
         (Status::Ok, "ABI 7"),
         (Status::Missing, "not available"),
         (Status::Ok, "delegated to this process"),
@@ -182,7 +181,7 @@ fn a_limit_is_its_default_or_the_lower_one_of_this_process() {
 
 #[test]
 fn every_fact_has_its_own_name() {
-    let names: Vec<&str> = doctor().checks.iter().map(|check| check.name).collect();
+    let names: Vec<&str> = doctor(None).checks.iter().map(|check| check.name).collect();
     assert_eq!(
         names,
         [
@@ -199,6 +198,8 @@ fn every_fact_has_its_own_name() {
             "namespace_user_pid",
             "namespace_user_net",
             "namespace_user_mount",
+            "namespace_proc",
+            "process_limit",
             "landlock",
             "memory_cgroup",
             "clang",

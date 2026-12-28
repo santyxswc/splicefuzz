@@ -11,6 +11,9 @@
 //!
 //! Usage: `runner TIMEOUT_MS PROGRAM [ARGUMENT...]`. The standard error is what
 //! the target wrote, and then a line with the verdict or the error.
+//!
+//! It is also the launcher of the tests that have a sandbox and are not about the
+//! command line.
 
 use std::env;
 use std::error::Error;
@@ -23,6 +26,7 @@ use splicefuzz_engine::Executor as _;
 use splicefuzz_exec::{Arg, ForkExec, Settings, TargetCommand};
 
 fn main() -> ExitCode {
+    splicefuzz_exec::enter_launcher(env::args_os());
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

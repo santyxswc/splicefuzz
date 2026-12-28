@@ -159,6 +159,41 @@ pub fn parse(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+/// @brief Checks what a report says about the sandbox and takes it out, because it
+/// depends on the machine.
+///
+/// @param report A JSON object. Its field `sandbox` is `null` afterwards.
+///
+/// @return Whether every layer is in place.
+pub fn take_sandbox(report: &mut Value) -> bool {
+    let sandbox = report["sandbox"].take();
+    assert_eq!(sandbox.as_object().unwrap().len(), 5, "{sandbox}");
+    assert_eq!(sandbox["mode"], "auto");
+    let layers = sandbox["layers"].as_array().unwrap();
+    let names: Vec<&Value> = layers.iter().map(|layer| &layer["name"]).collect();
+    assert_eq!(
+        names,
+        ["user", "pid", "network", "mount", "proc", "process_limit"]
+    );
+    for layer in layers {
+        let there = layer["state"] == "in_place";
+        assert!(there || layer["state"] == "missing", "{layer}");
+        assert_eq!(layer["reason"].is_null(), there, "{layer}");
+    }
+    let mounts = layers[3]["state"] == "in_place";
+    assert_eq!(sandbox["tmp_size"].as_u64(), mounts.then_some(64 << 20));
+    assert_eq!(sandbox["hidden"].as_array().unwrap().is_empty(), !mounts);
+    let limit = layers[5]["state"] == "in_place";
+    assert_eq!(sandbox["process_limit"].as_u64(), limit.then_some(256));
+    let all = layers.iter().all(|layer| layer["state"] == "in_place");
+    match std::env::var("SPLICEFUZZ_TEST_NAMESPACES").as_deref() {
+        Ok("available") => assert!(all, "{sandbox}"),
+        Ok("denied") => assert!(!all, "{sandbox}"),
+        _ => {}
+    }
+    all
+}
+
 /// @brief Tells whether the symbolizer can be found, as `repro` looks for it.
 ///
 /// @return Whether it is in `PATH`.

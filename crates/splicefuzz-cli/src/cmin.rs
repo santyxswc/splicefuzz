@@ -30,6 +30,7 @@ pub fn run(arguments: CminArguments) -> Exit {
     let options = CminOptions {
         max_len: arguments.max_len,
         limits: arguments.limits.into(),
+        sandbox: arguments.sandbox.into(),
         args: words.collect(),
         timeout: arguments.timeout,
         env: arguments.env,

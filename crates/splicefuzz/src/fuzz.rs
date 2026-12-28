@@ -33,10 +33,11 @@ use splicefuzz_mutators::{HavocConfig, stages};
 use splicefuzz_os::probe::{self, CorePattern};
 use splicefuzz_os::{file, random};
 use splicefuzz_store::{
-    Campaign, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
+    Campaign, Seed, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
 };
 
 use crate::limits::LimitOptions;
+use crate::sandbox::{Confined, RESTART, SandboxOptions, SandboxReport};
 use crate::{Error, target};
 
 mod parameters;
@@ -190,6 +191,13 @@ pub struct FuzzOptions {
     pub capture_capacity: u64,
     /// @brief How much it may use. [`LimitOptions::default`] by default.
     pub limits: LimitOptions,
+    /// @brief Where it runs. [`SandboxOptions::default`] by default, which is no sandbox
+    /// until a launcher is named.
+    pub sandbox: SandboxOptions,
+    /// @brief After how many inputs a target that stays alive is started again in a new
+    /// sandbox, with new temporary files. [`RESTART`] by default, and `None` for never.
+    /// Without [`Layer::Pid`](crate::Layer::Pid) it changes nothing.
+    pub sandbox_restart: Option<NonZeroU32>,
 }
 
 impl FuzzOptions {
@@ -234,6 +242,8 @@ impl FuzzOptions {
             mutations: engine.mutations,
             capture_capacity: 1 << 20,
             limits: LimitOptions::default(),
+            sandbox: SandboxOptions::default(),
+            sandbox_restart: Some(RESTART),
         }
     }
 
@@ -348,6 +358,32 @@ impl FuzzOptions {
         Ok(found)
     }
 
+    /// @brief Decides how inputs are changed.
+    ///
+    /// @return The configuration.
+    fn havoc(&self) -> HavocConfig {
+        HavocConfig {
+            max_len: self.max_len,
+            blocks: self.mutations.blocks,
+            ..HavocConfig::default()
+        }
+    }
+
+    /// @brief Creates the output directory.
+    ///
+    /// @param seeds The seeds.
+    ///
+    /// @param parameters What decides the campaign.
+    ///
+    /// @return The directory.
+    ///
+    /// @retval `Err(Error::Output(_))` It has something in it, or cannot be created.
+    fn store(&self, seeds: Vec<Seed>, parameters: &str) -> Result<Campaign, Error> {
+        let limits = self.store_limits();
+        Campaign::create_with_parameters(&self.output, seeds, limits, parameters)
+            .map_err(Error::Output)
+    }
+
     /// @brief Gives the limits of the output directory.
     ///
     /// @return The limits.
@@ -400,6 +436,8 @@ impl FuzzOptions {
     ///
     /// @param limits How much it may use.
     ///
+    /// @param confined Where it runs.
+    ///
     /// @return The executor.
     ///
     /// @retval `Err(_)` The errors of [`fuzz`] about the target.
@@ -407,6 +445,7 @@ impl FuzzOptions {
         &self,
         command: &TargetCommand,
         limits: ResourceLimits,
+        confined: &Confined,
     ) -> Result<ForkExec, Error> {
         let settings = Settings {
             timeout: self.first_timeout(),
@@ -418,6 +457,7 @@ impl FuzzOptions {
             sanitizers: SanitizerPolicy::default(),
             coverage: self.coverage,
             limits,
+            sandbox: confined.sandbox.clone(),
         };
         Ok(ForkExec::new(command.clone(), settings)?)
     }
@@ -429,8 +469,15 @@ impl FuzzOptions {
     ///
     /// @param limits How much it may use.
     ///
+    /// @param confined Where it runs.
+    ///
     /// @return The settings.
-    fn session(&self, has_log: bool, limits: ResourceLimits) -> SessionSettings {
+    fn session(
+        &self,
+        has_log: bool,
+        limits: ResourceLimits,
+        confined: &Confined,
+    ) -> SessionSettings {
         let default = SessionSettings::default();
         SessionSettings {
             startup: default.startup.max(self.first_timeout()),
@@ -441,6 +488,8 @@ impl FuzzOptions {
             sanitizers: SanitizerPolicy::default(),
             has_log,
             limits,
+            sandbox: confined.sandbox.clone(),
+            restart: self.sandbox_restart,
         }
     }
 
@@ -557,7 +606,8 @@ impl FuzzOptions {
 /// @retval `Err(Error::Campaign(_))` The target could not be run, or something
 /// could not be saved. What was saved before stays.
 ///
-/// @warning The target is not confined. It can do whatever this process can.
+/// @warning Without a launcher in the options of the sandbox, or where the system
+/// denies namespaces, the target can do whatever this process can.
 ///
 /// @example
 ///
@@ -612,25 +662,28 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let (words, words_above_level) = options.words()?;
     let command = options.command()?;
     let limits = options.limits.resolve(&command.program);
-    let clean = options.fork_exec(&command, limits)?;
+    let mut confined = options.sandbox.resolve()?.about(&command.args, None);
+    let mut clean = options.fork_exec(&command, limits, &confined)?;
     let config = known(config, &words, clean.guards());
-    let session = options.session(config.compares(), limits);
+    let mut session = options.session(config.compares(), limits, &confined);
     let executor = options.choose(&command, clean.guards(), session.clone())?;
     let Seeds { seeds, skipped } = options.load_seeds()?;
     let seeds_used = seeds.len();
-    let havoc = HavocConfig {
-        max_len: options.max_len,
-        blocks: options.mutations.blocks,
-        ..HavocConfig::default()
-    };
-    let parameters = parameters::describe(&options, &config, &havoc, &words, executor, &limits);
-    let store = Campaign::create_with_parameters(
-        &options.output,
-        seeds,
-        options.store_limits(),
-        &parameters,
-    )
-    .map_err(Error::Output)?;
+    let havoc = options.havoc();
+    let parameters = parameters::describe(
+        &options,
+        &config,
+        &havoc,
+        &words,
+        executor,
+        &limits,
+        &confined.report,
+    );
+    let store = options.store(seeds, &parameters)?;
+    // It is there now, and no input was run yet.
+    confined.hide(&options.output)?;
+    clean.set_sandbox(confined.sandbox.clone());
+    session.sandbox.clone_from(&confined.sandbox);
     let iterations = options.iterations_of(executor);
     let log = Log {
         lines: JsonLines::new(store.create_log().map_err(Error::Output)?),
@@ -638,13 +691,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         executor,
         iterations,
     };
-    watcher.chosen(executor);
-    if hands_over_cores(
-        probe::core_pattern().ok().as_ref(),
-        probe::core_limit_is_zero(),
-    ) {
-        watcher.warned(CORES);
-    }
+    announce(&mut watcher, executor, &confined.report);
 
     let program = command.program.clone();
     let around = Around {
@@ -663,7 +710,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let guards = around.clean.guards().map_or(0, |known| known.guards);
     let timeout = options.first_timeout();
     let done = match executor {
-        ExecutorKind::ForkExec => around.run(options.fork_exec(&command, limits)?),
+        ExecutorKind::ForkExec => around.run(options.fork_exec(&command, limits, &confined)?),
         ExecutorKind::Forkserver => around.run(Retrying::new(Forkserver::new(
             command, guards, timeout, session,
         ))),
@@ -698,9 +745,32 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         incomplete_sweeps: tally.incomplete_sweeps,
         cleanup_complete: !tally.left_behind,
         limits,
+        sandbox: confined.report,
+        sandbox_restart: options.sandbox_restart,
         no_room: done.no_room,
         log_error: done.log.lines.finish().err(),
     })
+}
+
+/// @brief Says how the target is run, before the first input.
+///
+/// @param watcher Who is told.
+///
+/// @param executor The executor.
+///
+/// @param sandbox Where the target runs.
+fn announce(watcher: &mut impl Watcher, executor: ExecutorKind, sandbox: &SandboxReport) {
+    watcher.chosen(executor);
+    watcher.confined(sandbox);
+    for warning in sandbox.warnings() {
+        watcher.warned(&warning);
+    }
+    if hands_over_cores(
+        probe::core_pattern().ok().as_ref(),
+        probe::core_limit_is_zero(),
+    ) {
+        watcher.warned(CORES);
+    }
 }
 
 /// @brief Tells whether each crash of a campaign starts a program of the host.

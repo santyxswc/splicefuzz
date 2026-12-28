@@ -25,6 +25,7 @@ use splicefuzz_store::{CorpusDirectory, FileName, Seed, SeedLimits, Seeds, Skipp
 use crate::fuzz::{MAX_EDGES, MAX_LEN, report};
 use crate::limits::{self, LimitOptions};
 use crate::repro::LEFT_BEHIND;
+use crate::sandbox::{Confined, SandboxOptions, SandboxReport};
 use crate::watched::Watched;
 use crate::{Error, target};
 
@@ -66,6 +67,9 @@ pub struct CminOptions {
     pub check: bool,
     /// @brief How much it may use. [`LimitOptions::default`] by default.
     pub limits: LimitOptions,
+    /// @brief Where it runs. [`SandboxOptions::default`] by default, which is no sandbox
+    /// until a launcher is named.
+    pub sandbox: SandboxOptions,
 }
 
 impl CminOptions {
@@ -97,21 +101,23 @@ impl CminOptions {
             buckets: engine.buckets,
             check: engine.check,
             limits: LimitOptions::default(),
+            sandbox: SandboxOptions::default(),
         }
     }
 
     /// @brief Starts the target once, to ask what it has.
     ///
-    /// @return The executor.
+    /// @return The executor, the path of the program, and the sandbox.
     ///
     /// @retval `Err(_)` The arguments are not valid, or the target cannot be used.
-    fn executor(&self) -> Result<(Watched, PathBuf), Error> {
+    fn executor(&self) -> Result<(Watched, PathBuf, Confined), Error> {
         let command = TargetCommand {
             args: target::arguments(&self.args)?,
             program: target::resolve(&self.target)?,
         };
         let program = command.program.clone();
         let limits = self.limits.resolve(&program);
+        let confined = self.sandbox.resolve()?.about(&command.args, None);
         let settings = Settings {
             timeout: self.timeout,
             env: self.env.clone(),
@@ -123,10 +129,11 @@ impl CminOptions {
                 maximum: self.max_edges,
             },
             limits,
+            sandbox: confined.sandbox.clone(),
             ..Settings::default()
         };
         let executor = ForkExec::new(command, settings)?;
-        Ok((Watched::new(executor, limits), program))
+        Ok((Watched::new(executor, limits), program, confined))
     }
 }
 
@@ -194,6 +201,8 @@ pub struct CminReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl CminReport {
@@ -246,6 +255,7 @@ impl CminReport {
         });
         first_ones(&mut found, limited, "files end at a limit and are not kept");
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if self.kept.is_empty() {
             found.push("no file is kept: none completed and reached something".to_owned());
         }
@@ -315,12 +325,14 @@ fn total(sizes: impl Iterator<Item = usize>) -> u64 {
 ///
 /// @retval `Err(Error::Reduced(_))` A file of the result was not written.
 ///
-/// @warning The target is not confined. It can do whatever this process can.
+/// @warning Without the sandbox of the options, or where the system allows none, the
+/// target can do whatever this process can. In it, it can still write in every file that
+/// this process can write and that is not hidden.
 pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
     if options.max_len > MAX_LEN {
         return Err(Error::MaxLen { maximum: MAX_LEN });
     }
-    let (mut executor, program) = options.executor()?;
+    let (mut executor, program, mut confined) = options.executor()?;
     let limits = SeedLimits {
         max_input_len: options.max_len,
         ..SeedLimits::default()
@@ -333,6 +345,8 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
         });
     }
     let directory = CorpusDirectory::create(&options.output).map_err(Error::Output)?;
+    confined.hide(&options.output)?;
+    executor.executor.set_sandbox(confined.sandbox);
 
     let inputs: Vec<&[u8]> = seeds.iter().map(|seed| seed.bytes.as_slice()).collect();
     let config = CminConfig {
@@ -387,5 +401,6 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
         executions: reduced.executions,
         cleanup_complete: !executor.left_behind,
         limits: executor.limits,
+        sandbox: confined.report,
     })
 }

@@ -16,7 +16,7 @@ use splicefuzz::triage::{Class, Group};
 use splicefuzz::{Kept, TminEnd, TminReport, TriagedCampaign};
 
 use super::campaign::plural;
-use super::{bytes, limits, line, name, path, verdict};
+use super::{bytes, limits, line, name, path, sandbox, verdict};
 use crate::output::{Style, Tone};
 
 /// @brief Most groups that have a line. The other forms of the report have them all.
@@ -111,6 +111,7 @@ pub fn triage(campaign: &TriagedCampaign, style: Style) -> String {
     lines.push(format!("campaign   {}", path(&campaign.directory)));
     lines.push(format!("target     {}", path(&campaign.target)));
     lines.push(limits(&campaign.limits));
+    lines.push(sandbox(&campaign.sandbox));
     if let Some(written) = &campaign.written {
         lines.push(format!("report     {}", path(written)));
     }

@@ -11,12 +11,14 @@
 
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use splicefuzz_core::Escaped;
+use splicefuzz_exec::Layer;
 use splicefuzz_os::file::find_program;
-use splicefuzz_os::probe::{self, Access, CorePattern, MemoryControl, Namespaces};
+use splicefuzz_os::probe::{self, CorePattern, MemoryControl};
+use splicefuzz_os::sandbox::{self, Trial};
 
 use crate::limits::{FILE_SIZE, MEMORY, size};
 
@@ -29,8 +31,8 @@ const SHOWN: usize = 300;
 /// last one that arrived was `close_range` with the flag that this uses.
 const OLDEST_KERNEL: (u32, u32) = (5, 11);
 
-/// @brief What this version does with the layers of confinement.
-const NOT_USED: &str = "This version only reports it: the target is not confined yet.";
+/// @brief What this version does with the parts of the confinement that it lacks.
+const NOT_USED: &str = "This version only reports it, and does not use it.";
 
 /// @brief What a check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,7 +115,12 @@ pub struct DoctorReport {
 /// @brief Looks at what this host offers.
 ///
 /// Nothing is changed. The compiler is executed to ask where its libraries are,
-/// and it has to answer within a deadline.
+/// and it has to answer within a deadline. Each layer of the sandbox is used once, in a
+/// process that exists only for that.
+///
+/// @param launcher The program that starts targets in a sandbox, as in
+/// [`SandboxOptions::launcher`](crate::SandboxOptions::launcher). Without one, the
+/// layers are [`Status::Unknown`].
 ///
 /// @return The facts. One that cannot be found out is [`Status::Unknown`], and
 /// the others are still there.
@@ -121,12 +128,12 @@ pub struct DoctorReport {
 /// @example
 ///
 /// ```
-/// let report = splicefuzz::doctor();
+/// let report = splicefuzz::doctor(None);
 /// let kernel = &report.checks[0];
 /// assert_eq!(kernel.name, "kernel");
 /// ```
 #[must_use]
-pub fn doctor() -> DoctorReport {
+pub fn doctor(launcher: Option<&Path>) -> DoctorReport {
     let mut checks = vec![
         kernel(probe::kernel_release()),
         container(probe::container_sign()),
@@ -138,7 +145,11 @@ pub fn doctor() -> DoctorReport {
         file_size_limit(probe::hard_limits().file_size),
         memory_limit(probe::hard_limits().address_space),
     ];
-    checks.extend(Namespaces::ALL.map(|wanted| namespace(wanted, probe::namespaces(wanted))));
+    let trial = match launcher {
+        Some(launcher) => sandbox::probe(launcher).map_err(|error| error.to_string()),
+        None => Err("this program named no launcher".to_owned()),
+    };
+    checks.extend(layers(&trial));
     checks.push(landlock(probe::landlock_abi()));
     checks.push(memory_cgroup(probe::memory_control()));
     checks.extend(clang::checks());
@@ -370,41 +381,49 @@ fn memory_limit(hard: Option<u64>) -> Check {
     )
 }
 
-/// @brief Describes whether some namespaces can be created.
+/// @brief Describes the layers of the sandbox, each of which was really used.
 ///
-/// @param wanted Which ones.
+/// @param trial What became of them, or why nothing did.
 ///
-/// @param access The answer of the kernel.
-///
-/// @return The check.
-fn namespace(wanted: Namespaces, access: io::Result<Access>) -> Check {
-    let (name, purpose) = match wanted {
-        Namespaces::User => (
-            "namespace_user",
-            "It is what lets a normal user create the others.",
-        ),
-        Namespaces::UserPid => (
-            "namespace_user_pid",
-            "It would end every process of a target at once.",
-        ),
-        Namespaces::UserNet => (
-            "namespace_user_net",
-            "It would leave a target without network.",
-        ),
-        Namespaces::UserMount => (
-            "namespace_user_mount",
-            "It would hide the files of the user from a target.",
-        ),
-    };
-    let note = format!("{purpose} {NOT_USED}");
-    match access {
-        Ok(Access::Available) => Check::new(name, Status::Ok, "available", note),
-        Ok(Access::Denied(errno)) => {
-            let value = format!("denied: {}", io::Error::from_raw_os_error(errno));
-            Check::new(name, Status::Missing, value, note)
+/// @return One check for each layer.
+fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
+    Layer::ALL.map(|layer| {
+        let (name, purpose) = match layer {
+            Layer::User => (
+                "namespace_user",
+                "A target has no capability in it, and all the others need it.",
+            ),
+            Layer::Pid => (
+                "namespace_user_pid",
+                "A target reaches only its own processes, and all of them end with it.",
+            ),
+            Layer::Network => ("namespace_user_net", "A target has no network."),
+            Layer::Mount => (
+                "namespace_user_mount",
+                "The home of the user is hidden from a target, and it gets temporary directories \
+                 of its own.",
+            ),
+            Layer::Proc => (
+                "namespace_proc",
+                "A target sees only its own processes in /proc.",
+            ),
+            Layer::Processes => (
+                "process_limit",
+                "A target has a limit on the number of its processes, which counts no other.",
+            ),
+        };
+        let note = format!("{purpose} It is used if it is there, unless `--sandbox off` is given.");
+        match trial {
+            Err(reason) => Check::new(name, Status::Unknown, reason, note),
+            Ok(trial) => match trial.trouble(layer) {
+                None => Check::new(name, Status::Ok, "works", note),
+                Some(trouble) => {
+                    let value = format!("cannot {}: {}", trouble.step, trouble.error());
+                    Check::new(name, Status::Missing, value, note)
+                }
+            },
         }
-        Err(error) => Check::unknown(name, &error, note),
-    }
+    })
 }
 
 /// @brief Describes whether the kernel has Landlock.

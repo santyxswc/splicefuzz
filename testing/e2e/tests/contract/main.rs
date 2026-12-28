@@ -12,6 +12,8 @@
 //! The deliberately wrong executor with processes is in `leaky_executor`. It is
 //! another program because the sweep of these executors would kill its processes.
 
+mod namespaces;
+
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -77,16 +79,63 @@ trait Resident: Executor {
 
 impl Resident for ForkExec {}
 
+/// @brief Lists the children of a process.
+///
+/// @param parent The process.
+///
+/// @return Their PIDs.
+fn children(parent: u32) -> Vec<u32> {
+    let text = std::fs::read_to_string(format!("/proc/{parent}/task/{parent}/children"));
+    let text = text.unwrap_or_default();
+    let words = text.split_whitespace();
+    words.map(|pid| pid.parse().unwrap()).collect()
+}
+
+/// @brief Finds the processes that a target may have between two inputs.
+///
+/// @param server The process that the executor started.
+///
+/// @param claimed The process that the target says its child is.
+///
+/// @return Their PIDs as this process sees them. If the first one is a launcher, the
+/// target is two processes below it, and its numbers are the ones of its namespace.
+fn residents(server: Option<u32>, claimed: Option<u32>) -> Vec<u32> {
+    let is_launcher = |pid: u32| {
+        let arguments = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        arguments
+            .split(|byte| *byte == 0)
+            .any(|argument| argument == b"__splicefuzz-launcher")
+    };
+    let targets = match server {
+        Some(server) if is_launcher(server) => {
+            children(server).into_iter().flat_map(children).collect()
+        }
+        server => Vec::from_iter(server),
+    };
+    let is_claimed = |pid: &u32| {
+        let text = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let line = text.lines().find_map(|line| line.strip_prefix("NSpid:"));
+        let own = line.and_then(|line| line.split_whitespace().last()?.parse().ok());
+        own.is_some() && own == claimed
+    };
+    let below = targets
+        .iter()
+        .copied()
+        .flat_map(children)
+        .filter(is_claimed);
+    let below: Vec<u32> = below.collect();
+    [targets, below].concat()
+}
+
 impl Resident for Forkserver {
     fn residents(&self) -> Vec<u32> {
-        self.server_pid().into_iter().collect()
+        residents(self.server_pid(), None)
     }
 }
 
 impl Resident for Persistent {
     fn residents(&self) -> Vec<u32> {
-        let both = [self.server_pid(), self.claimed_pid()];
-        both.into_iter().flatten().collect()
+        residents(self.server_pid(), self.claimed_pid())
     }
 }
 
@@ -176,6 +225,23 @@ where
     }
 }
 
+/// @brief Describes how the battery starts a process for each input.
+///
+/// @param timeout The deadline.
+///
+/// @param coverage How the target is instrumented.
+///
+/// @return The settings.
+fn process(timeout: Duration, coverage: CoverageMode) -> Settings {
+    Settings {
+        timeout,
+        capture_capacity: LIMITS.diagnostics as u64,
+        coverage,
+        limits: limited(),
+        ..Settings::default()
+    }
+}
+
 /// @brief Creates an executor with a process for each input.
 ///
 /// @param command The target.
@@ -192,14 +258,7 @@ fn fork_exec(
     timeout: Duration,
     coverage: CoverageMode,
 ) -> Result<ForkExec, ExecError> {
-    let settings = Settings {
-        timeout,
-        capture_capacity: LIMITS.diagnostics as u64,
-        coverage,
-        limits: limited(),
-        ..Settings::default()
-    };
-    ForkExec::new(command, settings)
+    ForkExec::new(command, process(timeout, coverage))
 }
 
 /// @brief The target says what an input reaches.
@@ -281,7 +340,14 @@ fn persistent(command: TargetCommand, timeout: Duration) -> Result<Persistent, S
 /// @param args The arguments of the target after the mark.
 fn keeps_the_contract(args: Vec<Arg>) {
     let build = |command, deadline| fork_exec(command, deadline, CoverageMode::Off);
-    let report = check(&Real::new("contract", args, build));
+    keeps_the_contract_without_coverage(&Real::new("contract", args, build));
+}
+
+/// @brief Checks an executor whose target does not say what it reaches.
+///
+/// @param subject Obtains it.
+fn keeps_the_contract_without_coverage(subject: &impl Subject) {
+    let report = check(subject);
     println!("{report}");
     report.assert_kept();
     assert_eq!(report.ran(), 41);
@@ -372,22 +438,19 @@ fn a_child_for_many_inputs_keeps_the_contract() {
 ///
 /// @param executor The executor.
 ///
-/// @param clean The target for new processes.
+/// @param clean The executor with new processes.
 ///
 /// @param timeout The deadline, also for the second time that an input hangs: a
 /// longer one would be later than the contract allows.
 ///
 /// @return The executor.
-///
-/// @retval `Err(_)` There is no target to greet.
 fn confirming<X: Mortal>(
     executor: X,
-    clean: TargetCommand,
+    clean: ForkExec,
     timeout: Duration,
-) -> Result<Confirming<Retrying<X>, ForkExec>, SessionError> {
-    let clean = fork_exec(clean, timeout, COVERAGE)?;
+) -> Confirming<Retrying<X>, ForkExec> {
     let fast = Retrying::new(executor);
-    Ok(Confirming::new(fast, clean, timeout, Some(timeout)))
+    Confirming::new(fast, clean, timeout, Some(timeout))
 }
 
 #[test]
@@ -396,7 +459,8 @@ fn a_new_process_that_confirms_changes_no_answer() {
         "contract-coverage",
         Vec::new(),
         |command: TargetCommand, timeout| {
-            confirming(forkserver(command.clone(), timeout)?, command, timeout)
+            let clean = covered(command.clone(), timeout)?;
+            Ok(confirming(forkserver(command, timeout)?, clean, timeout))
         },
     ));
 }
@@ -409,7 +473,8 @@ fn a_new_process_that_confirms_a_harness_changes_no_answer() {
             args: Vec::new(),
             ..command.clone()
         };
-        confirming(persistent(command, timeout)?, clean, timeout)
+        let clean = covered(clean, timeout)?;
+        Ok(confirming(persistent(command, timeout)?, clean, timeout))
     };
     keeps_the_contract_with_coverage(&Real::new("contract-harness", Vec::new(), build));
 }
@@ -464,7 +529,8 @@ fn a_new_process_that_confirms_keeps_the_contract_with_comparisons() {
             args: Vec::new(),
             ..command.clone()
         };
-        confirming(persistent(command, timeout)?, clean, timeout)
+        let clean = covered(clean, timeout)?;
+        Ok(confirming(persistent(command, timeout)?, clean, timeout))
     };
     keeps_the_contract_with_comparisons(&Real::new("contract-harness-cmp", Vec::new(), build));
 }

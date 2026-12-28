@@ -11,15 +11,17 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
+use splicefuzz::sandbox::RESTART;
 use splicefuzz::{
     BlockSizes, ComparisonReport, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind,
     FuzzReport, LimitOptions, LineageReport, QueueWork, Reproducibility, Schedule, Signal,
     StopReason, Summary, signal_name,
 };
 
-use super::{bytes, limits, path, tenths};
+use super::{bytes, limits, path, sandbox, tenths};
 use crate::output::{Style, Tone};
 
 /// @brief The findings of each kind.
@@ -173,6 +175,10 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         report.timeout.as_millis(),
     ));
     lines.push(limits(&report.limits));
+    let replaced = report.replaced_after().map_or_else(String::new, |most| {
+        format!("; a new one after {}", plural(most.get().into(), "input"))
+    });
+    lines.push(format!("{}{replaced}", sandbox(&report.sandbox)));
     let again = format!(
         "--seed {} --budget {}x{} --executor {executor}",
         report.seed,
@@ -334,6 +340,12 @@ fn choices(report: &FuzzReport) -> String {
         let _ = write!(text, " -x {}", path(dictionary));
     }
     text.push_str(&LimitOptions::from(&report.limits).arguments());
+    text.push_str(&report.sandbox.options.arguments());
+    if report.sandbox_restart != Some(RESTART) {
+        let restart = report.sandbox_restart.map(NonZeroU32::get);
+        let restart = restart.map_or_else(|| "none".to_owned(), |inputs| inputs.to_string());
+        let _ = write!(text, " --sandbox-restart {restart}");
+    }
     text
 }
 

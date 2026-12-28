@@ -99,7 +99,7 @@ fn the_target_decides_and_the_choice_is_told_everywhere() {
         let errors = String::from_utf8(output.stderr).unwrap();
         let persistent = chosen == "persistent";
 
-        let line = errors.lines().next().unwrap();
+        let line = errors.lines().nth(1).unwrap();
         assert!(line.ends_with(&format!(", {chosen} executor")), "{line}");
         assert!(text.contains(&format!("\nexecutor   {chosen}, ")), "{text}");
         let more = if persistent { " --iterations 70" } else { "" };
@@ -422,19 +422,43 @@ fn a_harness_can_be_a_target_of_the_commands_with_one_process() {
     }
 }
 
-/// @brief Finds the children of a process that have a mark.
+/// @brief Gives the parent of a process.
 ///
-/// @param parent The process.
+/// @param pid The process.
 ///
-/// @param mark The mark.
+/// @return The PID of the parent. `None` if the process has ended.
+fn parent(pid: u32) -> Option<u32> {
+    let text = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let mut lines = text.lines();
+    lines
+        .find_map(|line| line.strip_prefix("PPid:"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// @brief Finds the forkservers of a campaign.
 ///
-/// @return Their PIDs.
-fn children(parent: &Child, mark: &str) -> Vec<u32> {
-    let line = format!("PPid:\t{}\n", parent.id());
-    let is_child = |pid: &u32| {
-        fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|text| text.contains(&line))
+/// @param campaign The campaign.
+///
+/// @param mark The mark in the arguments of its target.
+///
+/// @return Their PIDs. Each one is a child of the campaign, or of the two processes
+/// of the launcher that are between them in a sandbox.
+fn servers(campaign: &Child, mark: &str) -> Vec<u32> {
+    let own = campaign.id();
+    let is_server = |pid: &u32| {
+        // A process that has not executed the target yet has the arguments of the
+        // campaign, and is not the target.
+        let program = fs::read_link(format!("/proc/{pid}/exe"));
+        if program.is_ok_and(|path| path == crate::support::binary()) {
+            return false;
+        }
+        let above = parent(*pid);
+        let far = above.and_then(parent).and_then(parent);
+        above == Some(own) || (far == Some(own) && !marked(mark).contains(&above.unwrap_or(0)))
     };
-    marked(mark).into_iter().filter(is_child).collect()
+    marked(mark).into_iter().filter(is_server).collect()
 }
 
 /// @brief Sends a SIGKILL to a process of a target.
@@ -469,9 +493,9 @@ fn a_forkserver_that_somebody_kills_changes_nothing() {
             while killed.len() < kills && child.try_wait().unwrap().is_none() {
                 assert!(begin.elapsed() < LONG, "{killed:?}");
                 // A process that is there twice is not the one of a confirmation.
-                let first = children(&child, &mark);
+                let first = servers(&child, &mark);
                 sleep(Duration::from_millis(10));
-                let second = children(&child, &mark);
+                let second = servers(&child, &mark);
                 if let Some(server) = first.iter().find(|pid| second.contains(pid))
                     && !killed.contains(server)
                 {
@@ -540,7 +564,7 @@ fn a_target_that_cannot_be_started_again_ends_the_campaign() {
         let begin = Instant::now();
         while child.try_wait().unwrap().is_none() {
             assert!(begin.elapsed() < LONG);
-            children(&child, &mark).into_iter().for_each(kill);
+            servers(&child, &mark).into_iter().for_each(kill);
             sleep(Duration::from_millis(5));
         }
         let line = complaint(&finish(child), 4);

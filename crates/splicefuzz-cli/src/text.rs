@@ -22,7 +22,7 @@ use splicefuzz::limits::size;
 use splicefuzz::triage::{Access, AccessKind, Frame, Hints, SourceLocation, Stack, Text};
 use splicefuzz::{
     DoctorReport, Escaped, MemoryLimit, ReportOutcome, ReproReport, Resource, ResourceLimits,
-    Verdict, signal_name,
+    SandboxReport, Verdict, signal_name,
 };
 
 use crate::output::{Style, Tone};
@@ -71,6 +71,7 @@ pub fn repro(report: &ReproReport, style: Style) -> String {
         ),
         format!("target     {}", path(&report.target)),
         limits(&report.limits),
+        sandbox(&report.sandbox),
     ];
     match &result.report {
         ReportOutcome::None => lines.push(NO_REPORT.to_owned()),
@@ -166,6 +167,24 @@ fn limits(limits: &ResourceLimits) -> String {
         ),
     };
     format!("limits     {file}, {memory}")
+}
+
+/// @brief Writes where a target ran.
+///
+/// @param report The sandbox.
+///
+/// @return One line, which says what is not in place too.
+fn sandbox(report: &SandboxReport) -> String {
+    format!("sandbox    {}", report.summary())
+}
+
+/// @brief Writes where the target of a campaign runs, for the standard error.
+///
+/// @param report The sandbox.
+///
+/// @return One line.
+pub fn confined(report: &SandboxReport) -> String {
+    format!("{}\n", sandbox(report))
 }
 
 /// @brief Adds what a report says about the access that failed, if it says

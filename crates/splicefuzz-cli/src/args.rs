@@ -20,12 +20,14 @@ use std::time::Duration;
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use splicefuzz::fuzz::MAX_EDGES;
+use splicefuzz::sandbox::THIS_PROGRAM;
 use splicefuzz::triage::{Precision, SignaturePolicy};
 use splicefuzz::{
-    BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, LimitOptions, Schedule,
+    BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, LimitOptions, SandboxMode,
+    SandboxOptions, Schedule,
 };
 
-use crate::value::Bound;
+use crate::value::{Bound, Restart};
 use crate::{exit, value};
 
 /// @brief The arguments of the program.
@@ -301,6 +303,19 @@ pub struct FuzzArguments {
     /// @brief How much the target may use.
     #[command(flatten)]
     pub limits: LimitArguments,
+    /// @brief Where the target runs.
+    #[command(flatten)]
+    pub sandbox: SandboxArguments,
+    /// @brief After how many inputs the sandbox is replaced.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value = "50000",
+        value_parser = value::restart,
+        help = "Start a target that stays alive again after N inputs, in a new sandbox with empty \
+                temporary directories, or none for never"
+    )]
+    pub sandbox_restart: Restart,
     /// @brief How to write the summary.
     #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the summary")]
     pub format: Format,
@@ -634,6 +649,9 @@ pub struct RunArguments {
     /// @brief How much the target may use.
     #[command(flatten)]
     pub limits: LimitArguments,
+    /// @brief Where the target runs.
+    #[command(flatten)]
+    pub sandbox: SandboxArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,
@@ -759,6 +777,9 @@ pub struct CminArguments {
     /// @brief How much the target may use.
     #[command(flatten)]
     pub limits: LimitArguments,
+    /// @brief Where the target runs.
+    #[command(flatten)]
+    pub sandbox: SandboxArguments,
     /// @brief How to write the result.
     #[arg(long, value_enum, default_value_t = Format::Text, help = "Format of the output")]
     pub format: Format,
@@ -820,6 +841,92 @@ impl From<LimitArguments> for LimitOptions {
             oom_is_bug: arguments.oom_is_bug,
         }
     }
+}
+
+/// @brief The arguments about where a target runs.
+#[derive(Debug, Args)]
+pub struct SandboxArguments {
+    /// @brief Whether there is a sandbox.
+    #[arg(
+        long = "sandbox",
+        value_enum,
+        value_name = "MODE",
+        default_value_t = Confinement::Auto,
+        help = "Whether the target gets namespaces of its own: no network, only its own processes, \
+                and your home, /root, /run, /mnt, /media and the output directory hidden"
+    )]
+    pub mode: Confinement,
+    /// @brief What else is hidden.
+    #[arg(
+        long = "sandbox-hide",
+        value_name = "PATH",
+        help = "Hide this file or directory from the target too. Can be repeated"
+    )]
+    pub hide: Vec<PathBuf>,
+    /// @brief What is shown.
+    #[arg(
+        long = "sandbox-show",
+        value_name = "PATH",
+        help = "Show this file or directory to the target, read-only, although it is hidden: a \
+                library that it needs, for example. The program is always there. Can be repeated"
+    )]
+    pub show: Vec<PathBuf>,
+    /// @brief Most bytes in the temporary directories.
+    #[arg(
+        long = "sandbox-tmp-size",
+        value_name = "SIZE",
+        default_value = "64MiB",
+        value_parser = value::size,
+        help = "Most bytes in /tmp, /var/tmp and /dev/shm together, which are new and empty for \
+                the target"
+    )]
+    pub temporary_size: u64,
+    /// @brief Most processes.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value = "256",
+        value_parser = value::number,
+        help = "Most processes and threads of the target at the same time, or none. It needs the \
+                sandbox, because without it the others of the user would count"
+    )]
+    pub process_limit: Bound,
+}
+
+impl From<SandboxArguments> for SandboxOptions {
+    /// @brief Gives the sandbox of the options.
+    ///
+    /// @param arguments The options.
+    ///
+    /// @return The options of the library, with this program as the launcher.
+    fn from(arguments: SandboxArguments) -> Self {
+        Self {
+            mode: match arguments.mode {
+                Confinement::Auto => SandboxMode::Auto,
+                Confinement::Require => SandboxMode::Require,
+                Confinement::Off => SandboxMode::Off,
+            },
+            launcher: Some(THIS_PROGRAM.into()),
+            hide: arguments.hide,
+            show: arguments.show,
+            temporary_size: arguments.temporary_size,
+            processes: arguments.process_limit.0,
+        }
+    }
+}
+
+/// @brief The values of `--sandbox`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Confinement {
+    /// @brief What this machine allows.
+    #[value(help = "What this machine allows. The output says what is in place and what is not")]
+    Auto,
+    /// @brief All of it.
+    #[value(help = "All of it, or the target is not run")]
+    Require,
+    /// @brief None of it.
+    #[value(help = "None of it: the target can do what you can")]
+    Off,
 }
 
 /// @brief The arguments about how a signature is made.
@@ -962,6 +1069,9 @@ pub struct TriageArguments {
     /// @brief How much the target may use.
     #[command(flatten)]
     pub limits: LimitArguments,
+    /// @brief Where the target runs.
+    #[command(flatten)]
+    pub sandbox: SandboxArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,
@@ -1087,6 +1197,9 @@ pub struct TminArguments {
     /// @brief How much the target may use.
     #[command(flatten)]
     pub limits: LimitArguments,
+    /// @brief Where the target runs.
+    #[command(flatten)]
+    pub sandbox: SandboxArguments,
     /// @brief Whether addresses stay without names.
     #[arg(
         long,

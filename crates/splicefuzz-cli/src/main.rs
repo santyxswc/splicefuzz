@@ -59,8 +59,14 @@ use crate::exit::Exit;
 /// @brief Runs the command given in the arguments, or the compiler if that is
 /// what the name of the program asks for.
 ///
+/// With the private first argument that only a fuzzer gives, it is the launcher of a
+/// target and does nothing else.
+///
 /// @return The exit code. See [`Exit`].
 fn main() -> ExitCode {
+    // The launcher of a target is this program too. It has to have one thread and no
+    // state, so nothing comes before this.
+    splicefuzz::sandbox::enter(std::env::args_os());
     let mut words = std::env::args_os();
     if let Some(language) = words.next().as_deref().and_then(cc::language) {
         return cc::run_as_compiler(language, words.collect());

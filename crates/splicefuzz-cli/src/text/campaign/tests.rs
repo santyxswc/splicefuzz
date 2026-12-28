@@ -12,10 +12,11 @@
 use std::num::NonZeroU32;
 
 use splicefuzz::{
-    BlockSizes, Budget, CampaignConfig, Cost, MemoryLimit, Mutations, ResourceLimits, Signal,
-    TargetGuards, Trimmed,
+    BlockSizes, Budget, CampaignConfig, Cost, Layer, LayerState, MemoryLimit, Mutations,
+    ResourceLimits, Signal, TargetGuards, Trimmed,
 };
 
+use super::super::tests::no_sandbox;
 use super::*;
 
 /// @brief Some findings of three kinds.
@@ -74,6 +75,8 @@ fn report() -> FuzzReport {
             memory: MemoryLimit::AddressSpace(2 << 30),
             ..ResourceLimits::default()
         },
+        sandbox: no_sandbox(),
+        sandbox_restart: Some(RESTART),
         no_room: None,
         log_error: None,
     }
@@ -92,6 +95,7 @@ fn a_campaign_takes_a_few_lines_and_starts_with_its_seed() {
          \x20 timeout: 1 saved, 0 repeated, 1 over the limit\n\
          executor   persistent, with a deadline of 120 ms, and 41 inputs run again in a new process\n\
          limits     1GiB for a file, 2GiB of address space\n\
+         sandbox    none: why\n\
          repeat     --seed 7 --budget 2000x --deterministic --executor persistent --iterations 50\n\
          seeds      3 used, 0 skipped\n\
          target     /t\\x1b\n\
@@ -142,10 +146,42 @@ fn what_was_doubtful_is_told() {
              executor   forkserver, with a deadline of 120 ms, and 1 input run again in a new \
              process\n\
              limits     1GiB for a file, 2GiB of address space\n\
+             sandbox    none: why\n\
              repeat     --seed 7 --budget 2000x --deterministic --executor forkserver\n"
         );
         assert!(text.contains(&expected), "{text}");
     }
+}
+
+#[test]
+fn a_sandbox_that_is_replaced_says_when_and_can_be_asked_for_again() {
+    let mut report = report();
+    report.sandbox.layers = vec![
+        (Layer::User, LayerState::InPlace),
+        (Layer::Pid, LayerState::InPlace),
+        (Layer::Network, LayerState::Missing("b".to_owned())),
+        (Layer::Mount, LayerState::Missing("a".to_owned())),
+        (Layer::Proc, LayerState::Missing("a".to_owned())),
+        (Layer::Processes, LayerState::Off),
+    ];
+    report.sandbox.options.hide = vec!["/a b".into()];
+    report.sandbox.options.show = vec!["/c".into()];
+    report.sandbox.options.processes = None;
+    report.sandbox.options.temporary_size = 1 << 20;
+    report.sandbox_restart = NonZeroU32::new(9);
+    let text = fuzz(&report, Style::PLAIN);
+    let line = "\nsandbox    user, pid; no network: b; no mount, proc: a; no process outlives it; \
+                a new one after 9 inputs\n";
+    assert!(text.contains(line), "{text}");
+    let options = " --sandbox-hide '/a b' --sandbox-show /c --sandbox-tmp-size 1MiB \
+                   --process-limit none --sandbox-restart 9 --executor ";
+    assert!(text.contains(options), "{text}");
+    // Each input has a sandbox of its own, or there is none to replace.
+    report.executor = ExecutorKind::ForkExec;
+    report.sandbox_restart = None;
+    let text = fuzz(&report, Style::PLAIN);
+    assert!(text.contains("no process outlives it\n"), "{text}");
+    assert!(text.contains(" --sandbox-restart none "), "{text}");
 }
 
 #[test]

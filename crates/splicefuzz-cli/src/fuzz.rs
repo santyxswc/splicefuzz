@@ -11,7 +11,7 @@
 
 use splicefuzz::{
     CoverageMode, Error, Event, EventSink, ExecError, ExecutorKind, FuzzOptions, GreetingError,
-    Mutations, SessionError, StopOnSignal, Watcher,
+    Mutations, SandboxReport, SessionError, StopOnSignal, Watcher,
 };
 
 use crate::args::{Format, FuzzArguments};
@@ -37,6 +37,15 @@ impl Watcher for Progress {
     /// @param executor The executor.
     fn chosen(&mut self, executor: ExecutorKind) {
         self.executor = Some(executor);
+    }
+
+    /// @brief Says where the target runs.
+    ///
+    /// @param sandbox What is in place, and what is not.
+    fn confined(&mut self, sandbox: &SandboxReport) {
+        if !self.quiet {
+            output::print_error(&text::confined(sandbox));
+        }
     }
 
     /// @brief Writes a warning at once, also if the progress is not wanted.
@@ -134,6 +143,8 @@ pub fn run(arguments: FuzzArguments) -> Exit {
         hang_timeout: arguments.hang_timeout,
         max_len: arguments.max_len,
         limits: arguments.limits.into(),
+        sandbox: arguments.sandbox.into(),
+        sandbox_restart: arguments.sandbox_restart.0,
         seed: arguments.seed,
         budget: arguments.budget,
         deterministic: arguments.deterministic,

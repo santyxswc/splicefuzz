@@ -132,12 +132,13 @@ fn the_text_of_a_report_is_short_and_then_the_output_follows() {
     assert!(lines[1].starts_with("elapsed    ") && lines[1].ends_with(" ms"));
     assert!(lines[2].starts_with("input      /") && lines[2].ends_with(" (0 bytes)"));
     assert!(lines[3].starts_with("target     /") && lines[3].ends_with("/heap-overflow"));
+    assert!(lines[5].starts_with("sandbox    "), "{text}");
     assert_eq!(
-        lines[5],
+        lines[6],
         "report     AddressSanitizer: heap-buffer-overflow"
     );
-    assert!(lines[6].starts_with("access     write of 1 byte at 0x"));
-    assert_eq!(lines[7], "stack (no names: symbolization was turned off)");
+    assert!(lines[7].starts_with("access     write of 1 byte at 0x"));
+    assert_eq!(lines[8], "stack (no names: symbolization was turned off)");
     let title = lines
         .iter()
         .position(|line| line.starts_with("standard error: "))
@@ -175,7 +176,7 @@ fn undefined_behavior_has_a_report_too() {
 
     let output = run("text-ubsan", &["--no-symbolize"], "signed-overflow", &[]);
     let text = stdout(&output, 1);
-    let lines: Vec<&str> = text.lines().skip(5).take(5).collect();
+    let lines: Vec<&str> = text.lines().skip(6).take(5).collect();
     assert_eq!(
         lines[0],
         "report     UndefinedBehaviorSanitizer: signed-integer-overflow"
@@ -256,7 +257,9 @@ fn a_target_without_a_slash_is_looked_up_in_the_path() {
 fn the_target_has_only_the_variables_it_was_given() {
     let output = repro()
         .env("GITHUB_TOKEN", "example")
-        .args(["--no-symbolize", "--env", "A=1", "--env", "B=x=y"])
+        // A sandbox adds `TMPDIR`, which has a test of its own.
+        .args(["--sandbox", "off", "--no-symbolize"])
+        .args(["--env", "A=1", "--env", "B=x=y"])
         .arg(input("variables", b""))
         .arg("--")
         .arg(splicefuzz_e2e::program("environment"))

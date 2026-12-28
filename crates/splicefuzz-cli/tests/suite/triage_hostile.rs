@@ -276,7 +276,8 @@ fn a_directory_with_more_names_than_the_limit_is_refused() {
 fn a_report_that_cannot_be_written_is_a_failure() {
     let found = Found::new("hostile-write", &[(FIRST, b"k")]);
     // The target removes the directory of the groups while it is used.
-    let mut command = found.triage("--report");
+    // In a sandbox it does not see it.
+    let mut command = found.triage("--sandbox off --report");
     command.arg(&found.report).args(["--", "sh", "-c"]);
     command.arg("rmdir \"$0/groups\"; kill -SEGV $$");
     command.arg(&found.report);

@@ -53,7 +53,7 @@ Nothing is installed on your machine except Docker. The compilers and every tool
 ./dev.sh clean                  # give the build volume back; --all removes everything
 ```
 
-Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile of the container.
+Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile of the container. Those tests have `namespaces` in their names. Without `SPLICEFUZZ_TEST_NAMESPACES=available` they are skipped and say so, and in the plain container the others check what happens where nothing is allowed. A test that needs a target without a sandbox passes `--sandbox off`, so that it does the same in both.
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
 
@@ -81,7 +81,7 @@ CI runs these, and a pull request is merged only when they pass. Run them first:
 ./dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 ./dev.sh cargo test --workspace --locked            # unit, integration and doc tests
 ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available \
-    cargo nextest run --locked -p splicefuzz-os -p splicefuzz-cli namespaces
+    cargo nextest run --locked -p splicefuzz-cli -p splicefuzz-e2e namespaces
 ./dev.sh env RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --locked
 ./dev.sh cargo xtask layers                         # which crate may depend on which
 ./dev.sh cargo xtask doc-style                      # file headers and documentation tags

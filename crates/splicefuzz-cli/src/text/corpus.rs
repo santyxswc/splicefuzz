@@ -12,7 +12,7 @@
 use splicefuzz::{CminReport, Verdict};
 
 use super::campaign::{name as signal, plural};
-use super::{bytes, path, verdict};
+use super::{bytes, path, sandbox, verdict};
 use crate::output::{Style, Tone};
 
 /// @brief Lays out what became of a corpus.
@@ -90,6 +90,7 @@ pub fn cmin(report: &CminReport, style: Style) -> String {
         plural(report.executions, "execution")
     ));
     lines.push(format!("target     {}", path(&report.target)));
+    lines.push(sandbox(&report.sandbox));
     lines.push(format!("output     {}", path(&report.output)));
     lines.push(String::new());
     lines.join("\n")

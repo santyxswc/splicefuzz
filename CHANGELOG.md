@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **The target runs in namespaces of its own where the system allows them.** It has no network, sees only its own processes, and finds an empty directory in place of the home of the user, `/root`, `/run`, `/mnt`, `/media` and the output directory. Its temporary directories are new, with at most 64 MiB and one file for each 1024 bytes of that. Nothing that it starts outlives it, and it has at most 256 processes. splicefuzz starts it through a launcher, which is splicefuzz itself ([ADR 0015](docs/adr/0015-launcher-of-the-target.md)). [`docs/cli.md`](docs/cli.md#sandbox) says what it does and what it does not.
+- `--sandbox auto|require|off`, `--sandbox-hide`, `--sandbox-show`, `--sandbox-tmp-size` and `--process-limit` in every command that runs a target, and `--sandbox-restart` in `fuzz`. `require` refuses to run if one layer is missing.
+- The output says which layers were in place and why the others were not: the line `sandbox` of every command, a line at the start of a campaign, the object `sandbox` in the JSON except in the one of `triage`, and lines in `splicefuzz/parameters`.
+- A target that cannot start because of what is hidden gets an error that lists it and names the options that help.
 - **Every command that runs a target limits what it can use.** `--file-size-limit` is for each file that it writes, and `--memory-limit` for its memory: the address space, or each single allocation if the target has AddressSanitizer, MemorySanitizer, ThreadSanitizer or HWAddressSanitizer. `none` turns one off. [`docs/cli.md`](docs/cli.md#limits) says what they do not limit.
 - **A verdict for a target that goes over the limit on the size of a file.** It is no finding. `fuzz` counts these inputs in the line `over limit` and in `limited`, and warns if they are more than half. `cmin` and `triage` list them.
 - `--oom-is-bug`: an allocation that a sanitizer refuses ends the target with a report. By default `malloc` gives a null pointer, as before.
@@ -16,15 +20,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The sandbox is on by default, as `--sandbox auto`.** A target that needs the network, a file of the home directory, or a program or library in it has to be given `--sandbox-show PATH` or `--sandbox off`. What it writes in `/tmp` is gone when it ends. It gets the variable `TMPDIR` if it was not given one. Where namespaces are denied, as in most containers, it runs as before.
+- **Each start of a target costs some milliseconds more in the sandbox** ([measured](docs/performance.md#what-the-sandbox-costs)). It shows in `--executor forkexec`, and hardly in the other two.
+- `doctor` tries the layers for real, with mounts and a `/proc`, and not only the creation of the namespaces. The values are `works` or the step that failed, and there are two more checks, `namespace_proc` and `process_limit`.
+- The symbolizer of `showmap` runs in the sandbox of the target.
 - **The limits are on by default: 1 GiB for a file and 2 GiB for memory.** A target that needs more has to be given `--file-size-limit` or `--memory-limit`. **A script or another program that starts one with AddressSanitizer needs `--memory-limit none`**, because its own file does not show the sanitizer. The messages say so.
 - **`repro` and `showmap` have a new exit code, 5**, for a target that ended at a limit.
 - `--env ASAN_OPTIONS=max_allocation_size_mb=...` is refused if it is not what `--memory-limit` says. A target with MemorySanitizer, ThreadSanitizer or HWAddressSanitizer gets `allocator_may_return_null` and `max_allocation_size_mb` in the variable of that sanitizer.
 - `fuzz` and `tmin` say in other words that no seed is left and that there is nothing to keep, because a limit is one more reason.
 - In the libraries: `Verdict` has the variant `LimitReached`, with a `Resource`. `Launch`, `Settings`, `SessionSettings`, the options and the reports have fields for the limits, and `Summary` and the event `Progress` have `limited`. `CalibrationOutcome`, `ExecError` and `GreetingError` have new variants. `Watcher` has the function `warned`, which does nothing by default.
+- In the libraries, for the sandbox: the options and the reports have a field `sandbox`, `Settings` and `SessionSettings` too, and `SessionSettings` has `restart`. `Error`, `ExecError` and `SpawnError` have new variants, and `Watcher` has the function `confined`, which does nothing by default. `Supervisor` is no longer `Copy`. `doctor` takes the program that is the launcher. `splicefuzz_os::probe::namespaces` is gone, and `splicefuzz_os::sandbox::probe` does more. **A program that uses the library gets no sandbox until it names a launcher** in `SandboxOptions::launcher`.
 
 ### Security
 
-- A target cannot write a file of any size any more, or without a sanitizer reserve any amount of memory. **With a sanitizer, many small allocations still have no limit**, and nothing limits the number of files or of processes. The target is still not confined ([threat model](docs/threat-model.md#what-the-limits-leave-open)).
+- A target cannot write a file of any size any more, or without a sanitizer reserve any amount of memory. **With a sanitizer, many small allocations still have no limit**, and nothing limits the number of files ([threat model](docs/threat-model.md#what-the-limits-leave-open)).
+- **A target in the sandbox reaches no network, no process of the host and no file of the home directory**, and has no capability. [The threat model](docs/threat-model.md#the-sandbox) has the list, with a test for each claim.
+- **It can still write in every file that you can write and that is not hidden**, and use a lot of memory. Where namespaces are denied it can do whatever you can, and the run goes on: look at the line `sandbox`, or use `--sandbox require`. [What is left open](docs/threat-model.md#what-the-sandbox-leaves-open) is a list too.
 
 ## [0.7.0] - 2026-12-28
 

@@ -23,6 +23,7 @@ use super::ShowmapReport;
 use crate::fuzz::report::Guards;
 use crate::limits::InPlace;
 use crate::repro::Symbolizer;
+use crate::sandbox;
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -45,6 +46,8 @@ struct Document {
     guards: Guards,
     /// @brief How much the target could use.
     limits: InPlace,
+    /// @brief Where the target ran.
+    sandbox: sandbox::InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Who was asked for names.
@@ -168,6 +171,7 @@ impl Serialize for ShowmapReport {
             target: escaped_path(&self.target),
             guards: self.guards.into(),
             limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
             cleanup_complete: self.cleanup_complete,
             symbolizer: (&self.symbolizer).into(),
             positions: self

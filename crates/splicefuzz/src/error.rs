@@ -75,6 +75,21 @@ pub enum Error {
     /// @brief The target could not be run.
     #[error(transparent)]
     Execution(#[from] ExecError),
+    /// @brief The options ask for every layer of the sandbox, and this machine does not
+    /// allow one. Nothing was run.
+    #[error("the target was not run, because `--sandbox require` asks for every layer: {0}")]
+    NoSandbox(String),
+    /// @brief A path cannot be hidden from the target or shown to it.
+    #[error(
+        "cannot hide or show {} in the sandbox",
+        Escaped::truncated(path.as_os_str().as_bytes(), SHOWN)
+    )]
+    SandboxPath {
+        /// @brief The path.
+        path: PathBuf,
+        /// @brief The reason.
+        source: io::Error,
+    },
     /// @brief The target has coverage, and does not stay alive to take inputs. No
     /// input was run.
     #[error(
@@ -303,6 +318,7 @@ fn execution_class(error: &ExecError) -> ErrorClass {
             source: SpawnError::Execute(_),
             ..
         }
+        | ExecError::Hidden { .. }
         | ExecError::Greeting { .. }
         | ExecError::Table { .. } => ErrorClass::Environment,
         _ => ErrorClass::Infrastructure,
@@ -340,6 +356,7 @@ impl Error {
                 _ => ErrorClass::Environment,
             },
             Self::TargetNotFound(_)
+            | Self::NoSandbox(_)
             | Self::NoDriver(_)
             | Self::NoComparisonLog(_)
             | Self::CompilerNotFound(_)
@@ -353,6 +370,7 @@ impl Error {
             }) if error.kind() != io::ErrorKind::NotFound => ErrorClass::Infrastructure,
             Self::Input { .. }
             | Self::Placeholder(_)
+            | Self::SandboxPath { .. }
             | Self::NotSaved(_)
             | Self::Seeds(_)
             | Self::NoSeeds { .. }
@@ -386,7 +404,7 @@ impl Error {
 
 #[cfg(test)]
 mod tests {
-    use splicefuzz_exec::{GreetingError, Protection, Step};
+    use splicefuzz_exec::{GreetingError, Missing, Protection, Step};
     use splicefuzz_os::directory::{FileName, Operation};
     use splicefuzz_proto::ProtoError;
     use splicefuzz_store::{SkipReason, StoredFile};
@@ -482,6 +500,27 @@ mod tests {
         for (error, class) in cases {
             assert_eq!(error.class(), class, "{error:?}");
         }
+    }
+
+    #[test]
+    fn a_machine_without_a_layer_is_the_host_and_a_path_is_an_argument() {
+        let missing = Error::NoSandbox("none".into());
+        assert_eq!(missing.class(), ErrorClass::Environment);
+        let path = Error::SandboxPath {
+            path: "/a\x1b".into(),
+            source: io::ErrorKind::NotFound.into(),
+        };
+        assert_eq!(path.class(), ErrorClass::Rejected);
+        assert_eq!(
+            path.to_string(),
+            r"cannot hide or show /a\x1b in the sandbox"
+        );
+        let hidden = Error::from(ExecError::Hidden {
+            program: "/a".into(),
+            missing: Missing::Library,
+            hidden: vec!["/home".into()],
+        });
+        assert_eq!(hidden.class(), ErrorClass::Environment);
     }
 
     #[test]

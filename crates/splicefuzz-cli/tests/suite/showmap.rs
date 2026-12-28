@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
-use crate::support::{complaint, has_symbolizer, input, parse, splicefuzz, stdout};
+use crate::support::{complaint, has_symbolizer, input, parse, splicefuzz, stdout, take_sandbox};
 
 /// @brief The start of `splicefuzz showmap`, with a long deadline and no core
 /// dump.
@@ -87,13 +87,14 @@ fn an_edge_has_its_count_its_place_and_its_line() {
     assert_eq!(lines[0], "verdict    completed with exit code 0");
     assert!(lines[1].ends_with(" (2 bytes)"), "{text}");
     assert_eq!(lines[2], format!("target     {}", path.display()));
-    let reached = lines.len() - 5;
+    let reached = lines.len() - 6;
+    assert!(lines[3].starts_with("sandbox    "), "{text}");
     assert!(
-        lines[3].starts_with(&format!("reached    {reached} of ")),
+        lines[4].starts_with(&format!("reached    {reached} of ")),
         "{text}"
     );
-    assert_eq!(lines[4], "position  count  place");
-    let visit = lines[5..]
+    assert_eq!(lines[5], "position  count  place");
+    let visit = lines[6..]
         .iter()
         .find(|line| line.split_whitespace().nth(1) == Some("7") && line.contains(" visit "));
     if has_symbolizer() {
@@ -104,7 +105,7 @@ fn an_edge_has_its_count_its_place_and_its_line() {
         );
         assert!(words[4].contains("coverage.c:"), "{text}");
     }
-    let positions: Vec<usize> = lines[5..]
+    let positions: Vec<usize> = lines[6..]
         .iter()
         .map(|line| line.split_whitespace().next().unwrap().parse().unwrap())
         .collect();
@@ -120,6 +121,7 @@ fn the_json_output_has_the_fields_of_the_document() {
         "coverage",
     );
     let mut report = parse(&stdout(&output, 0));
+    take_sandbox(&mut report);
     let positions = report["positions"].take();
     let first = &positions[0];
     let path = splicefuzz_e2e::program("coverage");
@@ -155,6 +157,7 @@ fn the_json_output_has_the_fields_of_the_document() {
                 "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
                 "oom_is_bug": false,
             },
+            "sandbox": null,
             "target": path.to_str().unwrap(),
             "guards": {"announced": null, "late": 0, "all_placed": true},
             "cleanup_complete": true,

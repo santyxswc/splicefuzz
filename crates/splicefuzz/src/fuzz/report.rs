@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::{Serialize, Serializer};
 use splicefuzz_engine::{CampaignConfig, Summary};
-use splicefuzz_exec::{ResourceLimits, SessionError, TargetGuards};
+use splicefuzz_exec::{Layer, ResourceLimits, SessionError, TargetGuards};
 use splicefuzz_monitor::json::{
     self, Coverage, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
 };
@@ -27,6 +27,7 @@ use splicefuzz_store::{Skipped, StoreError, StoredFile};
 use super::ExecutorKind;
 use crate::limits::{self, InPlace};
 use crate::repro::LEFT_BEHIND;
+use crate::sandbox::{self, SandboxReport};
 use crate::target::escaped_path;
 
 /// @brief Name and version of the format.
@@ -96,6 +97,10 @@ pub struct FuzzReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
+    /// @brief After how many inputs a target that stays alive was started again.
+    pub sandbox_restart: Option<NonZeroU32>,
     /// @brief The limit on memory, if a sanitizer that the file of the target does not
     /// show could not start under it.
     pub no_room: Option<u64>,
@@ -131,6 +136,16 @@ impl FuzzReport {
     #[must_use]
     pub fn log(&self) -> PathBuf {
         self.output.join(StoredFile::Events.to_string())
+    }
+
+    /// @brief Tells how long a target that stays alive kept its sandbox.
+    ///
+    /// @return After how many inputs it got a new one. `None` if it kept it, had none, or
+    /// got one for each input.
+    #[must_use]
+    pub fn replaced_after(&self) -> Option<NonZeroU32> {
+        let stays = self.executor != ExecutorKind::ForkExec && self.sandbox.has(Layer::Pid);
+        self.sandbox_restart.filter(|_| stays)
     }
 
     /// @brief Lists what deserves the look of a person.
@@ -305,6 +320,10 @@ struct Document {
     incomplete_sweeps: u64,
     /// @brief How much the target could use.
     limits: InPlace,
+    /// @brief Where the target ran.
+    sandbox: sandbox::InPlace,
+    /// @brief After how many inputs the sandbox is replaced.
+    sandbox_restart: Option<NonZeroU32>,
     /// @brief Whether nothing of the target was left at the end.
     cleanup_complete: bool,
     /// @brief The log.
@@ -429,6 +448,8 @@ impl Serialize for FuzzReport {
             },
             incomplete_sweeps: self.incomplete_sweeps,
             limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
+            sandbox_restart: self.replaced_after(),
             cleanup_complete: self.cleanup_complete,
             log: LogState {
                 path: escaped_path(&self.log()),
@@ -447,6 +468,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::sandbox::SandboxOptions;
 
     /// @brief A campaign in which nothing happened.
     fn report() -> FuzzReport {
@@ -482,6 +504,8 @@ mod tests {
             incomplete_sweeps: 0,
             cleanup_complete: true,
             limits: ResourceLimits::default(),
+            sandbox: SandboxOptions::default().resolve().unwrap().report,
+            sandbox_restart: None,
             no_room: None,
             log_error: None,
         }

@@ -263,7 +263,8 @@ fn write_package(page: &mut String, group: &Group, package: &Package<'_>) -> fmt
     writeln!(
         page,
         "In this directory. A relative path among the arguments of the target is one of the \
-         directory where the triage was started. The target is not confined.\n"
+         directory where the triage was started. The target is confined only as far as \
+         the options of the command and this system allow.\n"
     )?;
     // Nothing is markup in an indented block, and nothing in one line ends it. A
     // backslash stays as it is: the command is for a shell, which gives it a meaning.

@@ -12,12 +12,15 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use splicefuzz_engine::Symbolizer;
+use splicefuzz_os::file::{ReadError, open_regular};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
+use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor};
 use splicefuzz_triage::{Limits, Symbol, SymbolsError, parse_symbols};
 use thiserror::Error;
@@ -63,8 +66,8 @@ pub enum SymbolizerError {
 /// with which it would ask a server about the program under test. It has a
 /// deadline, and its answer a maximum.
 ///
-/// @warning It reads the debug information of the target with your permissions,
-/// and is not confined.
+/// @warning It reads the debug information of the target with your permissions. Give
+/// it a sandbox with [`LlvmSymbolizer::within`].
 ///
 /// @warning The same as for [`ForkExec`](crate::ForkExec): this process adopts
 /// the orphans of its descendants, and each question kills every child that
@@ -97,6 +100,44 @@ impl LlvmSymbolizer {
         })
     }
 
+    /// @brief Starts the symbolizer in a sandbox from now on.
+    ///
+    /// @param sandbox The sandbox. `None` is where this process runs.
+    ///
+    /// @return The symbolizer.
+    #[must_use]
+    pub fn within(mut self, sandbox: Option<Sandbox>) -> Self {
+        self.supervisor = self.supervisor.within(sandbox);
+        self
+    }
+
+    /// @brief Gives the symbolizer a way to a module.
+    ///
+    /// The target chose the path, so it decides nothing about the sandbox. If the
+    /// file is hidden there, the symbolizer gets it open.
+    ///
+    /// @param module The module.
+    ///
+    /// @return The path for the symbolizer, and the descriptor that it needs for it.
+    ///
+    /// @retval `Err(_)` It cannot be opened.
+    fn way_to(&self, module: &Path) -> Result<(PathBuf, Option<OwnedFd>), SymbolizerError> {
+        let Some(sandbox) = self.supervisor.sandbox() else {
+            return Ok((module.to_owned(), None));
+        };
+        let resolved = module.canonicalize()?;
+        if !sandbox.hides(&resolved) {
+            return Ok((module.to_owned(), None));
+        }
+        let file = open_regular(&resolved).map_err(|error| match error {
+            ReadError::System(source) => SymbolizerError::System(source),
+            _ => SymbolizerError::Module,
+        })?;
+        let file = OwnedFd::from(file);
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        Ok((path.into(), Some(file)))
+    }
+
     /// @brief Runs the symbolizer once.
     ///
     /// @param module The program or library.
@@ -112,7 +153,8 @@ impl LlvmSymbolizer {
         let complaints = CappedCapture::new(COMPLAINTS)?;
         // One argument, so no path can be taken for an option.
         let mut object = OsString::from("--obj=");
-        object.push(module);
+        let (path, file) = self.way_to(module)?;
+        object.push(path);
         let launch = Launch {
             program: self.program.clone(),
             args: vec![object, "--print-address".into()],
@@ -120,7 +162,7 @@ impl LlvmSymbolizer {
             stdin: Some(questions.reader()?),
             stdout: Some(answer.writer()?),
             stderr: complaints.writer()?,
-            inherit: Vec::new(),
+            inherit: file.into_iter().collect(),
             core_dumps: CoreDumps::Suppress,
             limits: splicefuzz_os::spawn::Limits::default(),
         };

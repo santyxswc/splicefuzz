@@ -21,6 +21,7 @@ use super::json::{Asked, Input};
 use super::{Prepared, ShowmapOptions, about_names, explained, prepare};
 use crate::limits::InPlace;
 use crate::repro::{self, Symbolizer};
+use crate::sandbox::{self, SandboxReport};
 use crate::target::escaped_path;
 use crate::{Error, Escaped, ResourceLimits, Verdict, limits};
 
@@ -65,6 +66,8 @@ pub struct ComparisonsReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl ComparisonsReport {
@@ -132,6 +135,7 @@ impl ComparisonsReport {
         }
         found.extend(about_names(&self.symbolizer, &self.modules, &self.unnamed));
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if !self.cleanup_complete {
             found.push(repro::LEFT_BEHIND.to_owned());
         }
@@ -154,7 +158,7 @@ impl ComparisonsReport {
 ///
 /// @retval `Err(_)` The errors of [`showmap`](super::showmap()).
 ///
-/// @warning The target is not confined, as for [`showmap`](super::showmap()).
+/// @warning What a target can do is the same as for [`showmap`](super::showmap()).
 pub fn comparisons(options: ShowmapOptions) -> Result<ComparisonsReport, Error> {
     let Prepared {
         mut executor,
@@ -165,6 +169,7 @@ pub fn comparisons(options: ShowmapOptions) -> Result<ComparisonsReport, Error> 
         symbolizer,
         mut lookup,
         limits,
+        sandbox,
         ..
     } = prepare(options)?;
     if !executor.guards().is_some_and(|known| known.has_log) {
@@ -188,6 +193,7 @@ pub fn comparisons(options: ShowmapOptions) -> Result<ComparisonsReport, Error> 
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
         limits,
+        sandbox,
     })
 }
 
@@ -206,6 +212,8 @@ struct Document {
     target: String,
     /// @brief How much the target could use.
     limits: InPlace,
+    /// @brief Where the target ran.
+    sandbox: sandbox::InPlace,
     /// @brief Whether nothing of the target was left.
     cleanup_complete: bool,
     /// @brief Who was asked for names.
@@ -361,6 +369,7 @@ impl Serialize for ComparisonsReport {
             input: Input::new(&self.input, self.input_len),
             target: escaped_path(&self.target),
             limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
             cleanup_complete: self.cleanup_complete,
             symbolizer: (&self.symbolizer).into(),
             refused: match &self.log {

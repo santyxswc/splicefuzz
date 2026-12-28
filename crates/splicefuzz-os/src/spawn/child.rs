@@ -224,6 +224,18 @@ impl Child {
         })
     }
 
+    /// @brief Executes another path than the one that the program is told.
+    ///
+    /// @param path A path to the same program.
+    ///
+    /// @return The same child.
+    ///
+    /// @retval `Err(_)` The path has a zero byte.
+    pub(super) fn through(mut self, path: &std::path::Path) -> Result<Self, NulError> {
+        self.program = CString::new(path.as_os_str().as_bytes())?;
+        Ok(self)
+    }
+
     /// @brief Protects the new process and executes the program.
     ///
     /// @param inherit Descriptors that stay open.

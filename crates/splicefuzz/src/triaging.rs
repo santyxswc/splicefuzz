@@ -11,7 +11,7 @@
 
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::time::Duration;
 
 use splicefuzz_engine::{Case, Known, Reproduction, Triage, Triaged};
@@ -29,9 +29,10 @@ use splicefuzz_triage::{
 use crate::fuzz::MAX_LEN;
 use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, ReproReport, Symbolizer, is_near_limit};
+use crate::sandbox::SandboxReport;
 use crate::{Error, ReadError, ResourceLimits, target};
 
-mod command;
+pub(crate) mod command;
 
 /// @brief Why an input of `not-reproduced` is not run.
 const NOT_AGAIN: &str = "the campaign already ran it in a new process, and it did not fail again";
@@ -136,6 +137,8 @@ pub struct TriagedCampaign {
     pub oddities: Oddities,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl TriagedCampaign {
@@ -254,6 +257,7 @@ impl TriagedCampaign {
             ));
         }
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if odd.left_behind > 0 {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -290,6 +294,7 @@ impl TriagedCampaign {
             symbolizer: self.symbolizer.clone(),
             cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
             limits: self.limits,
+            sandbox: self.sandbox.clone(),
             result,
         };
         let odd = &mut self.oddities;
@@ -405,7 +410,9 @@ fn list(output: &OutputDirectory) -> Result<Listed, StoreError> {
 ///
 /// @retval `Err(Error::Report(_))` A part of the report was not written.
 ///
-/// @warning The target is not confined. It can do whatever this process can.
+/// @warning Without the sandbox of the options, or where the system allows none, the
+/// target can do whatever this process can. In it, it can still write in every file that
+/// this process can write and that is not hidden.
 pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
     let run = &options.run;
     let max_input_len = u32::try_from(run.max_len)
@@ -418,31 +425,25 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
             timeout: run.timeout,
         });
     }
-    let command = TargetCommand {
-        args: target::arguments(&run.args)?,
-        program: target::resolve(&run.target)?,
-    };
-    // Found now, so that no directory is created for a target that is not there.
-    check_program(&command.program).map_err(|source| ExecError::Start {
-        program: command.program.clone(),
-        source: SpawnError::Execute(source),
-    })?;
-    let limits = StoreLimits {
-        max_input_len,
-        ..StoreLimits::default()
-    };
-    let output = OutputDirectory::open(&run.input, limits).map_err(Error::NotSaved)?;
+    let command = find_command(run)?;
+    let output = open_output(&run.input, max_input_len)?;
     let Listed { cases, left_out } = list(&output).map_err(Error::NotSaved)?;
     let root = options.source_root.as_ref();
+    let symbolizer = Symbolizer::choose(run.symbolize);
+    let mut confined = run.sandbox.resolve()?;
+    // What the target writes there would be read as a finding of the campaign.
+    confined.hide(&run.input)?;
+    let confined = confined.about(&command.args, Some(&symbolizer));
     let mut campaign = TriagedCampaign {
         report: TriageReport::new(b"", options.policy, options.limits),
         directory: run.input.clone(),
         target: command.program.clone(),
         written: options.report.clone(),
         source_root: root.map(|root| path::absolute(root).unwrap_or_else(|_| root.clone())),
-        symbolizer: Symbolizer::choose(run.symbolize),
+        symbolizer,
         oddities: Oddities::default(),
         limits: run.limits.resolve(&command.program),
+        sandbox: confined.report.clone(),
     };
     let settings = Settings {
         timeout: run.timeout,
@@ -452,10 +453,17 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         sanitizers: campaign.symbolizer.policy(),
         coverage: CoverageMode::Off,
         limits: campaign.limits,
+        sandbox: confined.sandbox.clone(),
     };
     let mut executor = ForkExec::new(command, settings)?;
     let written = options.report.as_deref().map(ReportDirectory::create);
     let written = written.transpose().map_err(Error::Output)?;
+    if let Some(report) = &options.report {
+        let mut confined = confined;
+        confined.hide(report)?;
+        executor.set_sandbox(confined.sandbox);
+        campaign.sandbox = confined.report;
+    }
 
     let name = campaign.target.as_os_str().as_bytes();
     let mut triage = Triage::new(name, options.policy, options.limits);
@@ -506,6 +514,43 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         campaign.write(to)?;
     }
     Ok(campaign)
+}
+
+/// @brief Opens the output directory of a campaign.
+///
+/// @param path The directory.
+///
+/// @param max_input_len Largest input that is read.
+///
+/// @return The directory.
+///
+/// @retval `Err(_)` It is not the output of a campaign.
+fn open_output(path: &Path, max_input_len: u32) -> Result<OutputDirectory, Error> {
+    let limits = StoreLimits {
+        max_input_len,
+        ..StoreLimits::default()
+    };
+    OutputDirectory::open(path, limits).map_err(Error::NotSaved)
+}
+
+/// @brief Finds the target.
+///
+/// @param run The options of a run.
+///
+/// @return The program and its arguments.
+///
+/// @retval `Err(_)` An argument is not valid, or the program is not there or cannot be
+/// executed. It is found out now, so that no directory is created for it.
+fn find_command(run: &ReproOptions) -> Result<TargetCommand, Error> {
+    let command = TargetCommand {
+        args: target::arguments(&run.args)?,
+        program: target::resolve(&run.target)?,
+    };
+    check_program(&command.program).map_err(|source| ExecError::Start {
+        program: command.program.clone(),
+        source: SpawnError::Execute(source),
+    })?;
+    Ok(command)
 }
 
 /// @brief Says why a file was not read.

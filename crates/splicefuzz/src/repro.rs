@@ -23,6 +23,7 @@ use splicefuzz_os::file::{find_program, read_regular};
 use splicefuzz_triage::{Cause, Limits, SANITIZER_SIGNAL};
 
 use crate::limits::{self, LimitOptions};
+use crate::sandbox::{SandboxOptions, SandboxReport};
 use crate::{Error, target};
 
 mod json;
@@ -65,6 +66,9 @@ pub struct ReproOptions {
     pub capture_capacity: u64,
     /// @brief How much it may use. [`LimitOptions::default`] by default.
     pub limits: LimitOptions,
+    /// @brief Where it runs. [`SandboxOptions::default`] by default, which is no sandbox
+    /// until a launcher is named.
+    pub sandbox: SandboxOptions,
 }
 
 impl ReproOptions {
@@ -88,6 +92,7 @@ impl ReproOptions {
             core_dumps: CoreDumps::Allow,
             capture_capacity: 1 << 20,
             limits: LimitOptions::default(),
+            sandbox: SandboxOptions::default(),
         }
     }
 }
@@ -178,6 +183,8 @@ pub struct ReproReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl ReproReport {
@@ -263,6 +270,7 @@ impl ReproReport {
         let hidden = self.limits.hides_sanitizer(&self.result.diagnostics);
         found.extend(hidden.map(limits::no_room));
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -310,12 +318,16 @@ pub(crate) fn prepare(options: &ReproOptions) -> Result<(Vec<u8>, TargetCommand)
 /// @retval `Err(Error::Execution(_))` The variables or the limits are not valid, or
 /// the target could not be run.
 ///
-/// @warning The target is not confined. It can do whatever this process can.
+/// @warning Without the sandbox of the options, or where the system allows none, the
+/// target can do whatever this process can. In it, it can still write in every file that
+/// this process can write and that is not hidden.
 pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
     let (input, command) = prepare(&options)?;
     let program = command.program.clone();
     let symbolizer = Symbolizer::choose(options.symbolize);
     let limits = options.limits.resolve(&program);
+    let confined = options.sandbox.resolve()?;
+    let confined = confined.about(&command.args, Some(&symbolizer));
     let settings = Settings {
         timeout: options.timeout,
         capture_capacity: options.capture_capacity,
@@ -324,6 +336,7 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         sanitizers: symbolizer.policy(),
         coverage: CoverageMode::Off,
         limits,
+        sandbox: confined.sandbox,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let result = splicefuzz_engine::repro(&mut executor, &input, &Limits::default())?;
@@ -336,6 +349,7 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
         limits,
+        sandbox: confined.report,
         result,
     })
 }

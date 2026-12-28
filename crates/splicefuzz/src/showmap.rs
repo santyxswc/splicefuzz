@@ -25,6 +25,7 @@ use splicefuzz_proto::AddressTable;
 
 use crate::fuzz::{MAX_EDGES, report};
 use crate::repro::{self, ReproOptions, Symbolizer};
+use crate::sandbox::SandboxReport;
 use crate::{Error, ExecError, Verdict, limits, target};
 
 mod comparisons;
@@ -120,6 +121,8 @@ pub struct ShowmapReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl ShowmapReport {
@@ -144,6 +147,7 @@ impl ShowmapReport {
             .collect();
         found.extend(about_names(&self.symbolizer, &self.modules, &self.unnamed));
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if !self.cleanup_complete {
             found.push(repro::LEFT_BEHIND.to_owned());
         }
@@ -164,9 +168,10 @@ impl ShowmapReport {
 /// [`ExecError::Greeting`] the target is not instrumented, or its coverage
 /// cannot be read. With [`ExecError::Table`] it did not say where its edges are.
 ///
-/// @warning The target is not confined. It can do whatever this process can. The
-/// symbolizer reads the debug information of the target, and is not confined
-/// either.
+/// @warning Without the sandbox of the options, or where the system allows none, the
+/// target can do whatever this process can. In it, it can still write in every file that
+/// this process can write and that is not hidden. The
+/// symbolizer reads the debug information of the target, in the same sandbox.
 pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
     let Prepared {
         mut executor,
@@ -178,6 +183,7 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
         mut lookup,
         path,
         limits,
+        sandbox,
     } = prepare(options)?;
     let Shown {
         verdict,
@@ -210,6 +216,7 @@ pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
         limits,
+        sandbox,
     })
 }
 
@@ -233,6 +240,8 @@ struct Prepared {
     lookup: Option<LlvmSymbolizer>,
     /// @brief How much it may use.
     limits: ResourceLimits,
+    /// @brief Where it and the symbolizer run.
+    sandbox: SandboxReport,
 }
 
 /// @brief Reads the input and asks the target about itself.
@@ -247,6 +256,9 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
     let program = command.program.clone();
     let symbolizer = options.choose();
     let limits = options.run.limits.resolve(&program);
+    let confined = options.run.sandbox.resolve()?;
+    // The symbolizer is a program of this process, and is there although it is hidden.
+    let confined = confined.about(&command.args, None);
     let settings = Settings {
         timeout: options.run.timeout,
         capture_capacity: options.run.capture_capacity,
@@ -258,18 +270,19 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
             maximum: options.max_edges,
         },
         limits,
+        sandbox: confined.sandbox.clone(),
     };
     let mut executor = ForkExec::new(command, settings)?;
     let table = executor.addresses()?;
     let lookup = match &symbolizer {
-        Symbolizer::Program(path) => Some(
-            LlvmSymbolizer::new(path.clone(), SYMBOLIZER_BUDGET).map_err(|source| {
-                ExecError::System {
-                    step: Step::Supervise,
-                    source,
-                }
-            })?,
-        ),
+        Symbolizer::Program(path) => {
+            let lookup = LlvmSymbolizer::new(path.clone(), SYMBOLIZER_BUDGET);
+            let lookup = lookup.map_err(|source| ExecError::System {
+                step: Step::Supervise,
+                source,
+            })?;
+            Some(lookup.within(confined.sandbox))
+        }
         Symbolizer::NotFound | Symbolizer::Disabled => None,
     };
     let modules = table.as_ref().map_or_else(Vec::new, |table| {
@@ -294,6 +307,7 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
         symbolizer,
         lookup,
         limits,
+        sandbox: confined.report,
     })
 }
 

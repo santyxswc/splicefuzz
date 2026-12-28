@@ -22,6 +22,7 @@ use splicefuzz_triage::{Signature, SignaturePolicy};
 use crate::fuzz::MAX_EDGES;
 use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, Symbolizer, prepare};
+use crate::sandbox::SandboxReport;
 use crate::watched::Watched;
 use crate::{Error, ExecError, GreetingError, ResourceLimits, save_new};
 
@@ -134,6 +135,8 @@ pub struct TminReport {
     pub cleanup_complete: bool,
     /// @brief How much the target could use.
     pub limits: ResourceLimits,
+    /// @brief Where the target ran.
+    pub sandbox: SandboxReport,
 }
 
 impl TminReport {
@@ -167,6 +170,7 @@ impl TminReport {
             ));
         }
         found.extend(limits::about(&self.limits));
+        found.extend(self.sandbox.warnings());
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -205,7 +209,9 @@ impl TminReport {
 ///
 /// @retval `Err(Error::Unstable { .. })` The input does not do the same each time.
 ///
-/// @warning The target is not confined. It can do whatever this process can.
+/// @warning Without the sandbox of the options, or where the system allows none, the
+/// target can do whatever this process can. In it, it can still write in every file that
+/// this process can write and that is not hidden.
 pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
     let TminOptions { run, output, .. } = &options;
     let (input, command) = prepare(run)?;
@@ -217,9 +223,11 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
     }
     check_parent(output)?;
     let target = command.program.clone();
+    let mut confined = run.sandbox.resolve()?.about(&command.args, None);
     let (sanitizers, coverage) = match options.keep {
         Keep::Signature(_) => {
             let symbolizer = Symbolizer::choose(run.symbolize);
+            confined = confined.about(&command.args, Some(&symbolizer));
             (symbolizer.policy(), CoverageMode::Off)
         }
         Keep::Edges { max_edges } => (
@@ -236,6 +244,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         sanitizers,
         coverage,
         limits,
+        sandbox: confined.sandbox,
     };
     let mut executor = Watched::new(ForkExec::new(command, settings)?, limits);
     let mut config = TminConfig::default();
@@ -277,6 +286,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         },
         cleanup_complete: !executor.left_behind,
         limits,
+        sandbox: confined.report,
         result,
         input: options.run.input,
         output: options.output,

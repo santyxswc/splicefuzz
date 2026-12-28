@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStringExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::io::Errno;
 use rustix::process::{PidfdFlags, Resource};
@@ -25,10 +25,8 @@ use splicefuzz_core::Signal;
 use crate::spawn::Limits;
 
 mod cgroup;
-mod namespaces;
 
 pub use cgroup::{MemoryControl, memory_control};
-pub use namespaces::{Access, Namespaces, namespaces};
 
 /// @brief What the kernel does with a core dump.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +85,36 @@ pub fn hard_limits() -> Limits {
         file_size: rustix::process::getrlimit(Resource::Fsize).maximum,
         address_space: rustix::process::getrlimit(Resource::As).maximum,
     }
+}
+
+/// @brief Finds the home directories of the user.
+///
+/// @return The one in the variable `HOME` and the one in `/etc/passwd`, if they are
+/// absolute paths. They can be the same, and need not exist.
+#[must_use]
+pub fn homes() -> Vec<PathBuf> {
+    let known = fs::read("/etc/passwd").unwrap_or_default();
+    let known = home_in(&known, rustix::process::getuid().as_raw());
+    let named = std::env::var_os("HOME").map(PathBuf::from);
+    let homes = named.into_iter().chain(known);
+    homes.filter(|home| home.is_absolute()).collect()
+}
+
+/// @brief Finds the home of a user in the list of the users.
+///
+/// @param users What `/etc/passwd` has.
+///
+/// @param user The number of the user.
+///
+/// @return The home of the first entry with that number.
+fn home_in(users: &[u8], user: u32) -> Option<PathBuf> {
+    let user = user.to_string();
+    users.split(|byte| *byte == b'\n').find_map(|line| {
+        let mut fields = line.split(|byte| *byte == b':');
+        let is_it = fields.nth(2)? == user.as_bytes();
+        let home = fields.nth(2)?;
+        is_it.then(|| OsString::from_vec(home.to_vec()).into())
+    })
 }
 
 /// @brief Reads the release of the kernel, such as `6.12.3-1-generic`.

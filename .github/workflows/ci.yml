@@ -104,9 +104,18 @@ jobs:
       - name: Run the tests that start processes in one process
         run: ./dev.sh cargo test --locked --package splicefuzz-os --package splicefuzz-e2e --package splicefuzz --package splicefuzz-cli --tests
       # The steps above run where namespaces are denied. This one runs where
-      # they are allowed, and the same tests expect the other answer.
+      # they are allowed, and the same tests expect the other answer. What they
+      # execute counts too: much of the launcher runs nowhere else.
+      # Ubuntu takes the capabilities away from a user namespace created by a
+      # program without its own AppArmor profile, whatever the container allows.
+      # The namespace is created, and then nothing can be done in it. The value
+      # that the runner came with is kept, for the record at the end.
+      - name: Allow unprivileged user namespaces
+        run: |
+          sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/apparmor-userns"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the tests about namespaces where they are allowed
-        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo nextest run --locked --profile ci --package splicefuzz-os --package splicefuzz-cli namespaces
+        run: ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available cargo llvm-cov nextest --locked --profile ci --no-report --package splicefuzz-cli --package splicefuzz-e2e namespaces
       # The threshold is for the crates that ship. The development tasks in
       # xtask are tested, and are left out of the figure because much of what
       # they do is running other programs. The code in testing does not ship.
@@ -120,15 +129,21 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       # What a hosted runner allows, on the runner itself and in the two kinds
-      # of container. It is kept as evidence, and nothing is required of it.
+      # of container. It is kept as evidence, and nothing is required of it. The
+      # first three are with the restriction of Ubuntu as the runner came, and
+      # the last two without it, as the tests about namespaces ran.
       - name: Record what the runner and the containers offer
         run: |
           mkdir "$RUNNER_TEMP/doctor"
           rustup toolchain install
+          sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$(cat "$RUNNER_TEMP/apparmor-userns")"
           cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/runner.json"
           ./dev.sh cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/container.json"
           ./dev.sh userns cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/container-userns.json"
-          for place in runner container container-userns; do
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/runner-unrestricted.json"
+          ./dev.sh userns cargo run --quiet --locked --package splicefuzz-cli -- doctor --format json > "$RUNNER_TEMP/doctor/container-userns-unrestricted.json"
+          for place in runner container container-userns runner-unrestricted container-userns-unrestricted; do
             echo "### splicefuzz doctor: $place"
             echo '```json'
             cat "$RUNNER_TEMP/doctor/$place.json"
