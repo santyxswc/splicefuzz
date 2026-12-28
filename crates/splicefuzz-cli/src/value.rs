@@ -26,6 +26,8 @@ pub enum ValueError {
     Duration,
     /// @brief It is not a size.
     Size,
+    /// @brief It is not a limit.
+    Bound,
     /// @brief It is zero.
     Zero,
     /// @brief It is too large to be counted.
@@ -50,6 +52,9 @@ impl fmt::Display for ValueError {
         f.write_str(match self {
             Self::Duration => "a time is a whole number of seconds, or one followed by s or ms",
             Self::Size => "a size is a whole number of bytes, or one followed by KiB, MiB or GiB",
+            Self::Bound => {
+                "a limit is none, or a whole number of bytes, or one followed by KiB, MiB or GiB"
+            }
             Self::Zero => "it must be more than zero",
             Self::TooLarge => "it is too large",
             Self::Variable => "a variable is NAME=VALUE, with a name that is not empty",
@@ -114,6 +119,32 @@ pub fn size(text: &str) -> Result<u64, ValueError> {
     positive(digits, ValueError::Size)?
         .checked_mul(unit)
         .ok_or(ValueError::TooLarge)
+}
+
+/// @brief A limit, or `None` for no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bound(pub Option<u64>);
+
+/// @brief Reads a limit: a [`size`], or `none`.
+///
+/// @param text The value of the option.
+///
+/// @return The limit.
+///
+/// @retval `Err(_)` It has another form, or is zero or more than a file can have.
+pub fn bound(text: &str) -> Result<Bound, ValueError> {
+    if text == "none" {
+        return Ok(Bound(None));
+    }
+    let bytes = size(text).map_err(|error| match error {
+        ValueError::Size => ValueError::Bound,
+        error => error,
+    })?;
+    // The kernel counts the bytes of a file with a sign.
+    if i64::try_from(bytes).is_err() {
+        return Err(ValueError::TooLarge);
+    }
+    Ok(Bound(Some(bytes)))
 }
 
 /// @brief Reads the maximum length of an input, in the form of a [`size`].
@@ -244,6 +275,20 @@ mod tests {
         }
         assert_eq!(size("0MiB"), Err(ValueError::Zero));
         assert_eq!(size("18446744073709551615GiB"), Err(ValueError::TooLarge));
+    }
+
+    #[test]
+    fn a_limit_is_a_size_or_none() {
+        assert_eq!(bound("none"), Ok(Bound(None)));
+        assert_eq!(bound("2GiB"), Ok(Bound(Some(2 << 30))));
+        assert_eq!(bound("9223372036854775807"), Ok(Bound(Some(u64::MAX >> 1))));
+        for text in ["", "None", "no", "unlimited", "-1", "1GB", " none"] {
+            assert_eq!(bound(text), Err(ValueError::Bound), "{text:?}");
+        }
+        assert_eq!(bound("0"), Err(ValueError::Zero));
+        for text in ["9223372036854775808", "18446744073709551615GiB"] {
+            assert_eq!(bound(text), Err(ValueError::TooLarge), "{text:?}");
+        }
     }
 
     #[test]

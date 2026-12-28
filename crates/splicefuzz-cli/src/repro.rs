@@ -29,6 +29,7 @@ pub fn options(arguments: RunArguments) -> ReproOptions {
     let target = words.next().unwrap_or_default();
     ReproOptions {
         max_len: arguments.max_len,
+        limits: arguments.limits.into(),
         args: words.collect(),
         timeout: arguments.timeout,
         env: arguments.env,

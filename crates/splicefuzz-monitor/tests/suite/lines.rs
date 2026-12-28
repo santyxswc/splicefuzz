@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde_json::Value;
 use splicefuzz_core::coverage::{Buckets, Novelty};
 use splicefuzz_core::lineage::EntryId;
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{
     Budget, Calibration, CalibrationOutcome, CampaignConfig, Cost, Coverage, Event, EventSink as _,
     FindingCounts, FindingKind, Origin, ProgressInterval, QueueWork, Reproducibility, StopReason,
@@ -138,6 +138,12 @@ fn what_happens_to_an_input_has_its_verdict() {
             r#"{"kind":"crashed","signal":6,"signal_name":"SIGABRT"}"#,
         ),
         (Verdict::TimedOut, r#"{"kind":"timed_out"}"#),
+        (
+            Verdict::LimitReached {
+                resource: Resource::FileSize,
+            },
+            r#"{"kind":"limit_reached","resource":"file_size"}"#,
+        ),
     ] {
         for slow in [false, true] {
             let fields = format!(r#""event":"seed_run","entry":4,"verdict":{text},"slow":{slow}"#);
@@ -200,18 +206,20 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
             executions: 1000,
             findings: findings.clone(),
             slow: 7,
+            limited: 3,
             coverage: None,
             queue: QueueWork::default(),
             elapsed: Duration::from_micros(1_234_567),
         }),
         expected(&format!(
-            r#""event":"progress","executions":1000,{text},"slow":7,"elapsed_us":1234567"#
+            r#""event":"progress","executions":1000,{text},"slow":7,"limited":3,"elapsed_us":1234567"#
         ))
     );
     let mut summary = Summary {
         executions: 2000,
         findings,
         slow: 7,
+        limited: 3,
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: None,
@@ -221,7 +229,7 @@ fn the_counts_are_the_same_in_the_progress_and_at_the_end() {
     assert_eq!(
         line(&Event::Finished(summary.clone())),
         expected(&format!(
-            r#""event":"finished","executions":2000,{text},"slow":7,"stop":"budget_spent","first_timeout":null,"elapsed_us":18446744073709551615"#
+            r#""event":"finished","executions":2000,{text},"slow":7,"limited":3,"stop":"budget_spent","first_timeout":null,"elapsed_us":18446744073709551615"#
         ))
     );
     summary.stop = StopReason::StopRequested;
@@ -294,18 +302,20 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
             executions: 10,
             findings: findings.clone(),
             slow: 7,
+            limited: 3,
             coverage: Some(coverage),
             queue,
             elapsed: Duration::ZERO,
         }),
         expected(&format!(
-            r#""event":"progress","executions":10,{known},"slow":7,{reached},"elapsed_us":0"#
+            r#""event":"progress","executions":10,{known},"slow":7,"limited":3,{reached},"elapsed_us":0"#
         ))
     );
     let summary = Summary {
         executions: 10,
         findings,
         slow: 7,
+        limited: 3,
         stop: StopReason::BudgetSpent,
         reproducibility: Reproducibility::Kept,
         coverage: Some(coverage),
@@ -315,7 +325,7 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
     assert_eq!(
         line(&Event::Finished(summary)),
         expected(&format!(
-            r#""event":"finished","executions":10,{known},"slow":7,"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
+            r#""event":"finished","executions":10,{known},"slow":7,"limited":3,"stop":"budget_spent","first_timeout":null,{reached},"elapsed_us":0"#
         ))
     );
 }
@@ -402,6 +412,7 @@ fn an_entry_is_told_when_it_is_added_and_when_it_is_calibrated() {
         (CalibrationOutcome::Stable, r#""stable""#),
         (CalibrationOutcome::Unstable, r#""unstable""#),
         (CalibrationOutcome::Slow, r#""slow""#),
+        (CalibrationOutcome::Limited, r#""limited""#),
         (CalibrationOutcome::Unfinished, r#""unfinished""#),
         (
             CalibrationOutcome::Finding(FindingKind::TimedOut),

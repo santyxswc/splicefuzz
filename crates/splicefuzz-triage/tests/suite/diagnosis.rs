@@ -9,7 +9,7 @@
 
 //! @brief What happened in a run, with reports that are true, false and broken.
 
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_triage::{Cause, Diagnosis, Limits, ReportOutcome, SANITIZER_SIGNAL, diagnose};
 
 use crate::{fixtures, ubsan};
@@ -62,6 +62,9 @@ fn cause(diagnosis: &Diagnosis) -> &'static str {
 fn every_run_has_an_answer() {
     let limits = Limits::default();
     let completed = Verdict::Completed { exit_code: 1 };
+    let over = Verdict::LimitReached {
+        resource: Resource::FileSize,
+    };
     for (verdict, text, expected) in [
         (crashed(6), ASAN, "asan"),
         (crashed(6), UBSAN, "ubsan"),
@@ -75,6 +78,8 @@ fn every_run_has_an_answer() {
         (crashed(8), UBSAN, "signal"),
         (Verdict::TimedOut, ASAN, "timeout"),
         (completed, UBSAN, "none"),
+        (over, "", "none"),
+        (over, ASAN, "none"),
     ] {
         let diagnosis = diagnose(verdict, text.as_bytes(), &limits);
         assert_eq!(cause(&diagnosis), expected, "{verdict:?} {text}");

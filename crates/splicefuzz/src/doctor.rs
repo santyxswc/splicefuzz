@@ -18,6 +18,8 @@ use splicefuzz_core::Escaped;
 use splicefuzz_os::file::find_program;
 use splicefuzz_os::probe::{self, Access, CorePattern, MemoryControl, Namespaces};
 
+use crate::limits::{FILE_SIZE, MEMORY, size};
+
 mod clang;
 
 /// @brief Longest value, in bytes, that is repeated from the host.
@@ -133,6 +135,8 @@ pub fn doctor() -> DoctorReport {
         pidfd(probe::has_pidfd()),
         child_subreaper(probe::has_child_subreaper()),
         core_pattern(probe::core_pattern(), probe::core_limit_is_zero()),
+        file_size_limit(probe::hard_limits().file_size),
+        memory_limit(probe::hard_limits().address_space),
     ];
     checks.extend(Namespaces::ALL.map(|wanted| namespace(wanted, probe::namespaces(wanted))));
     checks.push(landlock(probe::landlock_abi()));
@@ -281,7 +285,8 @@ fn core_pattern(pattern: io::Result<CorePattern>, limit_is_zero: bool) -> Check 
                 let note = "The kernel starts this program for each crash, even with a limit of \
                             0. Only a limit of 1 byte stops it, and the hard limit of this \
                             process is 0 and cannot be raised: splicefuzz cannot suppress the \
-                            dumps here.";
+                            dumps here. Start it with a hard limit that is not 0, which \
+                            `ulimit -Hc` shows.";
                 Check::new(name, Status::Warning, value, note)
             } else {
                 let note = format!(
@@ -306,6 +311,63 @@ fn core_pattern(pattern: io::Result<CorePattern>, limit_is_zero: bool) -> Check 
         ),
         Err(error) => Check::unknown(name, &error, default),
     }
+}
+
+/// @brief Describes a limit of a target, which the hard one of this process can lower.
+///
+/// @param name Name of the check.
+///
+/// @param default The limit that the commands have by default.
+///
+/// @param hard The hard limit of this process.
+///
+/// @param note What the limit does.
+///
+/// @return The check.
+fn limit(name: &'static str, default: u64, hard: Option<u64>, note: &str) -> Check {
+    match hard {
+        Some(hard) if hard < default => Check::new(
+            name,
+            Status::Warning,
+            size(hard),
+            format!(
+                "{note} The default is {}, and the hard limit of this process is lower.",
+                size(default)
+            ),
+        ),
+        _ => Check::new(name, Status::Ok, size(default), note),
+    }
+}
+
+/// @brief Describes the limit on the size of a file.
+///
+/// @param hard The hard limit of this process.
+///
+/// @return The check.
+fn file_size_limit(hard: Option<u64>) -> Check {
+    limit(
+        "file_size_limit",
+        FILE_SIZE,
+        hard,
+        "A target that writes a larger file is ended, and it is no finding. `--file-size-limit` \
+         changes it.",
+    )
+}
+
+/// @brief Describes the limit on memory.
+///
+/// @param hard The hard limit of this process.
+///
+/// @return The check.
+fn memory_limit(hard: Option<u64>) -> Check {
+    limit(
+        "memory_limit",
+        MEMORY,
+        hard,
+        "It is the address space of a target. One with AddressSanitizer, or another sanitizer \
+         that needs much, has this limit for each allocation and none for all of them together. \
+         `--memory-limit` changes it.",
+    )
 }
 
 /// @brief Describes whether some namespaces can be created.

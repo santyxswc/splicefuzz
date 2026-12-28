@@ -115,7 +115,7 @@ fn there_has_to_be_a_seed_that_completes() {
     assert_eq!(error, CampaignError::NoUsableSeed { seeds: 3 });
     assert_eq!(
         error.to_string(),
-        "no seed is left to mutate: all 3 crashed or timed out"
+        "no seed is left to mutate: all 3 crashed, timed out or went over a limit"
     );
     assert_eq!(ports.executor.calls(), 3);
     assert_eq!(ports.findings.saved.len(), 3);

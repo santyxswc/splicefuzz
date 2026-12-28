@@ -9,7 +9,7 @@
 
 //! @brief The report of a triage and its page in Markdown.
 
-use splicefuzz_core::Verdict;
+use splicefuzz_core::{Resource, Verdict};
 use splicefuzz_triage::{
     Added, CLASS_NOTE, Class, Full, Limits, Origin, Package, SignaturePolicy, TriageLimits,
     TriageReport, diagnose, markdown, package_page,
@@ -229,6 +229,26 @@ fn an_input_that_is_not_a_finding_is_listed_with_the_reason() {
         "- `other`: crashed with signal 6",
         "- `quiet`: completed with exit code 7, and left a report of a sanitizer",
         "- `link\\x60`: `it is\\x0a\\x60a link\\x60`",
+    ] {
+        assert!(page.lines().any(|it| it == line), "{line}\n{page}");
+    }
+}
+
+#[test]
+fn an_input_that_ends_at_a_limit_is_not_a_finding_and_says_so() {
+    let mut report = empty();
+    let over = Verdict::LimitReached {
+        resource: Resource::FileSize,
+    };
+    let silent = diagnose(over, b"", &Limits::default());
+    let written = diagnose(over, ASAN.as_bytes(), &Limits::default());
+    assert_eq!(report.add(b"log", &silent), Ok(Added::NotReproduced));
+    assert_eq!(report.add(b"text", &written), Ok(Added::NotReproduced));
+    assert_eq!(report.findings(), 0);
+    let page = markdown(&report);
+    for line in [
+        "- `log`: ended at the limit on the size of a file",
+        "- `text`: ended at the limit on the size of a file, and left a report of a sanitizer",
     ] {
         assert!(page.lines().any(|it| it == line), "{line}\n{page}");
     }

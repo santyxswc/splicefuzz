@@ -26,6 +26,7 @@ fn sleeper() -> Running {
             stderr: File::create("/dev/null").unwrap().into(),
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
         })
         .unwrap()
 }

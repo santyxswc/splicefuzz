@@ -30,6 +30,7 @@ use splicefuzz_proto::channel::End;
 use crate::confirm::{Attempt, Candidate, Mortal};
 use crate::coverage::TargetGuards;
 use crate::fork_exec::TargetCommand;
+use crate::limits::ResourceLimits;
 use crate::session::{
     Forking, Greeted, Launched, Outcome, Persisting, Run, Session, SessionError, SessionSettings,
 };
@@ -204,15 +205,17 @@ impl<M> Served<M> {
 ///
 /// @param run What happened.
 ///
+/// @param limits What the target may use.
+///
 /// @return The execution.
 ///
 /// @retval `Err(SessionError::ChildEnded(_))` The input was not run.
-fn judge(run: Run) -> Result<Execution, SessionError> {
+fn judge(run: Run, limits: &ResourceLimits) -> Result<Execution, SessionError> {
     let verdict = match run.outcome {
         // The driver exits with 0 if every input was run.
         Outcome::Done => Verdict::Completed { exit_code: 0 },
         Outcome::Ended(End::Code(exit_code)) => Verdict::Completed { exit_code },
-        Outcome::Ended(End::Signal(signal)) => Verdict::Crashed { signal },
+        Outcome::Ended(End::Signal(signal)) => limits.judge(signal),
         Outcome::TimedOut => Verdict::TimedOut,
         Outcome::EndedBefore(end) => return Err(SessionError::ChildEnded(end)),
     };
@@ -357,7 +360,7 @@ impl Executor for Forkserver {
         let timeout = self.served.timeout;
         let run = self.served.ready()?.run(input, timeout)?;
         self.served.collect(trace)?;
-        judge(run)
+        judge(run, &self.served.settings.limits)
     }
 
     /// @brief Gives what the child wrote to its standard error.
@@ -552,20 +555,24 @@ impl Persistent {
     fn try_input(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Attempt, SessionError> {
         self.served.forget(trace);
         let timeout = self.served.timeout;
+        let limits = self.served.settings.limits;
         self.prepare()?;
         let mut run = self.served.ready()?.run(input, timeout)?;
         if let Outcome::EndedBefore(end) = run.outcome {
-            if let End::Signal(signal) = end {
+            // It exited by itself after its answer, or went over a limit. Neither
+            // is a crash that somebody has to hear about.
+            if let End::Signal(signal) = end
+                && limits.judge(signal).is_finding()
+            {
                 self.bury()?;
                 return Ok(Attempt::Late(signal));
             }
-            // It exited by itself after its answer, which is no crash.
             self.child = None;
             self.prepare()?;
             run = self.served.ready()?.run(input, timeout)?;
         }
         self.served.collect(trace)?;
-        let mut execution = judge(run)?;
+        let mut execution = judge(run, &limits)?;
         match (run.outcome, self.child) {
             (Outcome::Done, Some(before)) => {
                 let ran = before.saturating_add(1);
@@ -573,7 +580,7 @@ impl Persistent {
                 if ran >= self.iterations.get()
                     && let Some(signal) = self.retire()?
                 {
-                    execution.verdict = Verdict::Crashed { signal };
+                    execution.verdict = limits.judge(signal);
                 } else if self.child.is_some() {
                     self.remember(input);
                 }

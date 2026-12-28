@@ -21,7 +21,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `fuzz` acepta además diccionarios (`-x`), y une el principio de una entrada con el final de otra cuando su cola ya no da nada nuevo. Cada mecanismo tiene su opción, y en [`docs/ablation.md`](docs/ablation.md) (en inglés) está lo que vale cada uno, también cuando no vale nada que se haya podido medir.
 - `splicefuzz cmin` copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
 - `splicefuzz lineage` reconstruye una entrada guardada a partir de la semilla de la que viene, y muestra cada operación.
-- `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer o de UndefinedBehaviorSanitizer que haya dejado.
+- `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal, tiempo agotado o un límite) y lee el informe de AddressSanitizer o de UndefinedBehaviorSanitizer que haya dejado.
 - `splicefuzz triage` ejecuta otra vez los fallos y los cuelgues de una campaña y junta en un grupo los que probablemente son el mismo error. Escribe un informe en Markdown, JSON y SARIF y, por cada grupo, un directorio con una entrada y la orden que la vuelve a ejecutar. Un grupo es una conjetura, y [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) (en inglés) dice dónde falla.
 - `splicefuzz tmin` hace más pequeña una entrada mientras muestre el mismo error, o mientras llegue a las mismas aristas.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
@@ -29,7 +29,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 Lo que todavía no hace: `fuzz` no agrupa ni minimiza los fallos por sí mismo; eso lo hacen después `triage` y `tmin`. Y solo pasa una comparación si el programa compara los bytes de la entrada tal como están. Lo siguen deteniendo un valor que se transforma antes, como un número en decimal, y un cambio que exige otra suma de comprobación ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy), en inglés).
 
-**El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
+**El target todavía no se encierra.** Puede hacer todo lo que puedas hacer tú: ejecuta solo programas de confianza, o hazlo en una máquina desechable. Tiene límites para la memoria que usa y para el tamaño de cada archivo que escribe, y [dejan huecos](docs/cli.md#limits) (en inglés). Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 
 ### Requisitos
 
@@ -65,6 +65,7 @@ coverage   4 entries, 5 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 14, 4 favored
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 9 --budget 10000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -111,6 +112,7 @@ verdict    crashed with SIGSEGV (signal 11)
 elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
+limits     1GiB for a file, 2GiB of address space
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -144,6 +146,7 @@ ended      the budget is spent
 ran        10000 executions in 6.4 s (1539 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 9 --budget 10000x --deterministic --executor forkexec
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -183,6 +186,7 @@ queue      explore, in cycle 39, 1 favored
 dictionary 8 words
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 25 inputs run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore -x targets/roadblocks/whole-word.dict --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/whole-word
@@ -208,6 +212,7 @@ coverage   1 entry, 2 of 6 positions seen, 100.0% stable
 queue      explore, in cycle 38, 1 favored
 compared   1 entry: 2 inputs from comparisons, 2 words learned
 executor   forkserver, with a deadline of 1000 ms, and 139 inputs run again in a new process
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --cmp --auto-dictionary --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -234,6 +239,7 @@ coverage   1 entry, 2 of 6 positions seen, 100.0% stable
 queue      explore, in cycle 39, 1 favored
 compared   nothing: neither --cmp nor --auto-dictionary was given
 executor   forkserver, with a deadline of 1000 ms
+limits     1GiB for a file, 2GiB of address space
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -261,6 +267,7 @@ coverage   27 entries, 8 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 4, 4 favored
 compared   nothing: the target was built without --cmp
 executor   persistent, with a deadline of 1000 ms, and 1696 inputs run again in a new process
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 repeat     --seed 1 --budget 20000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
 target     /work/target/echo-records
@@ -278,6 +285,7 @@ verdict    crashed with SIGABRT (signal 6)
 elapsed    26.6 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     AddressSanitizer: heap-buffer-overflow
 access     read of 101 bytes at 0x7c1df69e005b
 stack
@@ -300,6 +308,7 @@ signature  3-functions
 names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     target/triage
 ```
 

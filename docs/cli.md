@@ -16,37 +16,43 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
+                [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz showmap <INPUT> [--cmp] [--max-edges 1048576] [--timeout 5s]
                    [--max-len 1MiB] [--env NAME=VALUE]... [--no-symbolize]
                    [--no-core]
+                   [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                    [--format text|json]
                    -- <TARGET> [ARGUMENTS... @@]
 splicefuzz cmin -i <CORPUS> -o <REDUCED> [--timeout 5s] [--max-len 1MiB]
                 [--max-edges 1048576] [--buckets classic|v5] [--no-check]
                 [--env NAME=VALUE]... [--format text|json]
+                [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz lineage <INPUT> [-o <FILE>] [--format text|json]
 splicefuzz repro <INPUT> [--timeout 5s] [--max-len 1MiB] [--env NAME=VALUE]...
                  [--no-symbolize] [--no-core] [--format text|json]
+                 [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                  -- <TARGET> [ARGUMENTS... @@]
 splicefuzz triage <DIRECTORY> [--report <REPORT>] [--source-root <SOURCE>]
                   [--signature-frames 3] [--signature-by function|line]
                   [--max-findings 10000] [--max-groups 1000]
                   [--timeout 5s] [--hang-timeout TIME] [--max-len 1MiB]
                   [--env NAME=VALUE]... [--no-symbolize] [--no-core]
+                  [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                   [--format text|md|json|sarif]
                   -- <TARGET> [ARGUMENTS... @@]
 splicefuzz tmin <INPUT> -o <MINIMAL> [--keep signature|edges] [--budget 10000]
                 [--signature-frames 3] [--signature-by function|line]
                 [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
                 [--env NAME=VALUE]... [--no-symbolize] [--format text|json]
+                [--file-size-limit 1GiB] [--memory-limit 2GiB] [--oom-is-bug]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz doctor [--format text|json]
 ```
 
-**The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Until v0.8.0, run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
+**The target is not confined.** It gets a deadline, a process group, a clean environment and [limits on what it uses](#limits), and otherwise it can do what you can. Until v0.8.0, run what you do not trust in a disposable virtual machine or container ([threat model](threat-model.md)).
 
 ## Exit codes
 
@@ -57,6 +63,7 @@ splicefuzz doctor [--format text|json]
 | 2 | The arguments, the input, the seeds or the output directory were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
 | 3 | The target is missing or cannot be executed. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
 | 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
+| 5 | For `repro` and `showmap`: the target went over [a limit](#limits) of splicefuzz. It did not fail, and it did not end by itself. The other commands count or list such an input, and it does not change their code |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
 
@@ -67,6 +74,88 @@ A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budg
 `doctor` ends with 0 whatever it finds. A reader that closes the pipe early, as in `splicefuzz doctor | head -1`, does not change the exit code.
 
 An error is one line on the standard error that starts with `splicefuzz: `, in both formats.
+
+## Limits
+
+Every command that runs a target (`fuzz`, `repro`, `showmap`, `cmin`, `triage` and `tmin`) limits what it can use:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--file-size-limit SIZE` | `1GiB` | How large a file can be that the target writes. A whole number followed by `KiB`, `MiB` or `GiB`, or alone for bytes, or `none`. It has to be more than 1 MiB, which is what is kept of the standard error |
+| `--memory-limit SIZE` | `2GiB` | How much memory the target can have, in the same form. What it means depends on [the sanitizers of the target](#memory) |
+| `--oom-is-bug` | off | An allocation that a sanitizer refuses ends the target with a report, and is a finding. Without it, `malloc` gives a null pointer |
+
+The limits are set in the new process before it executes the target, and it cannot raise them. The one for a single allocation with a sanitizer is different: the sanitizer keeps it, inside the target. Its children have the same ones, and so have the copies that a forkserver makes. If one cannot be set, the target is not started and that is an error. If the hard limit of the shell where splicefuzz runs is lower, it is the one that is in place, and the output says so. The line `limits` of `fuzz`, `repro` and `triage`, and the object `limits` in the JSON of every command except `triage`, have what was in place.
+
+**They are not confinement.** Each file has its own limit, so a target that writes many files can still fill a disk. Nothing limits how many processes there are.
+
+### The size of a file
+
+A target that writes past the limit gets a signal from the kernel, SIGXFSZ, and ends. Its verdict is `ended at the limit on the size of a file`, and that is **no finding**: splicefuzz stopped it, and it says nothing about a bug. `repro` and `showmap` end with the code 5.
+
+- `fuzz` counts these inputs in the line `over limit` of the summary, and goes on. They are not saved and do not enter the queue. There is a warning if they are more than half of the executions: such a target needs a higher limit or other seeds.
+- `cmin` does not keep them and lists them. `triage` lists them under `not again`. `tmin` never accepts one as smaller, and refuses one as its input.
+- A target that ignores the signal gets an error from `write`, and what it does then is its own verdict. The file is not larger in any case.
+- A target can send this signal to itself. That looks the same, and hides nothing that ending with the code 0 would not hide. With `--file-size-limit none` it is a crash like any other signal.
+- If a shell script starts the program, the shell sees the signal and the script completes with the code 153.
+
+The memory that splicefuzz shares with the target is not a file of the target, so the limit does not cut its coverage.
+
+### Memory
+
+**Without a sanitizer** the limit is the address space of each process (`RLIMIT_AS`). `malloc` gives a null pointer when it is spent.
+
+**AddressSanitizer, MemorySanitizer, ThreadSanitizer and HWAddressSanitizer** reserve terabytes of addresses when they start, and cannot work under such a limit. For a target with one of them, the limit is the size of one allocation (`max_allocation_size_mb`), rounded up to a MiB. **All the allocations together have no limit then**: a target that asks for many small blocks can use all the memory of the machine. UndefinedBehaviorSanitizer alone does not need this.
+
+splicefuzz finds the sanitizer by its names in the file of the target. It is a guess that can fail in two ways:
+
+- **A program that has such a name only as a text** gets the weaker of the two limits.
+- **A program that starts another one**, such as a script, does not show the sanitizer of that one. The address space is limited then, and the sanitizer cannot start. The message says so. Use `--memory-limit none`.
+
+**There is no verdict for memory yet.** A target that gets a null pointer and uses it crashes, and that is a finding. If it checks the pointer, it completes. With `--oom-is-bug`, a sanitizer ends the target at an allocation over the limit, and the report says `allocation-size-too-big` or `out-of-memory`. Without a sanitizer that option changes nothing, and there is a warning.
+
+The limits are given to the sanitizers in their variables, so `--env ASAN_OPTIONS=max_allocation_size_mb=100` contradicts `--memory-limit` and is refused.
+
+### Example
+
+The program is [`testing/programs/resources.c`](../testing/programs/resources.c), which writes to a file without end if its input starts with `w`, and asks for a terabyte if it starts with `m`:
+
+```sh
+./dev.sh sh -c 'printf w > target/w && printf m > target/m'
+./dev.sh clang -O2 -o target/resources testing/programs/resources.c
+./dev.sh clang -O2 -g -fsanitize=address -o target/resources-asan testing/programs/resources.c
+./dev.sh target/release/splicefuzz repro --no-core --file-size-limit 2MiB target/w -- target/resources
+```
+
+```text
+verdict    ended at the limit on the size of a file
+elapsed    1.7 ms
+input      target/w (1 byte)
+target     /work/target/resources
+limits     2MiB for a file, 2GiB of address space
+report     no AddressSanitizer or UndefinedBehaviorSanitizer report
+standard error: empty
+```
+
+With the other input the program gets a null pointer, says so and completes. With AddressSanitizer and `--oom-is-bug` it is a finding:
+
+```sh
+./dev.sh target/release/splicefuzz repro --no-core --oom-is-bug target/m -- target/resources-asan
+```
+
+```text
+verdict    crashed with SIGABRT (signal 6)
+elapsed    21.4 ms
+input      target/m (1 byte)
+target     /work/target/resources-asan
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
+report     AddressSanitizer: allocation-size-too-big
+stack
+  #0   malloc /work/target/resources-asan+0xde518
+  #1   main /work/testing/programs/resources.c:68:32
+```
+
+The standard error of the target, which comes after that, is left out.
 
 ## `splicefuzz cc`
 
@@ -239,6 +328,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--hang-timeout TIME` | 3 times the deadline, at least `1s` | How long an input that was running at its deadline may take in a new process. If it does not end either, it is a hang. It cannot be shorter than the deadline |
 | `--max-len SIZE` | `1MiB` | No longer input is made, and no longer seed is used. A whole number followed by `KiB` or `MiB`, or alone for bytes, up to `256MiB` |
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
+| `--file-size-limit`, `--memory-limit`, `--oom-is-bug` | `1GiB`, `2GiB`, off | [What the target may use](#limits) |
 | `--format FORMAT` | `text` | Format of the summary: `text` or `json` |
 
 **The seed is always reported**: in the first line on the standard error, in the log and in the summary. With the same seed, seeds, options, target and version of splicefuzz, a campaign with the same number of executions saves the same inputs under the same names. That holds if what the target does depends only on its input, no execution reaches its deadline, and the campaign has `--deterministic`, `--cost work`, `--schedule uniform` or `--blind`. Without any of them, how long an entry takes decides how often it is changed. The line `repeat` of the summary has the options for it, with the executor that ran, or says why the campaign does not repeat. [`reproducibility.md`](reproducibility.md) says how to check it, what it depends on and where it ends.
@@ -251,7 +341,9 @@ There is one warning if the target loaded an instrumented library after its star
 
 **Processes.** After each execution, everything that the target left running is ended, also if it changed its session. With `persistent` that is done when a process ends and every 100 inputs. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
 
-**Core dumps** are always suppressed, unlike in `repro`: a fuzzer can make a target crash thousands of times.
+**Core dumps** are always suppressed, unlike in `repro`: a fuzzer can make a target crash thousands of times. splicefuzz limits a dump to 1 byte, which also stops a kernel that gives the dumps to a program (`/proc/sys/kernel/core_pattern` starts with `|`).
+
+**It cannot do that if its own hard limit is 0**, as after `ulimit -c 0`: the kernel then ignores the limit and starts that program for each crash. The campaign warns once at its start, also with `--quiet`, and `doctor` says the same. Start splicefuzz with a hard limit that is not 0, which `ulimit -Hc` shows. `ulimit -Sc 0` only lowers the soft one, and does no harm.
 
 **Names.** The reports that are saved have addresses and not names, because the symbolizer costs another process for each crash. `repro` on a saved input gives the names.
 
@@ -369,6 +461,7 @@ ran        2000 executions in 9.2 s (216 per second)
 findings   4 findings saved, 364 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 364 over the limit
 executor   forkexec, with a deadline of 1000 ms
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
@@ -427,9 +520,18 @@ The same campaign with `--format json`, in another output directory:
     }
   ],
   "slow": 0,
+  "limited": 0,
   "confirmations": 0,
   "suspicious": 0,
   "target": "/work/target/planted-overflow",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "single_allocation",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "output": "target/again",
   "seeds": {
     "used": 1,
@@ -453,6 +555,7 @@ The same campaign with `--format json`, in another output directory:
 - `comparisons`, outside of `mutations`, is only there if the target was asked: `entries` whose comparisons were read, those that were `refused` because the target gave something else, the `inputs` that came from them, and the `words` that were learned.
 - `executor` is `forkexec`, `forkserver` or `persistent`. `iterations` is the most inputs of one process, or `null` if each input had its own. `timeout_us` is the deadline at the end of the campaign.
 - `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
+- `limited` counts the inputs that ended at [a limit](#limits), and `limits` is as in [`repro`](#json).
 - `stop` is `budget_spent` or `stop_requested`.
 - `first_timeout` is the number of the first execution that was running at its deadline, counted from 1, or `null`. It can have been slow or a hang. From it on, the campaign may not repeat.
 - `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, then `timed_out`, which has no `signal`, and then `not_reproduced`, by the signal of the process that died. `signal_name` is `null` for a signal without a name.
@@ -583,6 +686,14 @@ output     target/reduced
     "size": 2
   },
   "target": "/work/target/parser",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "address_space",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "guards": {
     "announced": 29,
     "late": 0,
@@ -635,7 +746,7 @@ output     target/reduced
 ```
 
 - `input` has the files that were run, without the skipped ones, and `output` the ones that were kept. `size` is in bytes.
-- `guards` is as in [`fuzz`](#summary-as-json), and `verdict` as in [`repro`](#json).
+- `guards` is as in [`fuzz`](#summary-as-json), and `verdict` and `limits` as in [`repro`](#json).
 - `positions` is how many edges the files that completed reach, and `pairs` how many pairs of an edge and a bucket.
 - `kept` is in the order of `from`, the names in the corpus. `not_completed` has the crashes first. `unstable` has the names of the files whose two runs differ, kept or not.
 - At most 10 files of each kind have a warning of their own. The lists have them all.
@@ -672,7 +783,7 @@ position  count  place
 
 **Names** come from `llvm-symbolizer`: the program that the variable `SPLICEFUZZ_SYMBOLIZER` names, or the one in `PATH`. Names with a version, such as `llvm-symbolizer-14`, are only found through the variable. If there is none, a warning says so once, and the lines end at the offset. It runs with an empty environment, so it asks no server, also if `--env` has `DEBUGINFOD_URLS`. It has 60 seconds for all the modules. If it fails for a module, there is a warning and the offsets of that module have no names.
 
-The exit code is 1 if the target crashed or timed out, and the edges up to there are listed. It is 0 if it ended by itself, with any exit code. The others are in the [table](#exit-codes).
+The exit code is 1 if the target crashed or timed out, and the edges up to there are listed. It is 0 if it ended by itself, with any exit code, and 5 if it ended at [a limit](#limits). The others are in the [table](#exit-codes).
 
 ### Edges as JSON
 
@@ -691,6 +802,14 @@ The same run with `--format json`, with only the last position:
     "size": 4
   },
   "target": "/work/target/roadblock/magic-bytes",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "address_space",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "guards": {
     "announced": 8,
     "late": 0,
@@ -718,7 +837,7 @@ The same run with `--format json`, with only the last position:
 }
 ```
 
-- `verdict` has the form that it has in [`repro`](#json), and `guards` the one of [`fuzz`](#summary-as-json).
+- `verdict` and `limits` have the form that they have in [`repro`](#json), and `guards` the one of [`fuzz`](#summary-as-json).
 - `symbolizer.status` is `program`, `not_found` or `disabled`. `path` is `null` without a program.
 - What is not known of a position is `null`. For position 0 that is everything except the count.
 - `function_start` says that the edge is the entry of a function.
@@ -777,6 +896,14 @@ As JSON, with only the last comparison:
     "size": 4
   },
   "target": "/work/target/roadblock/magic-bytes",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "address_space",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "cleanup_complete": true,
   "symbolizer": {
     "status": "program",
@@ -842,6 +969,7 @@ The target reads the input from its standard input. If one of its arguments is `
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--no-symbolize` | off | Leaves addresses in the report instead of names |
 | `--no-core` | off | Suppresses the core dump. Without it your own limits apply, because the dump is useful to whoever looks for the bug |
+| `--file-size-limit`, `--memory-limit`, `--oom-is-bug` | `1GiB`, `2GiB`, off | [What the target may use](#limits) |
 | `--format FORMAT` | `text` | `text` or `json` |
 
 **Environment.** The target inherits no variable. It gets those of `--env`, and `ASAN_OPTIONS` and `UBSAN_OPTIONS` with the values that make an error end with a signal. Options given with `--env` are joined with them. One that contradicts them, such as `halt_on_error=0`, is refused.
@@ -880,6 +1008,7 @@ verdict    crashed with SIGABRT (signal 6)
 elapsed    22.2 ms
 input      LICENSE (11358 bytes)
 target     /work/target/heap-overflow
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     AddressSanitizer: heap-buffer-overflow
 access     write of 1 byte at 0x7b3b421e0020
 stack
@@ -935,6 +1064,14 @@ With `--format json` the output is one object. This is another run of the same c
     "size": 11358
   },
   "target": "/work/target/heap-overflow",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "single_allocation",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "pid": 406,
   "cleanup_complete": true,
   "sanitizer": {
@@ -994,7 +1131,8 @@ With `--format json` the output is one object. This is another run of the same c
 }
 ```
 
-- `verdict.kind` is `completed`, with `exit_code`; `crashed`, with `signal` and `signal_name`; or `timed_out`.
+- `verdict.kind` is `completed`, with `exit_code`; `crashed`, with `signal` and `signal_name`; `timed_out`; or `limit_reached`, with `resource`, which is `file_size`.
+- `limits` has [what the target could use](#limits): `file_size` in bytes or `null`; `memory`, which is `null` or has `bytes` and `kind`, `address_space` or `single_allocation`; and `oom_is_bug`.
 - `finding` is `true` for a crash and a timeout. `contradictory` is `true` for the case with the exit code 4.
 - `sanitizer.status` is `none`; `asan` or `ubsan`, with `report`; or `malformed`, with `error`.
 - The `report` of `ubsan` has the same fields, and besides `message`, `file`, `line` and `column`: the sentence and the place of the error. Its `pid` is `null`, unless the runtime caught a signal. Then the four others are `null`.
@@ -1027,13 +1165,14 @@ It runs the crashes and the hangs of a campaign again, each one once and in a ne
 | `--env NAME=VALUE` | none | Sets a variable of the target. Can be repeated |
 | `--no-symbolize` | off | Does not look for names. It is faster, and the signatures are then made of offsets |
 | `--no-core` | off | Suppresses the core dumps. Without it your own limits apply, and there can be one for each input |
+| `--file-size-limit`, `--memory-limit`, `--oom-is-bug` | `1GiB`, `2GiB`, off | [What the target may use](#limits) |
 | `--format FORMAT` | `text` | `text`, `md`, `json` or `sarif`: what is printed. It does not change what `--report` writes |
 
 `TARGET`, `@@`, the standard input and the environment are as in [`repro`](#splicefuzz-repro).
 
 **What is run.** First `crashes/` and then `hangs/`, in each one the smallest input first. So the first input of a group is its smallest crash, and it is the example of the group. Only a regular file with the name of a saved input is run. A link, a directory, a FIFO, a device or another name is listed with the reason and never opened. A file that grows while it is read is read up to `--max-len`. A directory of findings with more than 65,536 entries is refused.
 
-**What counts.** An input of `crashes/` is a finding if the target crashes, with any signal: a build with a sanitizer ends with SIGABRT where another one ends with SIGSEGV. An input of `hangs/` is one if the target reaches its deadline. Any other ending is listed under `not again`, with what happened. A crash that depends on chance can be there, because each input is run once.
+**What counts.** An input of `crashes/` is a finding if the target crashes, with any signal: a build with a sanitizer ends with SIGABRT where another one ends with SIGSEGV. An input of `hangs/` is one if the target reaches its deadline. Any other ending, also at [a limit](#limits), is listed under `not again`, with what happened. A crash that depends on chance can be there, because each input is run once.
 
 **`not-reproduced/` is not run.** The campaign already ran those inputs alone in a new process, and they did not crash. They are listed.
 
@@ -1052,6 +1191,7 @@ signature  3-functions
 names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 report     target/triage
 ```
 
@@ -1064,6 +1204,7 @@ signature  3-functions
 names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/guided
 target     /work/target/magic-bytes
+limits     1GiB for a file, 2GiB of address space
 ```
 
 Without `llvm-symbolizer` in `PATH`, or with `--no-symbolize`, a frame is a module and an offset. There is a warning, because another build has other offsets and with them other signatures:
@@ -1076,6 +1217,7 @@ signature  3-functions
 names      none: symbolization was turned off
 campaign   target/persistent
 target     /work/target/echo-records
+limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 ```
 
 The text shows at most 50 groups, and 10 inputs of each kind that has no group. The other forms have them all.
@@ -1172,6 +1314,14 @@ output     target/small
     "size": 2
   },
   "target": "/work/target/echo-records",
+  "limits": {
+    "file_size": 1073741824,
+    "memory": {
+      "kind": "single_allocation",
+      "bytes": 2147483648
+    },
+    "oom_is_bug": false
+  },
   "verdict": {
     "kind": "crashed",
     "signal": 6,
@@ -1225,6 +1375,10 @@ ok       child_subreaper: available
          It is used to find and kill the processes that a target leaves behind.
 ok       core_pattern: |/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F %I
          The kernel starts this program for each crash. By default `repro` leaves the limits of the user, so a crash may leave a dump. With `--no-core` splicefuzz limits the dump to 1 byte, which the kernel treats as an order not to start the program. A limit of 0 would not stop it.
+ok       file_size_limit: 1GiB
+         A target that writes a larger file is ended, and it is no finding. `--file-size-limit` changes it.
+ok       memory_limit: 2GiB
+         It is the address space of a target. One with AddressSanitizer, or another sanitizer that needs much, has this limit for each allocation and none for all of them together. `--memory-limit` changes it.
 missing  namespace_user: denied: Operation not permitted (os error 1)
          It is what lets a normal user create the others. This version only reports it: the target is not confined yet.
 missing  namespace_user_pid: denied: Operation not permitted (os error 1)

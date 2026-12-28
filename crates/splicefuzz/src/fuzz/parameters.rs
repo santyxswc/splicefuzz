@@ -20,11 +20,12 @@ use splicefuzz_core::Escaped;
 use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
-use splicefuzz_exec::CoverageMode;
+use splicefuzz_exec::{CoverageMode, ResourceLimits};
 use splicefuzz_monitor::json::{self, Mutating, Scheduling, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
 use super::{ExecutorKind, FuzzOptions};
+use crate::limits::{LimitOptions, memory_kind};
 
 /// @brief Writes the text of `splicefuzz/parameters`.
 ///
@@ -38,6 +39,8 @@ use super::{ExecutorKind, FuzzOptions};
 ///
 /// @param executor The executor that was chosen.
 ///
+/// @param limits How much the target may use.
+///
 /// @return One line for each fact: a word, a space, and the value up to the end
 /// of the line. What the user gave is escaped. The words come last, each one as a
 /// line of a dictionary without its name.
@@ -47,6 +50,7 @@ pub fn describe(
     havoc: &HavocConfig,
     words: &Dictionary,
     executor: ExecutorKind,
+    limits: &ResourceLimits,
 ) -> String {
     let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
     let executions = match config.budget {
@@ -105,6 +109,13 @@ pub fn describe(
             |time| microseconds(time).to_string(),
         ),
     );
+    // What is in place, which a sanitizer or a lower limit of this process can change.
+    let in_place = LimitOptions::from(limits);
+    let bytes = |most: Option<u64>| most.map_or_else(|| "none".to_owned(), |n| n.to_string());
+    line("file-size-limit", bytes(in_place.file_size));
+    line("memory-limit", bytes(in_place.memory));
+    line("memory-limit-kind", memory_kind(limits.memory).to_owned());
+    line("oom-is-bug", switch(in_place.oom_is_bug));
     line("target", escaped(&options.target));
     for argument in &options.args {
         line("argument", escaped(argument));
@@ -151,6 +162,7 @@ mod tests {
     use splicefuzz_core::coverage::Buckets;
     use splicefuzz_core::dictionary::{DictionaryLimits, parse};
     use splicefuzz_engine::{BlockSizes, Mutations, Schedule};
+    use splicefuzz_exec::MemoryLimit;
 
     use super::*;
 
@@ -171,7 +183,12 @@ mod tests {
         let describe = |options: &FuzzOptions, executor| {
             let nothing = Dictionary::new(Vec::new());
             let config = options.config(7).unwrap();
-            super::describe(options, &config, &havoc, &nothing, executor)
+            let limits = ResourceLimits {
+                file_size: Some(1 << 30),
+                memory: MemoryLimit::Allocation(2048),
+                ..ResourceLimits::default()
+            };
+            super::describe(options, &config, &havoc, &nothing, executor, &limits)
         };
         let text = describe(&options, ExecutorKind::Persistent);
         let version = env!("CARGO_PKG_VERSION");
@@ -185,7 +202,9 @@ mod tests {
                  block-sizes small\nsplice on\nwalk-inputs none\ndictionary-tokens 0\n\
                  comparisons off\nauto-dictionary off\n\
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
-                 timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
+                 timeout-us 1500000\nhang-timeout-us 9000000\n\
+                 file-size-limit 1073741824\nmemory-limit 2147483648\n\
+                 memory-limit-kind single_allocation\noom-is-bug off\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
             )
         );
@@ -251,6 +270,10 @@ mod tests {
             &HavocConfig::default(),
             &words,
             ExecutorKind::ForkExec,
+            &ResourceLimits::default(),
+        );
+        assert!(
+            text.contains("\nfile-size-limit none\nmemory-limit none\nmemory-limit-kind none\n")
         );
         assert!(text.contains("\ndictionary-tokens 6\n"), "{text}");
         let lines = text.lines().filter_map(|line| line.strip_prefix("token "));

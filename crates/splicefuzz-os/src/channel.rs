@@ -223,7 +223,7 @@ mod tests {
 
     use super::*;
     use crate::memfd::CappedCapture;
-    use crate::spawn::{CoreDumps, Launch, Supervisor};
+    use crate::spawn::{CoreDumps, Launch, Limits, Supervisor};
 
     /// @brief Far more than any of these waits needs.
     const LONG: Duration = Duration::from_secs(120);
@@ -240,6 +240,7 @@ mod tests {
             stderr: CappedCapture::new(4096).unwrap().writer().unwrap(),
             inherit: Vec::new(),
             core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
         };
         Supervisor::install().unwrap().spawn(launch).unwrap()
     }

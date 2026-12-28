@@ -55,6 +55,17 @@ impl Signal {
     }
 }
 
+/// @brief A resource of the host that a target can use up, and whose limit has a
+/// verdict of its own.
+///
+/// Memory is not here. A target that reaches its limit gets an error from the
+/// allocator, and what it does then is its own business.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Resource {
+    /// @brief The size of one file that it writes.
+    FileSize,
+}
+
 /// @brief What one execution of the target ended as.
 ///
 /// The list is closed: every execution that took place is one of these.
@@ -82,26 +93,40 @@ pub enum Verdict {
     },
     /// @brief The target was still running at the deadline and was killed.
     TimedOut,
+    /// @brief The kernel ended the target because it went over a limit that the
+    /// fuzzer had set for this run.
+    ///
+    /// It says that the input makes the target use much, and nothing about a bug.
+    ///
+    /// @invariant The run had that limit. The same signal without it is a
+    /// [`Verdict::Crashed`].
+    LimitReached {
+        /// @brief What the limit was about.
+        resource: Resource,
+    },
 }
 
 impl Verdict {
     /// @brief Tells whether the input is worth keeping as a finding.
     ///
-    /// @return `true` for a crash and for a timeout.
+    /// @return `true` for a crash and for a timeout. A limit that was reached is no
+    /// finding: the fuzzer chose the limit, and the target did not fail.
     ///
     /// @example
     ///
     /// ```
-    /// use splicefuzz_core::Verdict;
+    /// use splicefuzz_core::{Resource, Verdict};
     ///
     /// assert!(Verdict::TimedOut.is_finding());
     /// assert!(!Verdict::Completed { exit_code: 1 }.is_finding());
+    /// let resource = Resource::FileSize;
+    /// assert!(!Verdict::LimitReached { resource }.is_finding());
     /// ```
     #[must_use]
     pub const fn is_finding(self) -> bool {
         match self {
             Self::Crashed { .. } | Self::TimedOut => true,
-            Self::Completed { .. } => false,
+            Self::Completed { .. } | Self::LimitReached { .. } => false,
         }
     }
 }

@@ -175,6 +175,11 @@ fn the_json_output_has_the_fields_of_the_document() {
             "schema": "splicefuzz.cmin/1",
             "input": {"path": null, "files": 5, "size": 6},
             "output": {"path": null, "files": 2, "size": 2},
+            "limits": {
+                "file_size": 1_073_741_824,
+                "memory": {"kind": "address_space", "bytes": 2_147_483_648_u64},
+                "oom_is_bug": false,
+            },
             "target": program.to_str().unwrap(),
             "guards": {"announced": null, "late": 0, "all_placed": true},
             "buckets": "classic",

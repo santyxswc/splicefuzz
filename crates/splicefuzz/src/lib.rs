@@ -83,6 +83,7 @@ pub mod cmin;
 pub mod doctor;
 mod error;
 pub mod fuzz;
+pub mod limits;
 pub mod lineage;
 pub mod repro;
 pub mod showmap;
@@ -99,6 +100,7 @@ pub use fuzz::{
     ComparisonReport, ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher,
     fuzz,
 };
+pub use limits::LimitOptions;
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};
@@ -111,14 +113,15 @@ pub use splicefuzz_core::coverage::Buckets;
 pub use splicefuzz_core::dictionary::{
     Dictionary, DictionaryError, DictionaryLimits, EntryError, parse as parse_dictionary,
 };
-pub use splicefuzz_core::{Escaped, Signal, Verdict};
+pub use splicefuzz_core::{Escaped, Resource, Signal, Verdict};
 pub use splicefuzz_engine::{
     BlockSizes, Budget, CampaignConfig, Compared, ComparisonLog, Cost, Coverage, Event, EventSink,
     FindingCounts, FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction,
     Schedule, StopReason, StopSignal, Summary, TminEnd, Trimmed,
 };
 pub use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ExecError, GreetingError, SessionError, TargetGuards,
+    CoreDumps, CoverageMode, ExecError, GreetingError, MemoryLimit, ResourceLimits, Runtimes,
+    SessionError, TargetGuards,
 };
 pub use splicefuzz_mutators::{Havoc, HavocConfig, splice, walk};
 pub use splicefuzz_os::file::ReadError;

@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use splicefuzz_core::{Signal, Verdict};
+use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{Case, Known, Triage};
 use splicefuzz_triage::{Added, SignaturePolicy, TriageLimits};
 
@@ -63,6 +63,8 @@ fn a_run_counts_only_if_it_does_again_what_the_input_is_known_for() {
         (b"fine", Known::Crash, Added::NotReproduced),
         (b"fine", Known::Hang, Added::NotReproduced),
         (b"~", Known::Crash, Added::NotReproduced),
+        (b"^", Known::Crash, Added::NotReproduced),
+        (b"^", Known::Hang, Added::NotReproduced),
     ] {
         let done = triage.run(&mut target, &case(input, known)).unwrap();
         assert_eq!(done.unwrap().added, expected, "{input:?}");
@@ -76,6 +78,9 @@ fn a_run_counts_only_if_it_does_again_what_the_input_is_known_for() {
         .collect();
     let signal = Signal::new(6).unwrap();
     let completed = Verdict::Completed { exit_code: 0 };
+    let over = Verdict::LimitReached {
+        resource: Resource::FileSize,
+    };
     assert_eq!(
         ends,
         [
@@ -84,6 +89,8 @@ fn a_run_counts_only_if_it_does_again_what_the_input_is_known_for() {
             (completed, false),
             (completed, false),
             (completed, true),
+            (over, false),
+            (over, false),
         ]
     );
     assert_eq!(report.newest().unwrap().signature.kind(), "signal 11");

@@ -13,14 +13,16 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use splicefuzz_core::Verdict;
 use splicefuzz_engine::Reproduction;
 use splicefuzz_exec::sanitizer_options::Symbolize;
 use splicefuzz_exec::{
-    CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings, TargetCommand,
+    CoreDumps, CoverageMode, ForkExec, ResourceLimits, SanitizerPolicy, Settings, TargetCommand,
 };
 use splicefuzz_os::file::{find_program, read_regular};
 use splicefuzz_triage::{Cause, Limits, SANITIZER_SIGNAL};
 
+use crate::limits::{self, LimitOptions};
 use crate::{Error, target};
 
 mod json;
@@ -61,6 +63,8 @@ pub struct ReproOptions {
     pub core_dumps: CoreDumps,
     /// @brief Most bytes that are kept of its standard error. 1 MiB by default.
     pub capture_capacity: u64,
+    /// @brief How much it may use. [`LimitOptions::default`] by default.
+    pub limits: LimitOptions,
 }
 
 impl ReproOptions {
@@ -83,6 +87,7 @@ impl ReproOptions {
             symbolize: true,
             core_dumps: CoreDumps::Allow,
             capture_capacity: 1 << 20,
+            limits: LimitOptions::default(),
         }
     }
 }
@@ -171,6 +176,8 @@ pub struct ReproReport {
     /// @brief Whether every process that the target left was ended. If not, some
     /// may still be running.
     pub cleanup_complete: bool,
+    /// @brief How much the target could use.
+    pub limits: ResourceLimits,
 }
 
 impl ReproReport {
@@ -219,12 +226,15 @@ impl ReproReport {
     pub fn warnings(&self) -> Vec<String> {
         let mut found = Vec::new();
         if self.result.is_contradictory() {
-            found.push(
-                "the target completed and there is a sanitizer report: the options of the \
+            let ended = match self.result.verdict {
+                Verdict::LimitReached { .. } => "ended at a limit",
+                _ => "completed",
+            };
+            found.push(format!(
+                "the target {ended} and there is a sanitizer report: the options of the \
                  sanitizer did not take effect, or the target wrote the report itself. \
                  This run does not show that there is no bug"
-                    .to_owned(),
-            );
+            ));
         }
         let report = &self.result.report;
         if let Some(Cause::Signal(signal)) = self.result.cause()
@@ -250,6 +260,9 @@ impl ReproReport {
                 report.reports_seen()
             ));
         }
+        let hidden = self.limits.hides_sanitizer(&self.result.diagnostics);
+        found.extend(hidden.map(limits::no_room));
+        found.extend(limits::about(&self.limits));
         if !self.cleanup_complete {
             found.push(LEFT_BEHIND.to_owned());
         }
@@ -294,14 +307,15 @@ pub(crate) fn prepare(options: &ReproOptions) -> Result<(Vec<u8>, TargetCommand)
 ///
 /// @retval `Err(Error::TargetNotFound(_))` The program is not in `PATH`.
 ///
-/// @retval `Err(Error::Execution(_))` The variables are not valid, or the target
-/// could not be run.
+/// @retval `Err(Error::Execution(_))` The variables or the limits are not valid, or
+/// the target could not be run.
 ///
 /// @warning The target is not confined. It can do whatever this process can.
 pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
     let (input, command) = prepare(&options)?;
     let program = command.program.clone();
     let symbolizer = Symbolizer::choose(options.symbolize);
+    let limits = options.limits.resolve(&program);
     let settings = Settings {
         timeout: options.timeout,
         capture_capacity: options.capture_capacity,
@@ -309,6 +323,7 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         core_dumps: options.core_dumps,
         sanitizers: symbolizer.policy(),
         coverage: CoverageMode::Off,
+        limits,
     };
     let mut executor = ForkExec::new(command, settings)?;
     let result = splicefuzz_engine::repro(&mut executor, &input, &Limits::default())?;
@@ -320,6 +335,7 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         capture_near_limit: is_near_limit(&result.diagnostics, options.capture_capacity),
         symbolizer,
         cleanup_complete: executor.last_sweep().is_some_and(|sweep| sweep.complete),
+        limits,
         result,
     })
 }

@@ -16,7 +16,8 @@ const REQUIRED_ASAN: &str =
 
 /// @brief Builds the options of AddressSanitizer without a symbolizer.
 fn asan_off(user: &str) -> Result<String, OptionsError> {
-    asan(user.as_ref(), &Symbolize::Off).map(|options| options.into_string().unwrap())
+    asan(user.as_ref(), &Symbolize::Off, Allocator::default())
+        .map(|options| options.into_string().unwrap())
 }
 
 #[test]
@@ -87,6 +88,55 @@ fn an_option_that_contradicts_names_the_key_and_both_values() {
 }
 
 #[test]
+fn the_allocator_has_options_that_the_user_cannot_contradict() {
+    let limited = Allocator {
+        maximum_mb: Some(2048),
+        may_return_null: true,
+    };
+    let strict = Allocator {
+        maximum_mb: None,
+        may_return_null: false,
+    };
+    let built = |user: &str, allocator| {
+        asan(user.as_ref(), &Symbolize::Off, allocator)
+            .map(|options| options.into_string().unwrap())
+    };
+    let required = "abort_on_error=1:halt_on_error=1:detect_leaks=0";
+    assert_eq!(
+        built("", limited).unwrap(),
+        format!("{required}:allocator_may_return_null=1:max_allocation_size_mb=2048:symbolize=0")
+    );
+    assert_eq!(
+        built("", strict).unwrap(),
+        format!("{required}:allocator_may_return_null=0:symbolize=0")
+    );
+    // Without a limit of the fuzzer the user can have one.
+    assert!(built("max_allocation_size_mb=7", strict).is_ok());
+    assert!(built("max_allocation_size_mb=2048", limited).is_ok());
+    for (user, allocator, message) in [
+        (
+            "max_allocation_size_mb=7",
+            limited,
+            "sets max_allocation_size_mb=7, and the fuzzer needs max_allocation_size_mb=2048",
+        ),
+        (
+            "allocator_may_return_null=1",
+            strict,
+            "sets allocator_may_return_null=1, and the fuzzer needs allocator_may_return_null=0",
+        ),
+    ] {
+        let error = built(user, allocator).unwrap_err();
+        assert_eq!(error.to_string(), format!("ASAN_OPTIONS {message}"));
+        let error = allocation(MSAN_OPTIONS, user.as_ref(), allocator).unwrap_err();
+        assert_eq!(error.to_string(), format!("MSAN_OPTIONS {message}"));
+    }
+    assert_eq!(
+        allocation(TSAN_OPTIONS, "history_size=7".as_ref(), limited).unwrap(),
+        "history_size=7:allocator_may_return_null=1:max_allocation_size_mb=2048"
+    );
+}
+
+#[test]
 fn a_text_that_the_sanitizer_would_reject_is_an_error() {
     for (user, rest) in [
         ("abort_on_error", "abort_on_error"),
@@ -112,7 +162,8 @@ fn a_text_that_the_sanitizer_would_reject_is_an_error() {
 #[test]
 fn a_symbolizer_is_named_by_its_path() {
     let options = |user: &str, path: &str| {
-        asan(user.as_ref(), &Symbolize::External(path.into()))
+        let symbolize = Symbolize::External(path.into());
+        asan(user.as_ref(), &symbolize, Allocator::default())
             .map(|options| options.into_string().unwrap())
     };
     let end = |options: String| options.split_once(":symbolize=").unwrap().1.to_owned();
@@ -151,7 +202,7 @@ fn a_symbolizer_is_named_by_its_path() {
 #[test]
 fn what_is_built_can_be_parsed_again() {
     let path = Symbolize::External("/a b/it's:x".into());
-    let built = asan("a='1 2'".as_ref(), &path).unwrap();
+    let built = asan("a='1 2'".as_ref(), &path, Allocator::default()).unwrap();
     let options = parse(ASAN_OPTIONS, built.as_bytes()).unwrap();
     assert_eq!(options.first(), Some(&(&b"a"[..], &b"1 2"[..])));
     assert_eq!(

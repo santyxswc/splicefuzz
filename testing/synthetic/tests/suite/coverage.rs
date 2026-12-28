@@ -257,6 +257,7 @@ fn the_beginning_is_in_order() {
     };
     let progress = |executions, positions| Event::Progress {
         slow: 0,
+        limited: 0,
         executions,
         findings: summary.findings.clone(),
         coverage: coverage(positions),

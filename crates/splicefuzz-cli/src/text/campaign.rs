@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use splicefuzz::{
     BlockSizes, ComparisonReport, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind,
-    FuzzReport, LineageReport, QueueWork, Reproducibility, Schedule, Signal, StopReason,
-    signal_name,
+    FuzzReport, LimitOptions, LineageReport, QueueWork, Reproducibility, Schedule, Signal,
+    StopReason, Summary, signal_name,
 };
 
-use super::{bytes, path, tenths};
+use super::{bytes, limits, path, tenths};
 use crate::output::{Style, Tone};
 
 /// @brief The findings of each kind.
@@ -155,13 +155,7 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         lines.push(format!("dictionary {}", plural(words, "word")));
     }
     lines.extend(compared(report));
-    if summary.slow > 0 {
-        lines.push(format!(
-            "slow       {} needed more than the deadline and ended, and {} not saved",
-            plural(summary.slow, "input"),
-            if summary.slow == 1 { "is" } else { "are" }
-        ));
-    }
+    lines.extend(forgotten(summary));
     let iterations = report
         .iterations
         .map_or_else(String::new, |most| format!(" --iterations {most}"));
@@ -178,6 +172,7 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         report.executor.name(),
         report.timeout.as_millis(),
     ));
+    lines.push(limits(&report.limits));
     let again = format!(
         "--seed {} --budget {}x{} --executor {executor}",
         report.seed,
@@ -208,6 +203,30 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     lines.push(format!("output     {}", path(&report.output)));
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// @brief Writes how many inputs were run and forgotten, and why.
+///
+/// @param summary What the engine did.
+///
+/// @return One line for each reason.
+fn forgotten(summary: &Summary) -> Vec<String> {
+    let mut lines = Vec::new();
+    if summary.slow > 0 {
+        lines.push(format!(
+            "slow       {} needed more than the deadline and ended, and {} not saved",
+            plural(summary.slow, "input"),
+            if summary.slow == 1 { "is" } else { "are" }
+        ));
+    }
+    if summary.limited > 0 {
+        lines.push(format!(
+            "over limit {} went over the limit on the size of a file, and {} not saved",
+            plural(summary.limited, "input"),
+            if summary.limited == 1 { "is" } else { "are" }
+        ));
+    }
+    lines
 }
 
 /// @brief Writes what the comparisons of the target were used for.
@@ -314,6 +333,7 @@ fn choices(report: &FuzzReport) -> String {
         // Writing to a string does not fail.
         let _ = write!(text, " -x {}", path(dictionary));
     }
+    text.push_str(&LimitOptions::from(&report.limits).arguments());
     text
 }
 

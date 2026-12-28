@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use splicefuzz::{
     CminReport, ComparisonsReport, ErrorClass, FuzzReport, ReproReport, ShowmapReport,
-    TriagedCampaign,
+    TriagedCampaign, Verdict,
 };
 
 /// @brief How the program ends. The numbers are part of its interface.
@@ -33,6 +33,9 @@ pub enum Exit {
     Environment = 3,
     /// @brief The system failed, or the result cannot be trusted.
     Infrastructure = 4,
+    /// @brief The only run ended because the target went over a limit of splicefuzz.
+    /// It is no finding, and it does not show what the target does with the input.
+    Limit = 5,
 }
 
 /// @brief The codes of the commands that run a compiler, for their help.
@@ -68,7 +71,9 @@ Exit codes:
   4  The system failed or a file could not be written; for repro, the verdict
      cannot be trusted: the target completed and left a sanitizer report; for
      triage, that happened and there is no group; for lineage, the output
-     directory contradicts itself";
+     directory contradicts itself
+  5  For repro and showmap: the target went over the limit on the size of a
+     file and was ended. It is no finding, and the other commands count it";
 
 impl From<Exit> for ExitCode {
     /// @brief Converts to the type that `main` returns.
@@ -100,19 +105,33 @@ impl From<ErrorClass> for Exit {
     }
 }
 
+impl From<Verdict> for Exit {
+    /// @brief Judges the only run of a command.
+    ///
+    /// @param verdict How it ended.
+    ///
+    /// @return The code.
+    fn from(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::Completed { .. } => Self::Clean,
+            Verdict::Crashed { .. } | Verdict::TimedOut => Self::Finding,
+            Verdict::LimitReached { .. } => Self::Limit,
+        }
+    }
+}
+
 impl From<&ReproReport> for Exit {
     /// @brief Judges a run.
     ///
     /// @param report What is known about it.
     ///
-    /// @return The code. A contradictory run is neither clean nor a finding.
+    /// @return The code. A contradictory run is neither clean nor a finding, and
+    /// neither is one that ended at a limit.
     fn from(report: &ReproReport) -> Self {
         if report.result.is_contradictory() {
             Self::Infrastructure
-        } else if report.result.verdict.is_finding() {
-            Self::Finding
         } else {
-            Self::Clean
+            Self::from(report.result.verdict)
         }
     }
 }
@@ -124,11 +143,7 @@ impl From<&ComparisonsReport> for Exit {
     ///
     /// @return The code, as for the edges.
     fn from(report: &ComparisonsReport) -> Self {
-        if report.verdict.is_finding() {
-            Self::Finding
-        } else {
-            Self::Clean
-        }
+        Self::from(report.verdict)
     }
 }
 
@@ -140,11 +155,7 @@ impl From<&ShowmapReport> for Exit {
     /// @return The code. Nobody read the standard error, so a sanitizer report
     /// of a target that completed is not noticed.
     fn from(report: &ShowmapReport) -> Self {
-        if report.verdict.is_finding() {
-            Self::Finding
-        } else {
-            Self::Clean
-        }
+        Self::from(report.verdict)
     }
 }
 
