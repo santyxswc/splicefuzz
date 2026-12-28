@@ -232,11 +232,17 @@ fn marked(mark: &str) -> usize {
 fn a_child_that_outlives_the_target_writes_in_no_later_execution() {
     let mark = format!("outlive-{}", std::process::id());
     let mut executor = attacker(&["outlive", &mark]);
+    // nextest gives each test a process of its own, and says so. There this
+    // sweep is the one that finds the child. In the threads of one process all
+    // the executors share the list of children, and the sweep of another test
+    // can find it first.
+    let alone = std::env::var_os("NEXTEST").is_some();
     for _ in 0..3 {
         let (verdict, _) = observe(&mut executor, b"");
         assert_eq!(verdict, completed(0));
         let sweep = executor.last_sweep().unwrap();
-        assert!(sweep.complete && sweep.killed > 0, "{sweep:?}");
+        assert!(sweep.complete, "{sweep:?}");
+        assert!(sweep.killed > 0 || !alone, "{sweep:?}");
         assert_eq!(marked(&mark), 0);
     }
     // The same in a greeting. The child writes while the parent ends, so what
