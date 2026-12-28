@@ -200,7 +200,16 @@ fn no_process_of_a_target_that_stays_alive_survives_the_fuzzer() {
             processes.retain(|pid| *pid != child.id());
             assert_ne!(processes, [0; 0]);
             // None of them can leave a core dump: 1 is for a program that gets it.
+            let program_of = |pid: u32| std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+            let fuzzer = program_of(child.id());
             for pid in processes {
+                // A process that the fuzzer has just created is still the fuzzer, with
+                // its arguments and its limits, until it executes the target. It sets
+                // the limit before that. The program is read first: once it is the
+                // target, the limit was set.
+                if program_of(pid) == fuzzer {
+                    continue;
+                }
                 let limits = std::fs::read_to_string(format!("/proc/{pid}/limits"));
                 let limits = limits.unwrap_or_default();
                 let core = limits.lines().find(|line| line.starts_with("Max core"));
