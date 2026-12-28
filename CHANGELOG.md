@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `splicefuzz-triage` says what happened in a run (`diagnose`), which crashes are the same bug (`SignaturePolicy`, `Signature`), how bad a kind of error usually is and its CWE (`assess`), and puts the findings of a target in groups (`TriageReport`), with a page in Markdown. `splicefuzz-monitor` writes such a report as JSON (`splicefuzz.triage/1`) and as SARIF 2.1.0. [`docs/triage.md`](docs/triage.md) has the rules and what they do not tell.
 - `targets/bugs/` has ten small programs with [planted bugs](targets/README.md#planted-bugs) whose truth is known.
 - Two more fuzz targets, `ubsan_report` and `crash_signature`.
+- [How good the groups of `triage` are](docs/triage.md#how-good-the-grouping-is), measured on 10,599 crashing inputs of eleven planted bugs and of seven libraries with nine CVEs, next to CASR. No group had two known bugs, which these bugs could hardly have shown. One bug was in two groups and the others in one. `tmin` never changed the group or the bug of an input. `bench/triage/` has the protocol and the scripts, and the image of the bench has CASR 2.13.1: build it again with `./dev.sh images bench`.
 
 ### Changed
 

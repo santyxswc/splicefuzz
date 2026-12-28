@@ -1,8 +1,8 @@
 #!/bin/sh
 # @file smoke-bench.sh
 # @brief Smoke test of the bench image through dev.sh: isolation, AFL++,
-#        libFuzzer and splicefuzz, the ablation, and one bug of the bench found
-#        by the first two.
+#        libFuzzer and splicefuzz, the ablation, one bug of the bench found by
+#        the first two, and the triage next to CASR.
 # @author Santiago Caicedo
 # @date 2026-12-27
 # @since 0.4.0
@@ -56,5 +56,12 @@ step "the ablation: its statistics, a library built by splicefuzz, one campaign"
 bugs build splicefuzz cjson
 ./dev.sh bench sh -c 'bench/ablation/ablation.py run --cpus 0 --seeds 1 --only base \
     --output /tmp/ablation.json two-halves && bench/ablation/ablation.py table /tmp/ablation.json'
+
+step "the triage: its arithmetic, and a trial with the pinned CASR on two targets"
+./dev.sh bench python3 -B bench/triage/test_agreement.py
+bugs build splicefuzz-fixed cjson
+./dev.sh bench sh -c 'bench/triage/triage.py campaigns --trial --cpus 0 cjson neighbours &&
+    bench/triage/triage.py measure --trial --cpus 0 --output /tmp/triage.json cjson neighbours &&
+    bench/triage/triage.py tables /tmp/triage.json'
 
 echo "smoke-bench: all checks passed"

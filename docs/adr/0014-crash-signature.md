@@ -56,4 +56,13 @@ What do two crashes have in common if they are the same bug?
 
 ### Confirmation
 
-`testing/e2e/tests/suite/bugs.rs` runs eleven [planted bugs](../../targets/README.md#planted-bugs) by two ways each, in three builds and twice, and asks for one signature for each bug and no more. `crates/splicefuzz-triage/tests/suite/signature.rs` has the rules one by one, and `fuzz/fuzz_targets/crash_signature.rs` fuzzes them. How often the rule is wrong on real libraries is not known yet.
+`testing/e2e/tests/suite/bugs.rs` runs eleven [planted bugs](../../targets/README.md#planted-bugs) by two ways each, in three builds and twice, and asks for one signature for each bug and no more. `crates/splicefuzz-triage/tests/suite/signature.rs` has the rules one by one, and `fuzz/fuzz_targets/crash_signature.rs` fuzzes them.
+
+It was then measured on 1882 inputs of the planted bugs and on 8717 of seven libraries with nine CVEs, with [a protocol](../../bench/triage/protocol.toml) that was written before:
+
+* No group had two known bugs. **The data could hardly have shown one:** the label of a CVE comes from the kind of error and the function on top too, and only one planted program has two bugs.
+* Each bug was in one group, except for CVE-2017-5209, which was in two: a read after the heap and one after a global, in the same function.
+* By function, 1 and 2 frames gave 21 groups on the libraries, 3 gave 23 and 5 gave 25. With 5, a second CVE was in two groups. By line, there were 29 to 44 groups, and one bug was in up to seven.
+* With names, the signatures of the planted bugs were the same at `-O0`, `-O1` and `-O2`. The functions with the bugs are never inlined there.
+
+So asking for the function and not for the line is supported by what was seen. The number 3, against 1 or 2, is neither supported nor refuted. [The tables](../triage.md#how-good-the-grouping-is) say what else this does not show. How often two bugs of a real program share a signature is still not known.

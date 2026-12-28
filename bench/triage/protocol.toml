@@ -1,0 +1,99 @@
+# How the triage is measured. It was written before the first campaign, and it is
+# not changed after one: a new measurement is a new file. triage.py reads it.
+#
+# A trial came before it, with other seeds (1000 and 1001) and a twentieth of the
+# executions, to see that the scripts work and how long they take. Its numbers were seen.
+# What it changed: the budgets, and that CASR gets programs at a fixed address. Without
+# that, it had put each input of signed-overflow in a cluster of its own.
+
+schema = "splicefuzz.bench.triage.protocol/1"
+date = 2026-12-28
+
+# What is claimed. The result of each one is published, met or not.
+[claims]
+groups = "No group has two bugs."
+splits = "Each bug is in three groups at most, and the median is one."
+tmin = "tmin --keep signature never changes the group of an input, and the smaller input is still the same bug by the truth."
+
+# What each claim means in numbers:
+#
+# - groups: a group fails if it has inputs of two marks in set A, or of two named CVEs
+#   in set B. A group with a CVE and with inputs that the rule of no CVE takes is shown,
+#   and does not count as a failure, because nobody knows what those are.
+# - splits: the bugs are the marks of set A that happened, and the CVEs of set B that
+#   were found. A bug that no campaign found is named, and is in no median.
+# - tmin: the result is run again by triage, apart from tmin, and labelled again.
+#
+# An input is one content. If several campaigns saved the same bytes, it counts once.
+# An input without a label, or with two, is counted and shown.
+
+[campaigns]
+# Nothing depends on the clock, so that they can be made again from their seeds. A
+# target whose trace changes between runs may still not repeat: seed 1 of each target is
+# run twice, and the two directories are compared.
+options = ["--deterministic", "--max-findings", "1000"]
+# Everything else is the default of `splicefuzz fuzz`.
+seeds = 20
+
+[triage]
+# The default comes first, and it is the result. The others are a look at the same data.
+policies = ["3-function", "1-function", "2-function", "5-function", "1-line", "2-line", "3-line", "5-line"]
+
+[tmin]
+# All the inputs of a bug, or a sample of this size.
+sample = 20
+seed = 7
+
+# The other builds of set A, for the same inputs. The campaigns run on the first one.
+# "stripped" has no names at all, so a frame there is an offset.
+[builds]
+levels = ["-O2", "-O1", "-O0"]
+symbols = { lines = [], names = ["-g0"], stripped = ["-g0", "-s"] }
+
+# CASR, with its defaults. An input is run by casr-san, or by casr-ubsan if the target
+# has UndefinedBehaviorSanitizer, on the same code linked with -no-pie, because CASR
+# compares addresses where a frame has no line. All the reports of a target go to casr-cluster.
+# casr-ubsan would keep one report for each line, so it is given one input at a time:
+# then the clusters are made by casr-cluster in all the targets.
+[casr]
+version = "2.13.1"
+asan_options = "detect_leaks=0"
+
+# Set A. The planted bugs of targets/bugs. The truth is the mark that the program
+# writes. The seed is the harmless input of the manifest, and never one that crashes. The
+# programs read 63 bytes.
+[planted]
+budget = 10_000
+options = ["--max-len", "63"]
+programs = [
+    "stack-write", "heap-write", "heap-read", "use-after-free", "double-free",
+    "null-dereference", "division-by-zero", "signed-overflow", "recursion", "neighbours",
+]
+
+# Set B. The libraries of bench/cves, as `bench.py build splicefuzz` builds them, with
+# their seeds and their dictionary if there is one. The truth is the rule of cve.toml: the
+# kind of error and the functions. That is a rule about stacks too, so it is weaker.
+#
+[library.c-ares]
+budget = 500_000
+
+[library.cjson]
+budget = 200_000
+
+[library.libplist]
+budget = 200_000
+
+[library.libxml2]
+# The length is the one of google/fuzzer-test-suite. The pilot needed it.
+budget = 3_000_000
+options = ["--max-len", "64"]
+seeds = 10
+
+[library.md4c]
+budget = 1_000_000
+
+[library.oniguruma]
+budget = 300_000
+
+[library.openssl]
+budget = 500_000
