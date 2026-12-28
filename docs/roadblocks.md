@@ -4,11 +4,21 @@ A roadblock is a place in a program that random changes of an input do not get t
 
 This table says what each configuration of splicefuzz solves with a budget of executions, over **50 campaigns of each kind, with the seeds 1 to 50** for the random decisions. All the other options have their defaults, except for `--max-len 48`.
 
-| Roadblock | `--blind` | Coverage | Coverage, `--no-splice` | Coverage and a dictionary |
-| --- | --- | --- | --- | --- |
-| `magic-bytes`: a word of four bytes, compared one byte at a time | 0 of 50 | **50 of 50** | 50 of 50 | has none |
-| `whole-word`: a word of eight bytes, compared all at once | 0 of 50 | 0 of 50 | not tried | **50 of 50** |
-| `two-halves`: two marks of eight bytes, each compared all at once, and each in another seed | 0 of 50 | **50 of 50** | 0 of 50 | has none |
+| Roadblock | `--blind` | Coverage | Coverage, `--no-splice` | Coverage and a dictionary | Coverage and comparisons |
+| --- | --- | --- | --- | --- | --- |
+| `magic-bytes`: a word of four bytes, compared one byte at a time | 0 of 50 | **50 of 50** | 50 of 50 | has none | **50 of 50** |
+| `whole-word`: a word of eight bytes, compared all at once | 0 of 50 | 0 of 50 | not tried | **50 of 50** | **50 of 50** |
+| `two-halves`: two marks of eight bytes, each compared all at once, and each in another seed | 0 of 50 | **50 of 50** | 0 of 50 | has none | **50 of 50** |
+| `magic-32`: a number of 32 bits, compared all at once | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `magic-64`: a number of 64 bits, most significant byte first | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `long-block`: 20 bytes, compared by `memcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `string`: a word of twelve letters, compared by `strcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `many-cases`: a `switch` with forty numbers of 32 bits, and one leads to the bug | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `checksum`: a checksum of the rest of the input | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
+| `decimal`: a number that the input has in decimal | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** |
+| `checksum-word`: a word of four bytes, in what a checksum protects | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** |
+
+"Coverage and comparisons" is a target that was built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) and a campaign with `--cmp --auto-dictionary`. They are off by default. **The last two rows are not solved by anything here**, and [below](#what-comparisons-do-not-buy) is why, and what to do.
 
 These are the executions until the first crash, and the budget of the campaigns that did not find it:
 
@@ -23,15 +33,29 @@ These are the executions until the first crash, and the budget of the campaigns 
 | `two-halves`, coverage | 100 000 | 1 322 | 1 380 | 2 145 | 1 354, 1 349, 1 305, 1 329, 1 295, 1 334, 1 320, 1 296, 1 303, 1 296 |
 | `two-halves`, coverage, `--no-splice` | 100 000 | none | none | none | none |
 | `two-halves`, `--blind` | 50 000 | none | none | none | none |
+| `magic-bytes`, coverage and comparisons | 750 000 | 803 | 803 | 803 | 803 with each one |
+| `whole-word`, coverage and comparisons | 100 000 | 7 | 7 | 7 | 7 with each one |
+| `two-halves`, coverage and comparisons | 100 000 | 14 | 14 | 14 | 14 with each one |
+| `magic-32`, coverage and comparisons | 20 000 | 7 | 7 | 7 | 7 with each one |
+| `magic-64`, coverage and comparisons | 20 000 | 8 | 8 | 8 | 8 with each one |
+| `long-block`, coverage and comparisons | 20 000 | 7 | 7 | 7 | 7 with each one |
+| `string`, coverage and comparisons | 20 000 | 366 | 1 100 | 2 754 | 942, 63, 497, 1 081, 60, 724, 327, 159, 835, 423 |
+| `many-cases`, coverage and comparisons | 20 000 | 235 | 235 | 235 | 235 with each one |
+| `checksum`, coverage and comparisons | 20 000 | 9 | 9 | 9 | 9 with each one |
+| `decimal`, coverage and comparisons | 50 000 | none | none | none | none |
+| `checksum-word`, coverage and comparisons | 50 000 | none | none | none | none |
+| The six from `magic-32` to `checksum`, coverage | 20 000 | none | none | none | none |
+| `decimal` and `checksum-word`, coverage | 50 000 | none | none | none | none |
+| All these eight, `--blind` | 10 000 | none | none | none | none |
 
-A row with "none" says that no campaign got through in that budget, and not that none ever would. The compiler is clang 23. The [executor](cli.md#how-an-input-is-run) is the default one: the forkserver with coverage, and a new process for each input with `--blind`. It takes no part in the result. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md). This prints them again, with the execution of each seed, and takes about an hour and a half:
+A row with "none" says that no campaign got through in that budget, and not that none ever would. The compiler is clang 23. The [executor](cli.md#how-an-input-is-run) is the default one: the forkserver with coverage, and a new process for each input with `--blind`. It takes no part in the result. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md). This prints them again, with the execution of each seed, and takes about two hours:
 
 ```sh
 ./dev.sh cargo nextest run --cargo-profile release --locked --package splicefuzz-cli \
     --run-ignored only --success-output final -E 'test(/^roadblock_seeds::/)'
 ```
 
-**The gates.** CI runs the first ten seeds of each cell with a number, in the job "Roadblocks", except for `magic-bytes` with `--no-splice`. A configuration that solves a roadblock has to do it in all of the ten, and one that does not in none. [`roadblocks.rs`](../crates/splicefuzz-cli/tests/suite/roadblocks.rs) reads the budgets from [`manifest.toml`](../targets/manifest.toml). It also fails if one of the campaigns that find the bug needs more than a quarter of its budget, or more than the whole budget of a blind one. A blind campaign has a smaller budget because it always spends all of it, with a new process for each input.
+**The gates.** CI runs the first ten seeds of each cell with a number, in the job "Roadblocks", except for `magic-bytes` with `--no-splice`, and `magic-bytes` and `two-halves` with comparisons. It also runs `whole-word` with only one of the two uses of the comparisons, and with none. A configuration that solves a roadblock has to do it in all of the ten, and one that does not in none. Also the two that are not solved have a gate, so that this table is changed when that changes. [`roadblocks.rs`](../crates/splicefuzz-cli/tests/suite/roadblocks.rs) reads the budgets from [`manifest.toml`](../targets/manifest.toml). It also fails if one of the campaigns that find the bug needs more than a quarter of its budget, or more than the whole budget of a blind one. A blind campaign has a smaller budget because it always spends all of it, with a new process for each input. All the gates took 21 minutes on twelve of the 16 threads of a Ryzen 7 5700G, and the other checks of the project ran for part of that time.
 
 ## Magic bytes: what coverage buys
 
@@ -57,7 +81,53 @@ The curve ends below the 8 edges because it only has what the inputs that comple
 
 The input must start with `SPLICED!`, and the program compares the eight bytes as one number. Seven right bytes reach what none does, so coverage gives no steps, and there are 2⁶⁴ words. With coverage alone a campaign is as lost as without it.
 
-[`whole-word.dict`](../targets/roadblocks/whole-word.dict) has the word among seven others, which are of no use. The random changes put a word of the dictionary over the input or into it, and one of eight words at the first of a few places is soon tried. **That says nothing about finding the word**: somebody has to know it. splicefuzz does not look at what a program compares its input with. It is planned.
+[`whole-word.dict`](../targets/roadblocks/whole-word.dict) has the word among seven others, which are of no use. The random changes put a word of the dictionary over the input or into it, and one of eight words at the first of a few places is soon tried. **That says nothing about finding the word**: somebody has to know it. The next section is about a program that says it.
+
+## What comparisons buy
+
+The columns "Coverage" and "Coverage and comparisons" are of the same source. For the second one, it was compiled with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares), so that the program says what it compares, and `fuzz` has `--cmp --auto-dictionary`. It [writes one side of a comparison where it finds the other one](architecture.md#input-to-state), and learns the words of the program. Nobody has to know anything.
+
+- **`whole-word`, `magic-32`, `magic-64` and `long-block`** compare what the input has with something that the program has, all at once. The seed is run five times to see whether it is stable, and once more to see what it compares. The next input, or one of the few after it, has the right value. Nothing is drawn at random up to there, so all the seeds need the same number. In `magic-64` the file has the number in the other byte order than the processor.
+- **`string`** needs the words. The input of the seed has 8 bytes and the word has 12, and what is written over an entry never makes it longer. So the word goes into the dictionary of the campaign, and the random changes put it at the start of an input and end it there. That depends on chance, and the seeds differ. From a seed of 24 bytes the word would fit.
+- **`many-cases`** has forty numbers in a `switch`, of which one leads to the bug. The target tells all of them. Each one that is tried is a new edge, is kept and is run five times, so the bug takes some hundred executions and not a few.
+- **`checksum`** compares the last four of 24 bytes with the checksum of the others. The program computes the right one and compares it with what the input has. So it says what to write and where, and this obstacle that looks hard falls at once. It is only so easy because nothing else has to change.
+- **`magic-bytes` and `two-halves`** did not need it. They have coverage and splicing for that, and still get through sooner: `magic-bytes` in the same 803 executions with every seed, and `two-halves` in 14.
+
+**With only one of the two parts** a campaign gets through `whole-word` too. With `--auto-dictionary` alone, the word is one of a few in a dictionary, and the random changes have to put it in its place. With `--cmp` alone, it is written there at once. With neither, the program is as closed as if it had been built without `cc --cmp`. The [ablation](ablation.md#comparisons) has these rows for every roadblock and for four libraries.
+
+`long-block` has 20 bytes and not more, because the log has at most [32 bytes of each operand](adr/0013-comparison-log.md#the-bounds). A longer constant is cut, and then the part that is known is written, which is not enough. Without `--cmp`, clang turns this `memcmp` into comparisons of wide registers. With it, the call stays a call.
+
+## What comparisons do not buy
+
+Two of the programs are here because nothing in this version gets through them. All the campaigns spend their whole budget and find nothing, with comparisons, without them and blind.
+
+**`decimal`: a value that is changed before it is compared.** The input has the ten digits of a number, and the program compares the number. The log has `3141592653` as four bytes, and those are nowhere in the input. REDQUEEN has *transformations* for this: it guesses how the value is written, and tries. splicefuzz does not. A number in hexadecimal, a sum of two fields and a length plus one are the same obstacle.
+
+*What to do:* start from a seed that has such a value, or give it in a dictionary, as the file has it:
+
+```sh
+./dev.sh target/release/splicefuzz cc -- -O2 -o target/decimal targets/roadblocks/decimal.c
+./dev.sh sh -c 'echo "\"3141592653\"" > target/decimal.dict'
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/decimal-campaign -x target/decimal.dict \
+    --seed 1 --max-len 48 --budget 1000x --deterministic --quiet -- target/decimal
+```
+
+The crash comes at the execution 122. The directory `target/seeds` is the one of the [README](../README.md#try-it).
+
+**`checksum-word`: a change that needs another checksum.** The word `SEAL` has to be in the 20 bytes that the checksum is about, and the checksum is looked at first. An input with the word and the old checksum is refused like any other, with nothing new, and is forgotten. An input with a right checksum and the wrong word is found, as in `checksum`, and there the two obstacles still have to be passed in one step. Comparisons tell what each one needs, and not both at once.
+
+*What to do:* turn the check off in the build that is fuzzed. A checksum protects against accidents and not against an attacker, who computes it. The [documentation of libFuzzer](https://llvm.org/docs/LibFuzzer.html#fuzzer-friendly-build-mode) has a macro for this, which many projects know. `splicefuzz cc` does not define it, so it has to be given. `checksum-word.c` looks at it too, and then a campaign gets through:
+
+```sh
+./dev.sh target/release/splicefuzz cc --cmp -- -O2 -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION \
+    -o target/unchecked targets/roadblocks/checksum-word.c
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/unchecked-campaign --seed 1 \
+    --max-len 48 --budget 1000x --deterministic --quiet --cmp --auto-dictionary -- target/unchecked
+```
+
+Here it comes at the execution 7. What is found that way has to be tried on the real program, with its checksum repaired. A signature is the same case.
+
+Neither is an obstacle that only this fuzzer has. They are here so that the table does not only have what works.
 
 ## Two halves: what splicing buys
 
@@ -139,7 +209,7 @@ The rows "before the change" and the first two experiments need the code before 
 
 ## What these numbers do not say
 
-- **These are three programs that were made for this.** Each one has one obstacle, with the shape that one technique needs. How often real programs have them is another question.
+- **These are eleven programs that were made for this.** Each one has one obstacle, with the shape that one technique needs, or with one that none here can pass. The ones about comparisons compare the bytes of the input as they are, at a fixed place and right at the start. How often real programs have them is another question.
 - The word and the seed file of `magic-bytes` were chosen among about a hundred combinations, so that the test was short with the seeds 1 to 10 and version 0.3.0. With the versions after it they are seeds like any others.
 - The targets read few bytes and have no loop before the bug, so they do not show what `--trim` is for: executions that take less time.
 - Executions are what is compared here, and not time. On `magic-bytes`, coverage costs about 8 % of the executions per second with a new process for each input: 1870 with it and 2030 without. Those are the medians of seven campaigns of each kind of 0.3.0, one at a time and in turns, on one processor of a Ryzen 7 5700G in the development container. With the forkserver, which needs coverage, there are 5100, so a campaign with coverage is faster than a blind one.

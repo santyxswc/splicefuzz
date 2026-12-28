@@ -265,7 +265,7 @@ fn a_name_in_the_debug_information_cannot_control_the_terminal() {
 }
 
 #[test]
-fn a_campaign_does_not_change_if_the_target_can_tell_what_it_compares() {
+fn a_campaign_that_does_not_use_the_comparisons_is_the_one_of_a_target_without_them() {
     // They call no function that is replaced, so the edges are the same ones.
     for (without, with, executors) in [
         (

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{Evidence, Execution, Executor, Standing};
+use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
 
 use crate::{Calls, Injected, ManualClock};
 
@@ -164,6 +164,14 @@ pub struct SyntheticTarget {
     current: Option<Vec<u8>>,
     /// @brief The deadlines that it was given, in order.
     timeouts: Vec<Duration>,
+    /// @brief Says what an input makes it compare, if it can tell.
+    compares: Option<fn(&[u8]) -> ComparisonLog>,
+    /// @brief Whether the comparisons are wanted.
+    armed: bool,
+    /// @brief The numbers of the calls in which they were.
+    armed_calls: Vec<u64>,
+    /// @brief Those of the last execution.
+    log: Option<ComparisonLog>,
 }
 
 impl SyntheticTarget {
@@ -347,6 +355,26 @@ impl SyntheticTarget {
         self
     }
 
+    /// @brief Makes it tell what it compares, when it is asked.
+    ///
+    /// @param log Gives the comparisons of an input.
+    ///
+    /// @return The target.
+    #[must_use]
+    pub fn compares(mut self, log: fn(&[u8]) -> ComparisonLog) -> Self {
+        self.compares = Some(log);
+        self.log = Some(ComparisonLog::NotAsked);
+        self
+    }
+
+    /// @brief Lists the calls in which the comparisons were wanted.
+    ///
+    /// @return Their numbers, from 1.
+    #[must_use]
+    pub fn armed_calls(&self) -> &[u64] {
+        &self.armed_calls
+    }
+
     /// @brief Limits the diagnostics, as an executor does.
     ///
     /// @param capacity Most bytes that are kept.
@@ -473,6 +501,16 @@ impl Executor for SyntheticTarget {
             self.earlier.drain(..old);
         }
         self.calls.next()?;
+        if self.armed {
+            self.armed_calls.push(self.calls.count);
+        }
+        if let Some(compares) = self.compares {
+            self.log = Some(if self.armed {
+                compares(input)
+            } else {
+                ComparisonLog::NotAsked
+            });
+        }
         let mut rest = trace.counts_mut();
         for probe in &self.probes {
             let (counts, others) = rest.split_at_mut(probe.positions());
@@ -536,6 +574,21 @@ impl Executor for SyntheticTarget {
             diagnostics: &self.lost,
             earlier: &self.earlier,
         }
+    }
+
+    /// @brief Remembers whether the comparisons are wanted.
+    ///
+    /// @param wanted Whether they are.
+    fn log_comparisons(&mut self, wanted: bool) {
+        self.armed = wanted;
+    }
+
+    /// @brief Gives the comparisons of the last execution.
+    ///
+    /// @return They, or [`ComparisonLog::Unsupported`] without
+    /// [`SyntheticTarget::compares`].
+    fn comparisons(&self) -> &ComparisonLog {
+        self.log.as_ref().unwrap_or(&ComparisonLog::Unsupported)
     }
 
     /// @brief Remembers the deadline.

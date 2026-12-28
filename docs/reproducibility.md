@@ -1,12 +1,12 @@
 # Repeating a campaign
 
-**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.5.0.
+**The same seed gives the same campaign.** Two runs of [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) with the same seed, the same files to start from, the same parameters, the same target and the same number of executions save the same inputs, with the same names, byte by byte. This document says what is compared, what it depends on, where it ends and how it is built. It describes version 0.6.0.
 
 It holds with `--blind`, and with coverage if the campaign has `--deterministic` or `--schedule uniform`. By default a campaign with coverage gives [more turns to quick entries](#the-time-of-an-entry), and does not repeat. It holds with each [executor](#with-each-executor), if it is the same one. It does not hold if an execution reaches its deadline, or if the target depends on something other than its input. [Where it ends](#where-it-ends) has the details.
 
 ## What is equal
 
-The **reproducible part** of the output directory: `queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds` and `splicefuzz/parameters`. The files have the same names and the same bytes. What each one contains is specified in [`output-directory.md`](output-directory.md#the-part-that-repeats).
+The **reproducible part** of the output directory: `queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds`, `splicefuzz/parameters` and, if the target gave words, `splicefuzz/auto-dictionary`. The files have the same names and the same bytes. What each one contains is specified in [`output-directory.md`](output-directory.md#the-part-that-repeats).
 
 Two things are left out because they change in each run: `events.jsonl` and `splicefuzz/diagnostics/`. [The last section](#what-does-not-repeat) says why.
 
@@ -59,7 +59,7 @@ Two tests do the same comparison in every change: `the_same_seed_leaves_the_same
   ```
 
   The test `a_campaign_repeats_with_the_words_of_its_own_parameters` does it.
-- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the schedule, what an entry costs, whether it is trimmed, how long the blocks of the random changes are, whether entries are joined, how many inputs a walk may make, the budget, the executor and how many inputs one process runs, the deadlines, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
+- **The parameters** in `splicefuzz/parameters`: the longest input, the limits of the mutator, how many findings are saved, whether there is coverage and the most edges that the target may have, the table of the buckets, how many times an entry is calibrated, the schedule, what an entry costs, whether it is trimmed, how long the blocks of the random changes are, whether entries are joined, how many inputs a walk may make, whether what the target compares is used, the budget, the executor and how many inputs one process runs, the deadlines, the target as it was written, its arguments and its variables. **That file has the values given with `--env`.** Look at it before you share the directory.
 - **A budget in executions.** A budget in time ends at a different execution in each run. What was done up to there still repeats, if the time of an entry does not count either: the line `repeat` of the summary gives the number of executions, and with it as the budget the campaign saves the same inputs. Only the line `budget-executions` of the parameters differs. The same is true of a campaign that was stopped with Ctrl-C.
 - **The target.** What it does has to be a function of its input. A program that was compiled again with another compiler or another C library is another target.
 - **With coverage, how it was compiled.** The compiler, its version, its options and the sanitizers decide which edges there are and which number each one has. So the same source gives another campaign when it is built in another way, also if the program does the same. A library that it loads counts too, if it is instrumented. To repeat a campaign on another machine, take the compiled program and not only the source.
@@ -96,7 +96,20 @@ If some positions of the trace change between runs of one input, the campaign ca
 
 The number of calibration runs is fixed and does not depend on the time that an execution takes. The runs count for the budget, so the number of executions in the line `repeat` has them. The same is true of the runs that [trim](architecture.md#trimming) an entry.
 
-With `--deterministic`, all the schedules repeat, with every combination of the other switches: `--no-favored`, `--trim`, `--no-splice`, `--walk`, `--block-sizes` and `-x`. The test `every_combination_of_switches_repeats_and_rebuilds` runs the 192 of them twice in the engine, with a clock that goes at another speed the second time. `every_switch_reaches_a_real_target_and_repeats` does it with seven of them on a compiled target.
+With `--deterministic`, all the schedules repeat, with every combination of the other switches: `--no-favored`, `--trim`, `--no-splice`, `--walk`, `--block-sizes`, `-x`, `--cmp` and `--auto-dictionary`. The test `every_combination_of_switches_repeats_and_rebuilds` runs 192 of them twice in the engine, each of the last two switches in half of them, with a clock that goes at another speed the second time. `every_switch_reaches_a_real_target_and_repeats` does it with seven of them on a compiled target.
+
+### With what the target compares
+
+With [`--cmp` or `--auto-dictionary`](cli.md#what-the-target-compares), and a target that was built for it, its comparisons decide which inputs are made and which words are kept. **If the comparisons of an input are always the same, the campaign repeats.** The execution that records them has a number like the others and counts for the budget, so `repeat` needs nothing special. Without the two options, or with a target that was built without `cc --cmp`, the campaign makes the same inputs as one that never heard of comparisons. The tests:
+
+- `a_campaign_with_comparisons_is_the_same_through_every_executor`, in [`input_to_state.rs`](../crates/splicefuzz-cli/tests/suite/input_to_state.rs), compares the directories of the three executors, and of two runs of the same one, with `--deterministic`, `--cost work` and `--schedule uniform`.
+- `a_campaign_that_does_not_use_the_comparisons_is_the_one_of_a_target_without_them`, in [`comparisons.rs`](../crates/splicefuzz-cli/tests/suite/comparisons.rs), compares builds of one harness with `--cmp` and without.
+
+What can make the comparisons of an input change:
+
+- **Addresses.** A program can compare a pointer as a number, and Linux puts programs in another place each time. A number that looks like an address [is not written](architecture.md#input-to-state). One that only a part of an address went into, such as an offset or a hash of it, can be.
+- **More than one thread**, because the log has the comparisons in the order in which they came, and what has no room is dropped.
+- **State between inputs**, with `persistent`. A harness that sets something up at its first input compares more in that one. On libxml2, a process that runs many inputs records fewer comparisons for the same one than a new process does.
 
 ### With each executor
 
@@ -128,7 +141,7 @@ This is what is promised:
 | --- | --- |
 | The values of the random generator for a seed | They do not change. The test `pinned_values` in [`rng.rs`](../crates/splicefuzz-core/tests/suite/rng.rs) holds them |
 | What an operation in a lineage record means | It does not change. A later version can add operations |
-| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and so can the scheduler and what is kept with coverage. 0.5.0 has another default schedule and other blocks than 0.4.0; with `--schedule uniform --no-trim --block-sizes even`, and without `-x` and `--walk`, it saves the same inputs. Two tests hold a known result, so that a change is never an accident |
+| Which inputs a seed gives | Not promised before 1.0, unless the changelog says so. The mutator can change, and so can the scheduler and what is kept with coverage. 0.5.0 has another default schedule and other blocks than 0.4.0; with `--schedule uniform --no-trim --block-sizes even`, and without `-x` and `--walk`, it saves the same inputs. 0.6.0 makes the same inputs as 0.5.0 for a target that was built without `--cmp`. Two tests hold a known result, so that a change is never an accident |
 | The layout of the output directory | Not promised before 1.0. If it changes, so does the number in `splicefuzz/format` |
 
 To repeat a campaign, use the version that is in its `splicefuzz/parameters`.

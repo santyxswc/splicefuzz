@@ -53,7 +53,7 @@ fn run(place: &Place, options: &str, program: &[&str]) -> Output {
 /// @param place The campaign.
 ///
 /// @return The bytes of each file, by its path.
-fn tree(place: &Place) -> BTreeMap<PathBuf, Vec<u8>> {
+pub fn tree(place: &Place) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut tree = place.tree();
     let parameters = tree
         .get_mut(&PathBuf::from("splicefuzz/parameters"))

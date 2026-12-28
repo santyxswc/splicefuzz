@@ -276,6 +276,11 @@ pub struct Mutating {
     pub walk_inputs: Option<u32>,
     /// @brief Words of the dictionaries. 0 without one.
     pub dictionary_tokens: usize,
+    /// @brief Whether values that the target compared are replaced. Always `false`
+    /// if it cannot tell them.
+    pub comparisons: bool,
+    /// @brief Whether they give words. Always `false` if the target cannot tell them.
+    pub auto_dictionary: bool,
 }
 
 impl From<&CampaignConfig> for Mutating {
@@ -290,6 +295,8 @@ impl From<&CampaignConfig> for Mutating {
             splice: config.splices(),
             walk_inputs: config.mutations.walk.map(Into::into),
             dictionary_tokens: config.mutations.tokens,
+            comparisons: config.mutations.comparisons,
+            auto_dictionary: config.mutations.auto_dictionary,
         }
     }
 }

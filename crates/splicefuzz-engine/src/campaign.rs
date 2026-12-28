@@ -27,9 +27,9 @@ use splicefuzz_core::rng::{Rng, Streams};
 
 use crate::policy::FindingPolicy;
 use crate::{
-    Clock, Corpus, Ending, Event, EventSink, Evidence, Execution, Executor, Feedback, Finding,
-    FindingKind, FindingSink, Material, Origin, PositionCounts, Scheduler, Stage, Standing,
-    StopSignal, Turn, Unreadable,
+    Clock, ComparisonLog, Corpus, Ending, Event, EventSink, Evidence, Execution, Executor,
+    Feedback, Finding, FindingKind, FindingSink, Material, Origin, PositionCounts, Scheduler,
+    Stage, Standing, StopSignal, Turn, Unreadable,
 };
 
 pub use config::{
@@ -445,6 +445,15 @@ where
     ) -> Result<Option<StopReason>, PortsError<X, C, F>> {
         self.load(turn.entry)?;
         self.ports.stages.begin(turn, &self.base);
+        if self.ports.stages.wants_comparisons()
+            && *self.ports.executor.comparisons() != ComparisonLog::Unsupported
+        {
+            self.compare(turn.entry)?;
+            let stop = self.stop_reason();
+            if stop.is_some() {
+                return Ok(stop);
+            }
+        }
         loop {
             self.start_from(turn.entry);
             let mut material = Material::new(&mut self.ports.corpus, &self.parents, rng);
@@ -477,6 +486,34 @@ where
                 return Ok(stop);
             }
         }
+    }
+
+    /// @brief Runs an entry once more, to know what the target compares with it, and
+    /// tells the stages.
+    ///
+    /// It is a run of the entry itself, as those that look for what changes between
+    /// runs. So nothing is learned from its trace, and if it is a finding this time,
+    /// what is saved is the entry with no operation.
+    ///
+    /// @param entry The entry, which was loaded.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` The errors of an execution or a finding.
+    ///
+    /// @post The executor is not asked for the comparisons any more.
+    fn compare(&mut self, entry: EntryId) -> Result<(), PortsError<X, C, F>> {
+        self.start_from(entry);
+        self.ports.executor.log_comparisons(true);
+        let execution = self.execute();
+        self.ports.executor.log_comparisons(false);
+        let origin = self.derived();
+        if self.look(execution?, origin)? == Looked::Completed {
+            let log = self.ports.executor.comparisons();
+            self.ports.stages.compared(&self.base, log);
+        }
+        self.report_progress();
+        Ok(())
     }
 
     /// @brief Tells the scheduler what the last execution reached.

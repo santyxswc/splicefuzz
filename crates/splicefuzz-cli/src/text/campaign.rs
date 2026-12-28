@@ -14,8 +14,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use splicefuzz::{
-    BlockSizes, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind, FuzzReport,
-    LineageReport, QueueWork, Reproducibility, Schedule, Signal, StopReason, signal_name,
+    BlockSizes, ComparisonReport, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind,
+    FuzzReport, LineageReport, QueueWork, Reproducibility, Schedule, Signal, StopReason,
+    signal_name,
 };
 
 use super::{bytes, path, tenths};
@@ -153,6 +154,7 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
         let words = u64::try_from(report.config.mutations.tokens).unwrap_or(u64::MAX);
         lines.push(format!("dictionary {}", plural(words, "word")));
     }
+    lines.extend(compared(report));
     if summary.slow > 0 {
         lines.push(format!(
             "slow       {} needed more than the deadline and ended, and {} not saved",
@@ -206,6 +208,33 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     lines.push(format!("output     {}", path(&report.output)));
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// @brief Writes what the comparisons of the target were used for.
+///
+/// @param report The campaign.
+///
+/// @return One line, or `None` in a blind campaign.
+fn compared(report: &FuzzReport) -> Option<String> {
+    let guards = report.guards?;
+    let text = match &report.comparisons {
+        _ if !guards.has_log => "nothing: the target was built without --cmp".to_owned(),
+        None => "nothing: neither --cmp nor --auto-dictionary was given".to_owned(),
+        Some(ComparisonReport { work, words, .. }) => {
+            let entries = if work.entries == 1 {
+                "entry"
+            } else {
+                "entries"
+            };
+            format!(
+                "{} {entries}: {} from comparisons, {} learned",
+                work.entries,
+                plural(work.inputs, "input"),
+                plural(u64::try_from(*words).unwrap_or(u64::MAX), "word")
+            )
+        }
+    };
+    Some(format!("compared   {text}"))
 }
 
 /// @brief Writes how the queue was gone through.
@@ -267,6 +296,13 @@ fn choices(report: &FuzzReport) -> String {
         if cycles && !report.config.mutations.splice {
             text.push_str(" --no-splice");
         }
+    }
+    // Without the log both are off, also if they were asked for.
+    if report.config.mutations.comparisons {
+        text.push_str(" --cmp");
+    }
+    if report.config.mutations.auto_dictionary {
+        text.push_str(" --auto-dictionary");
     }
     if report.config.mutations.walk.is_some() {
         text.push_str(" --walk");

@@ -30,7 +30,8 @@ There is more around it:
 * `Havoc::with_dictionary` also puts the words of a dictionary over the input or into it. Without a dictionary nothing changes.
 * `splice` joins the start of an input and the end of another, as two operations on the first one.
 * `walk` gives every small change of an input in order: flips, sums, boundary values and words. It is lazy, says beforehand how many there are, and leaves out those that an earlier stage made.
-* `stages` puts these together as the stages of a campaign, by its configuration: `Walking`, which walks a new entry once, the random stage with `Havoc`, and `Splicing`, which joins an entry with others when the queue gives nothing new. It is what `splicefuzz fuzz` uses.
+* `InputToState` is a stage for a target that can say what it compares. Where one operand of a comparison is found in the input, it writes the other one, and it collects the words of the target. It does so once for each entry, within `ComparisonLimits`.
+* `stages` puts these together as the stages of a campaign, by its configuration: `InputToState`, `Walking`, which walks a new entry once, the random stage with `Havoc`, and `Splicing`, which joins an entry with others when the queue gives nothing new. It is what `splicefuzz fuzz` uses.
 
 ```rust
 use splicefuzz_core::dictionary::{DictionaryError, DictionaryLimits, parse};

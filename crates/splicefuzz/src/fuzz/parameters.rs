@@ -18,6 +18,7 @@ use std::os::unix::ffi::OsStrExt as _;
 
 use splicefuzz_core::Escaped;
 use splicefuzz_core::dictionary::Dictionary;
+use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
 use splicefuzz_exec::CoverageMode;
 use splicefuzz_monitor::json::{self, Mutating, Scheduling, microseconds};
@@ -83,6 +84,8 @@ pub fn describe(
     line("splice", switch(mutating.splice));
     line("walk-inputs", or_none(mutating.walk_inputs));
     line("dictionary-tokens", words.tokens().len().to_string());
+    line("comparisons", switch(mutating.comparisons));
+    line("auto-dictionary", switch(mutating.auto_dictionary));
     line("budget-executions", executions);
     line("executor", executor.name().to_owned());
     let iterations = options.iterations_of(executor);
@@ -110,11 +113,35 @@ pub fn describe(
         line("env", format!("{}={}", escaped(name), escaped(value)));
     }
     for word in words.tokens() {
-        // A quote is the only other thing that a dictionary has to escape.
-        let word = Escaped::new(word.as_slice()).to_string();
-        line("token", format!("\"{}\"", word.replace('"', "\\\"")));
+        line("token", quoted(word));
     }
     text
+}
+
+/// @brief Writes the text of `splicefuzz/auto-dictionary`.
+///
+/// @param words What the target gave.
+///
+/// @return A dictionary that `-x` takes, in which nothing is more than a word.
+pub fn dictionary(words: &[CarriedBytes]) -> String {
+    let mut text =
+        String::from("# What the target compared its input with. The target chose it.\n");
+    for word in words {
+        text.push_str(&quoted(word));
+        text.push('\n');
+    }
+    text
+}
+
+/// @brief Writes a word as a line of a dictionary has it.
+///
+/// @param word The word.
+///
+/// @return It between quotes, in printable ASCII.
+fn quoted(word: &CarriedBytes) -> String {
+    // A quote is the only other thing that a dictionary has to escape.
+    let word = Escaped::new(word.as_slice()).to_string();
+    format!("\"{}\"", word.replace('"', "\\\""))
 }
 
 #[cfg(test)]
@@ -123,7 +150,6 @@ mod tests {
 
     use splicefuzz_core::coverage::Buckets;
     use splicefuzz_core::dictionary::{DictionaryLimits, parse};
-    use splicefuzz_core::mutation::CarriedBytes;
     use splicefuzz_engine::{BlockSizes, Mutations, Schedule};
 
     use super::*;
@@ -157,6 +183,7 @@ mod tests {
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
                  schedule explore\nfavored on\ncost time\ntrim-executions none\n\
                  block-sizes small\nsplice on\nwalk-inputs none\ndictionary-tokens 0\n\
+                 comparisons off\nauto-dictionary off\n\
                  budget-executions 2000\nexecutor persistent\niterations 1000\n\
                  timeout-us 1500000\nhang-timeout-us 9000000\ntarget a\\x0aseed 9\nargument @@\nargument \\x1b[31m\\\\\nargument \n\
                  env A=b=\\x0d\\xe2\\x80\\xae\n"
@@ -190,7 +217,8 @@ mod tests {
         );
         // Without coverage there is nothing to choose by.
         let uniform = "\nschedule uniform\nfavored off\ncost none\ntrim-executions none\n\
-                       block-sizes small\nsplice off\nwalk-inputs none\n";
+                       block-sizes small\nsplice off\nwalk-inputs none\ndictionary-tokens 0\n\
+                       comparisons off\nauto-dictionary off\n";
         assert!(text.contains(uniform), "{text}");
         options.coverage = CoverageMode::Guards { maximum: 1 };
         options.schedule = Schedule::Fast;
@@ -201,10 +229,13 @@ mod tests {
             splice: false,
             walk: Some(Mutations::WALK_INPUTS),
             tokens: 9,
+            comparisons: false,
+            auto_dictionary: true,
         };
         let text = describe(&options, ExecutorKind::ForkExec);
         let fast = "\nschedule fast\nfavored off\ncost work\ntrim-executions 512\n\
-                    block-sizes even\nsplice off\nwalk-inputs 65536\n";
+                    block-sizes even\nsplice off\nwalk-inputs 65536\ndictionary-tokens 0\n\
+                    comparisons off\nauto-dictionary on\n";
         assert!(text.contains(fast), "{text}");
     }
 
@@ -231,5 +262,10 @@ mod tests {
         };
         let again = parse(lines.join("\n").as_bytes(), 0, &limits).unwrap();
         assert_eq!(again, words);
+
+        // So can the ones of the target, in a file of their own.
+        let text = super::dictionary(words.tokens());
+        assert_eq!(text.lines().count(), 7);
+        assert_eq!(parse(text.as_bytes(), 0, &limits).unwrap(), words);
     }
 }

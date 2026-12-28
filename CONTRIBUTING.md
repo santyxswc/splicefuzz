@@ -59,7 +59,7 @@ Tool versions and their checksums live in `builder/tools.lock`. CI installs from
 
 A test that makes a target crash with `repro` passes `--no-core`. One that uses `ForkExec` leaves its default, and `fuzz` always suppresses the dump. A container shares the setting for core dumps with its host, and the host would store the dump.
 
-A third image, `splicefuzz-bench`, has AFL++ and what the comparisons need. Only the [bench](bench/README.md) uses it, and it is not built by default:
+A third image, `splicefuzz-bench`, has AFL++ and what the measurements need. Only the [bench](bench/README.md) uses it, and it is not built by default:
 
 ```sh
 ./dev.sh images bench           # on top of the stable image
@@ -99,7 +99,7 @@ A new crate needs an entry in `[workspace.metadata.layers]` of the root `Cargo.t
 ./dev.sh cargo build --locked --target x86_64-unknown-none -p splicefuzz-core
 ```
 
-The gates of the three [roadblocks](docs/roadblocks.md) take minutes, so `cargo test` ignores them. CI runs them in a job of their own, and so can you, after a change in the engine, in the mutator or in the runtime:
+The gates of the [roadblocks](docs/roadblocks.md) take minutes, so `cargo test` ignores them. CI runs them in a job of their own, and so can you, after a change in the engine, in the mutator or in the runtime:
 
 ```sh
 ./dev.sh cargo nextest run --cargo-profile release --locked --package splicefuzz-cli \

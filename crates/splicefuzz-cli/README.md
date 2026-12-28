@@ -3,20 +3,20 @@
 The `splicefuzz` command, a coverage-guided fuzzer for C and C++ programs on Linux. It keeps the inputs that reach new edges of the target. The target stays alive between inputs if it can, and each crash is repeated in a new process before it is saved as one. A campaign can be repeated from its seed, with [some limits](https://github.com/santyxswc/splicefuzz/blob/main/docs/reproducibility.md), and each input that it saves can be rebuilt.
 
 ```text
-splicefuzz cc [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang...>
-splicefuzz c++ [--asan] [--ubsan] [--driver] -- <ARGUMENTS OF clang++...>
+splicefuzz cc [--asan] [--ubsan] [--driver] [--cmp] -- <ARGUMENTS OF clang...>
+splicefuzz c++ [--asan] [--ubsan] [--driver] [--cmp] -- <ARGUMENTS OF clang++...>
 splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--deterministic] [--max-findings 8] [--buckets classic|v5]
                 [--max-edges 1048576 | --blind]
                 [--schedule explore|fast|uniform] [--no-favored] [--trim]
                 [--cost time|work] [-x <DICTIONARY>]... [--no-splice] [--walk]
-                [--block-sizes small|even]
+                [--block-sizes small|even] [--cmp] [--auto-dictionary]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
                 [--format text|json]
                 -- <TARGET> [ARGUMENTS... @@]
-splicefuzz showmap <INPUT> [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
+splicefuzz showmap <INPUT> [--cmp] [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
                    [--env NAME=VALUE]... [--no-symbolize] [--no-core]
                    [--format text|json]
                    -- <TARGET> [ARGUMENTS... @@]
@@ -38,7 +38,7 @@ splicefuzz cc --asan -- -O1 -g -o parser parser.c
 splicefuzz fuzz -i seeds -o out -- ./parser @@
 ```
 
-`cc` and `c++` compile a target with clang, and link a small runtime that reports which edges an input reaches. They need clang 14 or newer. `fuzz` runs the target on random changes of the seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. A harness for libFuzzer runs many inputs in one process, and any other target makes a copy of itself for each one. `--executor` chooses another way. `-x` gives it a dictionary, and each part of how it chooses and changes inputs has a switch that turns it off. **It refuses a target that was not compiled with `cc`**, unless it has `--blind`: it then takes any program, and only finds the bugs that are close to the seeds. `showmap` lists the edges that one input reaches, with function, file and line if there is an `llvm-symbolizer`. `cmin` copies to a new directory a few files of a corpus that together reach what all of them do. `lineage` rebuilds a saved input from its seed and shows how it was made. `repro` gives the input to the target through its standard input, or through a file if an argument is `@@`. It says whether the target completed, crashed or ran out of time, and reads the AddressSanitizer report that it left. `doctor` describes the host: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
+`cc` and `c++` compile a target with clang, and link a small runtime that reports which edges an input reaches. They need clang 14 or newer. `fuzz` runs the target on random changes of the seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. A harness for libFuzzer runs many inputs in one process, and any other target makes a copy of itself for each one. `--executor` chooses another way. `-x` gives it a dictionary. For a target that was compiled with `cc --cmp`, it also writes in the input what the target compares it with, which gets it through words and numbers that are compared all at once. And each part of how it chooses and changes inputs has a switch that turns it off. **It refuses a target that was not compiled with `cc`**, unless it has `--blind`: it then takes any program, and only finds the bugs that are close to the seeds. `showmap` lists the edges that one input reaches, with function, file and line if there is an `llvm-symbolizer`. `cmin` copies to a new directory a few files of a corpus that together reach what all of them do. `lineage` rebuilds a saved input from its seed and shows how it was made. `repro` gives the input to the target through its standard input, or through a file if an argument is `@@`. It says whether the target completed, crashed or ran out of time, and reads the AddressSanitizer report that it left. `doctor` describes the host: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 
 **The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Run only programs you trust, or do it in a disposable machine.
 

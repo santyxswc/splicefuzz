@@ -21,7 +21,8 @@ use splicefuzz_exec::{SessionError, TargetGuards};
 use splicefuzz_monitor::json::{
     self, Coverage, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
 };
-use splicefuzz_store::{Skipped, StoredFile};
+use splicefuzz_mutators::ComparisonWork;
+use splicefuzz_store::{Skipped, StoreError, StoredFile};
 
 use super::ExecutorKind;
 use crate::repro::LEFT_BEHIND;
@@ -79,6 +80,9 @@ pub struct FuzzReport {
     /// @brief Words that are not used because the dictionary gives them a level
     /// above 0.
     pub words_above_level: usize,
+    /// @brief What the comparisons were used for. `None` if the target was not asked
+    /// for them.
+    pub comparisons: Option<ComparisonReport>,
     /// @brief How many seeds the queue has.
     pub seeds_used: usize,
     /// @brief The entries of the directory of seeds that are not used.
@@ -91,6 +95,18 @@ pub struct FuzzReport {
     pub cleanup_complete: bool,
     /// @brief Why the log is not complete. `None` if it is.
     pub log_error: Option<io::Error>,
+}
+
+/// @brief What the comparisons of the target were used for.
+#[derive(Debug, Default)]
+pub struct ComparisonReport {
+    /// @brief What the stage did.
+    pub work: ComparisonWork,
+    /// @brief How many words the target gave.
+    pub words: usize,
+    /// @brief Why they are not in the output directory. `None` if they are, or if
+    /// there was none.
+    pub error: Option<StoreError>,
 }
 
 impl FuzzReport {
@@ -138,6 +154,20 @@ impl FuzzReport {
                 "{} words of the dictionaries are not used, because their level is above 0",
                 self.words_above_level
             ));
+        }
+        if let Some(ComparisonReport { work, error, .. }) = &self.comparisons {
+            if work.refused > 0 {
+                found.push(format!(
+                    "the target gave {} times something that is no list of comparisons",
+                    work.refused
+                ));
+            }
+            if let Some(error) = error {
+                found.push(format!(
+                    "the words that the target gave were not saved: {}",
+                    escaped(error.to_string().as_bytes())
+                ));
+            }
         }
         if let Some(guards) = self.guards {
             found.extend(about(guards).into_iter().map(str::to_owned));
@@ -240,6 +270,10 @@ struct Document {
     /// @brief How the queue was gone through. Left out without coverage.
     #[serde(skip_serializing_if = "Option::is_none")]
     queue: Option<Queue>,
+    /// @brief What the comparisons were used for. Left out if the target was not
+    /// asked for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparisons: Option<ComparisonCounts>,
     /// @brief What the target said about its guards. Left out in a blind
     /// campaign.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +292,40 @@ struct Document {
     log: LogState,
     /// @brief Sentences for a person.
     warnings: Vec<String>,
+}
+
+/// @brief What the comparisons were used for.
+#[derive(Serialize)]
+struct ComparisonCounts {
+    /// @brief Entries whose comparisons were read.
+    entries: u64,
+    /// @brief Entries whose log was not a log.
+    refused: u64,
+    /// @brief Inputs in which a value was replaced.
+    inputs: u64,
+    /// @brief Words that the target gave.
+    words: usize,
+}
+
+impl From<&ComparisonReport> for ComparisonCounts {
+    /// @brief Takes the numbers.
+    ///
+    /// @param report What is known.
+    ///
+    /// @return Its serialized form.
+    fn from(report: &ComparisonReport) -> Self {
+        let ComparisonWork {
+            entries,
+            refused,
+            inputs,
+        } = report.work;
+        Self {
+            entries,
+            refused,
+            inputs,
+            words: report.words,
+        }
+    }
 }
 
 /// @brief What a target said about its guards.
@@ -331,6 +399,7 @@ impl Serialize for FuzzReport {
             suspicious: self.suspicious,
             coverage: summary.coverage.map(Into::into),
             queue: summary.coverage.map(|_| summary.queue.into()),
+            comparisons: self.comparisons.as_ref().map(Into::into),
             guards: self.guards.map(Into::into),
             target: escaped_path(&self.target),
             output: escaped_path(&self.output),
@@ -385,6 +454,7 @@ mod tests {
             output: "out".into(),
             dictionaries: Vec::new(),
             words_above_level: 0,
+            comparisons: None,
             seeds_used: 1,
             skipped: Vec::new(),
             incomplete_sweeps: 0,
@@ -497,8 +567,48 @@ mod tests {
                 "splice": true,
                 "walk_inputs": null,
                 "dictionary_tokens": 12,
+                "comparisons": false,
+                "auto_dictionary": false,
             })
         );
+    }
+
+    #[test]
+    fn what_the_comparisons_were_for_is_said() {
+        let mut report = report();
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json.get("comparisons"), None);
+        report.comparisons = Some(ComparisonReport {
+            work: ComparisonWork {
+                entries: 5,
+                refused: 0,
+                inputs: 40,
+            },
+            words: 3,
+            error: None,
+        });
+        assert_eq!(report.warnings(), [""; 0]);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["comparisons"],
+            serde_json::json!({ "entries": 5, "refused": 0, "inputs": 40, "words": 3 })
+        );
+        if let Some(comparisons) = &mut report.comparisons {
+            comparisons.work.refused = 2;
+            comparisons.error = Some(StoreError::NotACampaign {
+                path: "\u{1b}[2J".into(),
+            });
+        }
+        let warnings = report.warnings();
+        assert_eq!(
+            warnings[0],
+            "the target gave 2 times something that is no list of comparisons"
+        );
+        assert!(
+            warnings[1].starts_with("the words that the target gave were not saved: "),
+            "{warnings:?}"
+        );
+        assert!(!warnings[1].contains('\u{1b}'));
     }
 
     #[test]

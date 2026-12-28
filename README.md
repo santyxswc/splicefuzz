@@ -6,14 +6,15 @@
 
 A coverage-guided grey-box fuzzer for C and C++ programs on Linux, with its engine written from scratch in Rust. It runs a program with many mutated inputs, keeps the ones that reach new code, and saves the ones that make it crash or hang. It treats that program as hostile, and its campaigns can be repeated from their seed.
 
-The name comes from splicing, the mutation that joins the beginning of one input to the end of another. Version 0.5.0 has it.
+The name comes from splicing, the mutation that joins the beginning of one input to the end of another. splicefuzz has had it since 0.5.0.
 
 ## Status
 
-**splicefuzz 0.5.0 is guided by coverage, keeps the target alive from one input to the next, and chooses which inputs are worth more changes.** What works today:
+**splicefuzz 0.6.0 is guided by coverage and, if you ask for it, by what the target compares its input with. It keeps the target alive from one input to the next, and chooses which inputs are worth more changes.** What works today:
 
 - `splicefuzz cc` and `splicefuzz c++` compile a program, or a harness of libFuzzer, with stock clang, so that it reports which of its edges an input reaches. AddressSanitizer and UndefinedBehaviorSanitizer are options.
 - `splicefuzz fuzz` runs that program on random changes of some seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. It goes through its queue in cycles and changes the most promising inputs more often. With `--trim` it also makes each new one shorter. With `--deterministic`, the same seed and the same number of executions save the same inputs, byte by byte, if the program depends only on its input and nothing times out ([`docs/reproducibility.md`](docs/reproducibility.md)). With `--blind` it takes any program and does not look at the coverage.
+- With `splicefuzz cc --cmp`, the target can also say what it compares: numbers, the cases of a `switch`, and what it gives to `memcmp`, `strcmp` and four more. `fuzz --cmp` looks for one side of each comparison in the input and writes the other one there, and `fuzz --auto-dictionary` learns the words of the program. With them, a campaign gets through a number or a word that is compared all at once, without a dictionary. Neither is on by default, because each one was a little worse on one library of [the ablation](docs/ablation.md#comparisons). `showmap --cmp` lists the comparisons of one input.
 - The target runs in one of three ways. A program with its own `main` is started once and makes a copy of itself for each input (a *forkserver*). A harness of libFuzzer runs many inputs in one process (*persistent*). With `--executor forkexec`, each input has a new process.
 - What a target that stays alive says about itself is not enough for a finding: each crash and each timeout is run again in a new process, which has the last word. A crash that does not happen there is saved apart, with the inputs that came before it.
 - `splicefuzz showmap` lists the edges that one input reaches, with function, file and line.
@@ -24,7 +25,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of AddressSanitizer reports is a library of its own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats the report as hostile text.
 
-What it does not do yet: `fuzz` does not minimize a crash, does not group crashes by cause, and does not look at comparisons, so a word that is compared all at once stops it unless a dictionary has the word (`-x`). All of that is [planned](#versions).
+What it does not do yet: `fuzz` does not minimize a crash and does not group crashes by cause. That is [planned](#versions). It only gets through a comparison if the program compares the bytes of the input as they are. A value that is changed first, such as a number in decimal, or a change that needs a new checksum, still stops it ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy)).
 
 **The target is not confined yet.** It can do whatever you can: run only programs you trust, or do it in a disposable machine. It is treated as hostile all the same: what it writes is read with limits and checked, and the [threat model](docs/threat-model.md) says which gaps are open.
 
@@ -49,17 +50,18 @@ Here Docker is the only requirement, because the development container has the r
 
 ```text
 started    --seed 9, 1 seed in the queue, 9 positions in the map, forkserver executor
-progress   1000 executions in 0.3 s (2840 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
+progress   1000 executions in 0.2 s (3663 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
 ...
-progress   10000 executions in 3.1 s (3133 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
+progress   10000 executions in 2.8 s (3541 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
 seed       9
 ended      the budget is spent
-ran        10000 executions in 3.1 s (3133 per second)
+ran        10000 executions in 2.8 s (3541 per second)
 findings   1 finding saved, 0 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
 coverage   4 entries, 5 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 14, 4 favored
+compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
 repeat     --seed 9 --budget 10000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
@@ -104,7 +106,7 @@ rebuilt    42 bytes, equal to the stored file
 
 ```text
 verdict    crashed with SIGSEGV (signal 11)
-elapsed    0.7 ms
+elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 report     no AddressSanitizer report
@@ -137,7 +139,7 @@ position  count  place
 ```text
 seed       9
 ended      the budget is spent
-ran        10000 executions in 8.3 s (1198 per second)
+ran        10000 executions in 6.4 s (1539 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
 repeat     --seed 9 --budget 10000x --deterministic --executor forkexec
@@ -160,7 +162,7 @@ A campaign that is run again in another directory leaves the same files. Only th
 equal
 ```
 
-**A word that is compared all at once needs a dictionary.** In [`whole-word.c`](targets/roadblocks/whole-word.c) the obstacle is a word of eight bytes, and seven right ones reach nothing new. Coverage alone does not get through it. With a file of eight words, one of which is the right one, the crash comes at the execution 252:
+**A word that is compared all at once needs a dictionary, or comparisons.** In [`whole-word.c`](targets/roadblocks/whole-word.c) the obstacle is a word of eight bytes, and seven right ones reach nothing new. Coverage alone does not get through it. With a file of eight words, one of which is the right one, the crash comes at the execution 252:
 
 ```sh
 ./dev.sh target/release/splicefuzz cc -- -O2 -o target/whole-word targets/roadblocks/whole-word.c
@@ -170,19 +172,73 @@ equal
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.6 s (3107 per second)
+ran        5000 executions in 1.1 s (4237 per second)
 findings   1 finding saved, 24 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 24 with nothing new
 guards     5 in the target
 coverage   1 entry, 2 of 6 positions seen, 100.0% stable
 queue      explore, in cycle 39, 1 favored
 dictionary 8 words
+compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 25 inputs run again in a new process
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore -x targets/roadblocks/whole-word.dict --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/whole-word
 output     target/dictionary
 ```
+
+**With `--cmp`, the target says what it compares, and the campaign uses it.** In [`magic-64.c`](targets/roadblocks/magic-64.c) the obstacle is a number of 64 bits, compared all at once, and nobody gives `fuzz` a dictionary. The program compares the first eight bytes of the seed with the number, `fuzz` writes the number there, and the crash comes at the execution 8:
+
+```sh
+./dev.sh target/release/splicefuzz cc --cmp -- -O2 -o target/magic-64 targets/roadblocks/magic-64.c
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/compared --seed 1 --max-len 48 --budget 5000x --deterministic --quiet --cmp --auto-dictionary -- target/magic-64
+./dev.sh target/release/splicefuzz lineage target/compared/crashes/id:000000,sig:11
+```
+
+```text
+seed       1
+ended      the budget is spent
+ran        5000 executions in 1.8 s (2767 per second)
+findings   1 finding saved, 138 more not saved
+  SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 138 with nothing new
+guards     5 in the target
+coverage   1 entry, 2 of 6 positions seen, 100.0% stable
+queue      explore, in cycle 38, 1 favored
+compared   1 entry: 2 inputs from comparisons, 2 words learned
+executor   forkserver, with a deadline of 1000 ms, and 139 inputs run again in a new process
+repeat     --seed 1 --budget 5000x --deterministic --schedule explore --cmp --auto-dictionary --executor forkserver
+seeds      1 used, 0 skipped
+target     /work/target/magic-64
+output     target/compared
+seed       queue/id:000000
+input      crashes/id:000000,sig:11, after 1 operation
+  overwrite-bytes 0 (8 bytes) \x89\xab\x12\xcd4\xefVx
+rebuilt    8 bytes, equal to the stored file
+```
+
+The crash is the seed with one change. The number was also learned as a word, in both byte orders, and it is in `target/compared/splicefuzz/auto-dictionary`. **The same campaign without the two options finds nothing:**
+
+```sh
+./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/not-compared --seed 1 --max-len 48 --budget 5000x --deterministic --quiet -- target/magic-64
+```
+
+```text
+seed       1
+ended      the budget is spent
+ran        5000 executions in 1.7 s (2886 per second)
+findings   no findings
+guards     5 in the target
+coverage   1 entry, 2 of 6 positions seen, 100.0% stable
+queue      explore, in cycle 39, 1 favored
+compared   nothing: neither --cmp nor --auto-dictionary was given
+executor   forkserver, with a deadline of 1000 ms
+repeat     --seed 1 --budget 5000x --deterministic --schedule explore --executor forkserver
+seeds      1 used, 0 skipped
+target     /work/target/magic-64
+output     target/not-compared
+```
+
+This works when the program compares the bytes of the input as they are. [`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-buy) has six more programs that it gets through and that coverage alone does not, and [two that it does not solve](docs/roadblocks.md#what-comparisons-do-not-buy).
 
 **A harness of libFuzzer runs in one process.** [`echo-records.c`](targets/harnesses/echo-records.c) answers records that say how long they are, and believes the length before it checks it. That reads memory after the input, and without AddressSanitizer nobody notices. `-fsanitize=fuzzer` gives it a `main`, as it does with clang, and `fuzz` chooses the persistent mode by itself:
 
@@ -195,12 +251,13 @@ output     target/dictionary
 ```text
 seed       1
 ended      the budget is spent
-ran        20000 executions in 21.5 s (926 per second)
+ran        20000 executions in 14.7 s (1352 per second)
 findings   8 findings saved, 1688 more not saved
   SIGABRT (signal 6): 8 saved, 0 repeated, 12 over the limit, 1676 with nothing new
 guards     8 in the target
 coverage   27 entries, 8 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 4, 4 favored
+compared   nothing: the target was built without --cmp
 executor   persistent, with a deadline of 1000 ms, and 1696 inputs run again in a new process
 repeat     --seed 1 --budget 20000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
@@ -216,11 +273,11 @@ Of the 20 000 inputs, 1696 crashed. Each of those cost a new process that repeat
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    40.4 ms
+elapsed    26.6 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
 report     AddressSanitizer: heap-buffer-overflow
-access     read of 101 bytes at 0x7bc1027e005b
+access     read of 101 bytes at 0x7c1df69e005b
 stack
   #0   __asan_memcpy /work/target/echo-records+0xdbb9f
   #1   answer /work/targets/harnesses/echo-records.c:31:5
@@ -243,7 +300,7 @@ target     /work/target/echo-records
 output     target/reduced
 ```
 
-The output directory of a campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/persistent` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
+The output directory of a campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
 
 [`docs/cli.md`](docs/cli.md) has every option and exit code, with an example of each output.
 
@@ -253,7 +310,7 @@ On two small targets and one processor, the forkserver of splicefuzz has 89 % of
 
 ### Versions
 
-The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md), and the code that exists in [`docs/architecture.md`](docs/architecture.md). Everything beyond 0.5.0 is a design and a plan, described below.
+The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md), and the code that exists in [`docs/architecture.md`](docs/architecture.md). Everything beyond 0.6.0 is a design and a plan, described below.
 
 | Version | What it adds |
 | --- | --- |
@@ -262,7 +319,7 @@ The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), t
 | v0.3.0 | Guided by coverage, with `fork` and `exec` for each input: `splicefuzz cc`, which links a runtime in C into the target; a specified layout for the memory that both sides share; `showmap`, with file and line; and the first roadblock, with its measurements |
 | v0.4.0 | The forkserver and the persistent mode, with messages added to the protocol and hostile targets for them; a `main` for harnesses of libFuzzer; findings that a new process confirms; and the first [measurements](docs/performance.md) next to AFL++ |
 | v0.5.0 | A queue in cycles with favored entries and two power schedules, splicing, dictionaries, optional trimming and walks; `cmin`, which reduces a corpus; two more roadblocks; and the [ablation](docs/ablation.md), which measures each mechanism against itself switched off |
-| v0.6.0 | Comparisons: operands observed at run time guide the mutations |
+| v0.6.0 | Comparisons: a target that is built with `cc --cmp` says what it compares, `fuzz --cmp` writes it in the input, and `fuzz --auto-dictionary` learns words from it; `showmap --cmp`; and eight more roadblocks, two of which nothing here solves |
 | v0.7.0 | Triage: crash groups, severity and CWE, minimization that keeps the same bug, and reports in Markdown, JSON and SARIF |
 | v0.8.0 | Confinement of the target and of the engine, resource limits, and campaigns that survive being killed |
 | v0.9.0 | The evaluation against AFL++ and libFuzzer, with its raw data, and the table of what stops the fuzzer |
@@ -295,7 +352,7 @@ The crates are on [crates.io](https://crates.io/crates/splicefuzz-cli) from 0.5.
 
 ## How it is designed
 
-This is the design of 1.0. 0.5.0 has all of this paragraph except its end: crashes are confirmed in a new process, and are not grouped or reduced yet. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. Crashes are confirmed in a new process, grouped by a signature and reduced to a small input that still triggers the same bug.
+This is the design of 1.0. 0.6.0 has all of this paragraph except its end: crashes are confirmed in a new process, and are not grouped or reduced yet. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. If the target was built to say what it compares, that can be written in the input too. Crashes are confirmed in a new process, grouped by a signature and reduced to a small input that still triggers the same bug.
 
 - **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. In 1.0 the process that reads it will have no permission to start the target, and the one that starts it will read nothing from it ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Today one process does both. What exists already is that the engine never judges memory that the target can still change: it judges a copy.
 - **The engine cannot look at the clock.** It is built without the standard library, and receives the time and the seed from outside. That is what lets a campaign be repeated ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
@@ -313,7 +370,7 @@ It does not aim to beat them. For finding bugs in production today, use one of t
 
 What this project wants to contribute is a set of measurements: how much each mechanism is worth when it is switched off, which obstacles stop the fuzzer, and how far it is from AFL++ and why.
 
-These are goals for 1.0. Only O1 has been measured, and it is reached on the two small targets of the measurement, on one of them by little in persistent mode ([the numbers](docs/performance.md#the-goal)).
+These are goals for 1.0. Only O1 has been measured, and it is reached on the two small targets of the measurement, on one of them by little in persistent mode ([the numbers](docs/performance.md#the-goal)). **On libxml2 it is not reached**: 77 % with the forkserver and 45 % in persistent mode ([the numbers](docs/performance.md#what---cmp-costs-a-campaign)).
 
 | Goal | Threshold |
 | --- | --- |

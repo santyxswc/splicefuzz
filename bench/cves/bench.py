@@ -75,7 +75,13 @@ ENGINES = {
         "CXX": str(COMPILERS / "splicefuzz-c++"),
         "flags": [*COMMON, "-fsanitize=address"],
         "link": "-fsanitize=address,fuzzer",
+        "environment": {"SPLICEFUZZ_CMP": "0"},
     },
+}
+# The same, and it can tell what it compares.
+ENGINES["splicefuzz-cmp"] = {
+    **ENGINES["splicefuzz"],
+    "environment": {"SPLICEFUZZ_CMP": "1"},
 }
 
 # An input that needs more than this is not what the bench looks for, and it must
@@ -149,7 +155,7 @@ def name_compilers():
 def build(name, target, engine):
     """Builds a target for an engine, from a copy of its sources."""
     settings = ENGINES[engine]
-    if engine == "splicefuzz":
+    if engine.startswith("splicefuzz"):
         name_compilers()
     directory = BUILDS / name / engine
     remove(directory)

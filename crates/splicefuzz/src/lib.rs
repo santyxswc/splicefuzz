@@ -89,7 +89,10 @@ pub use cc::{CcOptions, Language, cc};
 pub use cmin::{CminOptions, CminReport, cmin};
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
-pub use fuzz::{ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher, fuzz};
+pub use fuzz::{
+    ComparisonReport, ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher,
+    fuzz,
+};
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
 pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};

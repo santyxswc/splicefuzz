@@ -122,7 +122,7 @@ Whatever ends the process, the counts are already in the memory of the fuzzer. A
 
 ## The comparison log
 
-A target that is built with [`splicefuzz cc --cmp`](cli.md#splicefuzz-cc) can say what it compares: the operands of its comparisons of integers, the cases of its `switch` statements, and what it gives to `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. The reasons for all of this are in [ADR 0013](adr/0013-comparison-log.md). **No campaign asks for it yet.** `splicefuzz showmap --cmp` does.
+A target that is built with [`splicefuzz cc --cmp`](cli.md#splicefuzz-cc) can say what it compares: the operands of its comparisons of integers, the cases of its `switch` statements, and what it gives to `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. The reasons for all of this are in [ADR 0013](adr/0013-comparison-log.md). `splicefuzz showmap --cmp` asks for it, and so does `fuzz` with [`--cmp` or `--auto-dictionary`](cli.md#what-the-target-compares).
 
 The target says that it has the log with a flag in [the header of the coverage region](#the-coverage-region), and the fuzzer gives a log only to a target that said so in the greeting. If the flag is a lie, the fuzzer has made a region that nobody uses.
 

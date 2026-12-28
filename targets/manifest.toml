@@ -47,3 +47,99 @@ max-len = 48
 # The slowest of 50 campaigns needs 2145.
 budget = 100000
 blind-budget = 50000
+
+[[roadblock]]
+name = "magic-32"
+source = "roadblocks/magic-32.c"
+obstacle = "a number of 32 bits, compared all at once"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 7, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "magic-64"
+source = "roadblocks/magic-64.c"
+obstacle = "a number of 64 bits with the most significant byte first, compared all at once"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 8, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "long-block"
+source = "roadblocks/long-block.c"
+obstacle = "a block of 20 bytes, compared by memcmp"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAAAAAAAAAAAAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 7, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "string"
+source = "roadblocks/string.c"
+obstacle = "a word of twelve letters, compared by strcmp"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 2 754, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "many-cases"
+source = "roadblocks/many-cases.c"
+obstacle = "one case of a switch with forty, each a number of 32 bits"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 235, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "decimal"
+source = "roadblocks/decimal.c"
+obstacle = "a number that the input has in decimal, compared all at once"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAA"
+max-len = 48
+# Nothing solves it, so every campaign spends all of this.
+budget = 50000
+blind-budget = 10000
+
+[[roadblock]]
+name = "checksum"
+source = "roadblocks/checksum.c"
+obstacle = "a checksum of the rest of the input"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAAAAAAAAAAAAAAAAAA"
+max-len = 48
+# The slowest of 50 campaigns with comparisons needs 9, and the others spend all of it.
+budget = 20000
+blind-budget = 10000
+
+[[roadblock]]
+name = "checksum-word"
+source = "roadblocks/checksum-word.c"
+obstacle = "a word of four bytes, compared all at once, in what a checksum protects"
+bug = "a line is copied over the address of a function that is called next"
+signal = 11
+seed = "AAAAAAAAAAAAAAAAAAAAAAAA"
+max-len = 48
+# Nothing solves it, so every campaign spends all of this.
+budget = 50000
+blind-budget = 10000

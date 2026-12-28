@@ -220,6 +220,13 @@ impl Havoc {
         }
     }
 
+    /// @brief Changes the words, from the next call on.
+    ///
+    /// @param dictionary All of them.
+    pub fn set_dictionary(&mut self, dictionary: Dictionary) {
+        self.dictionary = Some(dictionary);
+    }
+
     /// @brief Gives the tokens that fit somewhere.
     ///
     /// @param len How many bytes there are for one.

@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use crate::roadblocks::{GUIDED, Kind, Roadblock};
+use crate::roadblocks::{COMPARED, GUIDED, Kind, Roadblock};
 
 /// @brief The last seed. The first one is 1.
 const LAST: u64 = 50;
@@ -83,20 +83,46 @@ const SWITCHES: [Kind; 6] = [
 #[test]
 #[ignore = "a measurement that takes minutes, and passes whatever it finds"]
 fn configurations_of_magic_bytes() {
-    measure("magic-bytes", &[GUIDED, Kind::Blind]);
+    measure("magic-bytes", &[GUIDED, Kind::Blind, COMPARED]);
 }
 
 #[test]
 #[ignore = "a measurement that takes minutes, and passes whatever it finds"]
 fn configurations_of_whole_word() {
-    measure("whole-word", &[Kind::Dictionary, GUIDED, Kind::Blind]);
+    measure(
+        "whole-word",
+        &[Kind::Dictionary, GUIDED, Kind::Blind, COMPARED],
+    );
 }
 
 #[test]
 #[ignore = "a measurement that takes minutes, and passes whatever it finds"]
 fn configurations_of_two_halves() {
     let alone = Kind::Guided("--no-splice");
-    measure("two-halves", &[GUIDED, alone, Kind::Blind]);
+    measure("two-halves", &[GUIDED, alone, Kind::Blind, COMPARED]);
+}
+
+#[test]
+#[ignore = "a measurement that takes minutes, and passes whatever it finds"]
+fn configurations_of_what_comparisons_solve() {
+    for name in [
+        "magic-32",
+        "magic-64",
+        "long-block",
+        "string",
+        "many-cases",
+        "checksum",
+    ] {
+        measure(name, &[COMPARED, GUIDED, Kind::Blind]);
+    }
+}
+
+#[test]
+#[ignore = "a measurement that takes minutes, and passes whatever it finds"]
+fn configurations_of_what_nothing_solves() {
+    for name in ["decimal", "checksum-word"] {
+        measure(name, &[COMPARED, GUIDED, Kind::Blind]);
+    }
 }
 
 #[test]

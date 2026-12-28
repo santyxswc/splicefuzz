@@ -6,19 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-A target can say what it compares. **`fuzz` does not use the comparisons yet**: a campaign executes, keeps and saves the same as with 0.5.0.
+`splicefuzz fuzz` can use what the target compares its input with. A target that was built with `splicefuzz cc --cmp` says it, `fuzz --cmp` writes it in the input, and `fuzz --auto-dictionary` learns words from it. So a number, a word or a block that is compared all at once does not stop a campaign any more, if the program compares the bytes of the input as they are.
+
+**What to do:** build the target with `cc --cmp`, and give `fuzz` the options `--cmp --auto-dictionary`. They are off by default, because [each one was worse on one library](docs/ablation.md#comparisons) of the four that were measured. A target that was built without `cc --cmp`, also with 0.5.0, works as before, and a campaign without the two options saves the same inputs as with 0.5.0.
 
 ### Added
 
-- `splicefuzz cc --cmp`, or `SPLICEFUZZ_CMP=1` for `splicefuzz-cc`, builds a target that can record the operands of its comparisons: integers, the cases of each `switch`, and the arguments of `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. Without it, the compiler gets the same arguments as before. It makes a target slower, also when nobody asks ([how much](docs/performance.md#the-comparison-log)).
+Commands and options:
+
+- `splicefuzz cc --cmp`, or `SPLICEFUZZ_CMP=1` for `splicefuzz-cc`, builds a target that can record the operands of its comparisons: integers, the cases of each `switch`, and the arguments of `memcmp`, `bcmp`, `strcmp`, `strncmp`, `strcasecmp` and `strncasecmp`. Without it, the compiler gets the same arguments as before. A target that is built with it is [up to 3 % slower with the forkserver on two small targets, and measured less exactly on libxml2](docs/performance.md#what---cmp-costs-a-campaign).
+- `splicefuzz fuzz --cmp` has a [stage for what the target compares](docs/architecture.md#input-to-state), after REDQUEEN (NDSS 2019), without its transformations and without colorization. In its first turn, an entry is run once more with the comparison log on. Where one operand of a comparison is found in the entry, the other one is written over it, with at most 128 inputs for each entry.
+- `splicefuzz fuzz --auto-dictionary` [learns words](docs/architecture.md#the-words-of-the-target) from the same comparisons: at most 256, for the random changes.
 - `splicefuzz showmap --cmp` lists the comparisons of one input, with both operands and the place in the source, as text or as JSON (`splicefuzz.comparisons/1`).
+
+What is written:
+
+- `splicefuzz/auto-dictionary`, in the output directory, has the words that were learned, as a dictionary that `-x` takes. It is there only if there were some.
+- The summary has a line `compared`, in every campaign with coverage. As JSON there is an object `comparisons` if the target was asked. The event `started`, the object `mutations` and `splicefuzz/parameters` say whether each of the two parts is on. The lineage record and the number in `splicefuzz/format` are the same as before.
 - The protocol has a third region, [the comparison log](docs/protocol.md#the-comparison-log), and a flag with which a target says that it has it. The version is still 2, so targets of 0.5.0 work without being built again. 0.5.0 refuses a target that was built with `--cmp`.
-- [ADR 0013](docs/adr/0013-comparison-log.md) has the reasons and what is not recorded.
+
+Targets and measurements:
+
+- Eight more [roadblocks](docs/roadblocks.md): numbers of 32 and of 64 bits, a block, a string and a `switch` with forty cases, each compared all at once, and a checksum, which this version solves; and a number in decimal and a word behind a checksum, which it does not. Each one has a gate in the CI, also the two that are not solved.
+- [`docs/ablation.md`](docs/ablation.md#comparisons) has what each of the two uses of the comparisons is worth, on the roadblocks and on four libraries. Both together get through the obstacles that compare the input as it is, reach 9 % more on `md4c` and 4 % more on `libxml2`, find the crash of `c-ares` in less than half the executions, and reach 4 % less on `oniguruma`.
+- `docs/performance.md` has [what `--cmp` costs a campaign](docs/performance.md#what---cmp-costs-a-campaign), next to AFL++ and to a build without it. The goals of speed are met on the two small targets, and **on libxml2, which was measured for the first time, they are not**, with `--cmp` or without: 77 % of AFL++ with the forkserver, for a goal of 80 %, and 45 % in persistent mode, for one of 50 %.
+- [ADR 0013](docs/adr/0013-comparison-log.md) has the reasons for the comparison log and what it does not record.
 
 The libraries:
 
 - `splicefuzz-core` has `comparison`; `splicefuzz-proto` has `decode_log`, with a fuzz target; and `splicefuzz-engine` has the use case `comparisons` and, in `Executor`, `log_comparisons` and `comparisons`, with defaults for an executor that has none. `SessionSettings` of `splicefuzz-exec` has a new field, `has_log`.
+- `Stage` has two more functions, `wants_comparisons` and `compared`, with defaults, and `Mutations` has the fields `comparisons` and `auto_dictionary`.
+- `splicefuzz-mutators` has `InputToState` and `ComparisonLimits`. `Stages` is a type of its own and not a name for a pair.
+- `splicefuzz-store` has `Campaign::save_dictionary`, and `splicefuzz` has `ComparisonReport`.
 - The contract of the executors has a point about the comparisons.
+
+### Security
+
+- **A target with `--cmp` writes one more region of shared memory, and what it writes decides more than before.** The region is sealed, copied once and decoded with limits, by code that is fuzzed. A target that lies about its comparisons can cause at most 128 inputs for each entry and 256 words, and nothing else. The [threat model](docs/threat-model.md#what-the-comparison-log-opens) has the details, with the tests.
+- **What a program compares can be a secret**, such as a key that it reads from somewhere else. With the new options it can be in `splicefuzz/auto-dictionary` and in the inputs that are saved. Look at them before you share the directory. Without them the target is not asked.
+- The words of the target are escaped in the file, and no name of a file comes from them.
 
 ## [0.5.0] - 2026-12-27
 

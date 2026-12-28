@@ -9,6 +9,7 @@
 
 //! @brief Tests of the campaign of the engine, with nothing outside the process.
 
+mod comparisons;
 mod coverage;
 mod determinism;
 mod doubts;

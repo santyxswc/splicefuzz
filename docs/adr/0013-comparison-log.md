@@ -111,3 +111,5 @@ The campaign of libxml2 is not the same one each time, so its inputs and its num
 ### Confirmation
 
 `crates/splicefuzz-proto/tests/suite/log.rs` has every refusal of the reader, and `fuzz/fuzz_targets/comparison_log.rs` fuzzes it. `testing/e2e/tests/suite/comparisons.rs` compares in every way with five builds of the same program, and attacks the log from inside the target with the three executors. The contract battery asks every executor for the comparisons, and `every_executor_tells_the_same_comparisons` compares them.
+
+**Note of 0.6.0 (2026-12-27).** `splicefuzz fuzz` uses the log with `--cmp` or `--auto-dictionary`, [once for each entry](../architecture.md#input-to-state). Two things that this record says about the runtime decide what the campaign can do with it. A `memcmp` of any length is a record of bytes, so one stage serves all of them. And the compiler says which operand is a constant, so a [dictionary](../architecture.md#the-words-of-the-target) can be made of those alone. An address among the operands is left out by its range. The runtime cannot do that, because `showmap --cmp` shows everything.

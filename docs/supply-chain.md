@@ -156,6 +156,7 @@ The [published result](https://scorecard.dev/viewer/?uri=github.com/santyxswc/sp
 | Code-Review, Contributors | Low, and accurate: one person maintains the project, and nobody else approves the changes |
 | Maintained | Low until the repository is 90 days old |
 | CII-Best-Practices | The project has the passing badge of [OpenSSF Best Practices](https://www.bestpractices.dev/projects/18888). The answers that the maintainer gives there are kept in `.bestpractices.json`, so a change to them is reviewed like any other |
+| Pinned-Dependencies, on the image of the bench | Scorecard reports that `FROM splicefuzz-dev:stable` in [`builder/bench.Dockerfile`](../builder/bench.Dockerfile) is not pinned by its digest. That image is a local one, which `./dev.sh images` builds from the pinned one, and it is on no registry. So there is no digest to pin |
 | Packaging | The crates are on crates.io from 0.5.0 on. Scorecard looks in the workflows for a way of publishing that it knows, and may not see this one |
 
 ## What is not covered
