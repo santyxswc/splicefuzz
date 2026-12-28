@@ -83,6 +83,13 @@ ENGINES["splicefuzz-cmp"] = {
     **ENGINES["splicefuzz"],
     "environment": {"SPLICEFUZZ_CMP": "1"},
 }
+# The same, linked to run at a fixed address, for bench/triage: CASR compares the
+# addresses of the frames that have no line, and the container keeps it from asking for
+# addresses that are not random.
+ENGINES["splicefuzz-fixed"] = {
+    **ENGINES["splicefuzz"],
+    "link": ENGINES["splicefuzz"]["link"] + " -no-pie",
+}
 
 # An input that needs more than this is not what the bench looks for, and it must
 # not stop the machine.

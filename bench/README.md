@@ -5,13 +5,18 @@ What splicefuzz is compared with, and on what. Nothing here is part of the progr
 - [`speed/`](speed): two small harnesses and a script that measures executions per second. The figures are in [`docs/performance.md`](../docs/performance.md).
 - [`cves/`](cves/README.md): known bugs in pinned versions of real libraries, and a script that fetches, builds and runs them.
 - [`ablation/`](ablation): splicefuzz against itself, with one thing changed at a time, on the roadblocks and on four of the libraries of `cves/`. The table is in [`docs/ablation.md`](../docs/ablation.md).
+- [`triage/`](triage/README.md): how good the groups of `splicefuzz triage` are, on bugs whose truth is known, next to CASR. The tables are in [`docs/triage.md`](../docs/triage.md#how-good-the-grouping-is).
 - `machine.py`: what the scripts write about the machine.
 
 The fuzzers here are AFL++ 5.03c, the libFuzzer of clang 23, and splicefuzz. The bug bench builds its libraries for splicefuzz, which the ablation uses, and does not run it on them next to the others yet.
 
 ## The image
 
-Everything runs in the image `splicefuzz-bench`, which is the development image with AFL++ and a few build tools on top. AFL++ is compiled from the commit of its tag `v5.03c`, and the archive is checked against a SHA-256 in [`builder/bench.Dockerfile`](../builder/bench.Dockerfile). It is AGPL-3.0, so it runs as a separate program and nothing of it is copied here ([ADR 0003](../docs/adr/0003-aflpp-as-design-reference.md)). The image is for measurements on this machine and is never published.
+Everything runs in the image `splicefuzz-bench`, which is the development image with AFL++, CASR and a few build tools on top. AFL++ is compiled from the commit of its tag `v5.03c`, and the archive is checked against a SHA-256 in [`builder/bench.Dockerfile`](../builder/bench.Dockerfile). It is AGPL-3.0, so it runs as a separate program and nothing of it is copied here ([ADR 0003](../docs/adr/0003-aflpp-as-design-reference.md)).
+
+[CASR](https://github.com/ispras/casr) 2.13.1 is what the triage is compared with. It is the program that its project releases, checked against a SHA-256 in the same file. It is Apache-2.0, and its license is next to it in the image. Only `casr-san`, `casr-ubsan` and `casr-cluster` are installed, which add about 10 MB. It runs as a separate program too, and nothing of it is copied or linked. The image has no GDB, so CASR can only be asked about crashes with a report of a sanitizer.
+
+The image is for measurements on this machine and is never published.
 
 ```sh
 ./dev.sh images stable bench    # the second one takes a minute or two and adds little to the first
@@ -108,6 +113,10 @@ The second one runs 800 campaigns, one at a time on each of the CPUs, which take
 `table` prints the tables of any of them.
 
 **To add a configuration,** write an entry in `SWITCHES` or `COMPARISONS` of `ablation.py`. **To add a target,** write its budget in `BUDGETS` or its name in `COMPARED`: the name is the one of a roadblock or of a directory of `cves/`.
+
+## Triage
+
+[`triage/README.md`](triage/README.md) has the commands. It needs the libraries built as `splicefuzz` and as `splicefuzz-fixed`, which is the same code linked to run at a fixed address.
 
 ## What stays out of the repository
 

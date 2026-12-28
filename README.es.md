@@ -407,7 +407,7 @@ No pretende ganarles. Para buscar errores en producción hoy, usa uno de estos:
 
 Lo que este proyecto quiere aportar son mediciones: cuánto vale cada mecanismo cuando se apaga, qué obstáculos detienen al fuzzer, y a qué distancia queda de AFL++ y por qué.
 
-Estos son objetivos para la 1.0. Solo se ha medido el O1, y se alcanza en los dos targets pequeños de la medición, en uno de ellos por poco en modo persistente ([los números](docs/performance.md#the-goal), en inglés). **En libxml2 no se alcanza**: 77 % con forkserver y 45 % en modo persistente ([los números](docs/performance.md#what---cmp-costs-a-campaign), en inglés).
+Estos son objetivos para la 1.0. Se han medido el O1 y el O4. El O1 se alcanza en los dos targets pequeños de la medición, en uno de ellos por poco en modo persistente ([los números](docs/performance.md#the-goal), en inglés). **En libxml2 no se alcanza**: 77 % con forkserver y 45 % en modo persistente ([los números](docs/performance.md#what---cmp-costs-a-campaign), en inglés). El O4 se alcanza en once errores plantados y nueve CVE: ningún grupo con dos errores, dos grupos como mucho para un error con mediana de uno, y ninguna entrada que cambiara de grupo en 396 minimizaciones. **Esos errores difícilmente podían mostrar dos en un mismo grupo** ([los números y sus límites](docs/triage.md#how-good-the-grouping-is), en inglés).
 
 | Objetivo | Umbral |
 | --- | --- |
