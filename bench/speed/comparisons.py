@@ -13,7 +13,6 @@
 import argparse
 import collections
 import json
-import os
 import re
 import shutil
 import statistics
@@ -29,7 +28,7 @@ import machine  # noqa: E402
 import measure  # noqa: E402
 
 # The example of splicefuzz-exec that asks for the comparisons of every input. A
-# campaign never does.
+# campaign asks once for each entry.
 EXAMPLE = (
     measure.REPOSITORY / "target/x86_64-unknown-linux-musl/release/examples/comparisons"
 )
@@ -70,10 +69,10 @@ def build_small(cmp):
 def build_library(name, cmp):
     """Builds a library as bench/cves/bench.py does. Returns its directory."""
     # The builds of the ablation in the volume stay as they are.
-    bench.BUILDS = WORK / ("cmp" if cmp else "plain")
-    os.environ["SPLICEFUZZ_CMP"] = "1" if cmp else "0"
-    bench.build(name, bench.descriptions()[name], "splicefuzz")
-    return bench.BUILDS / name / "splicefuzz/out"
+    bench.BUILDS = WORK / "libraries"
+    engine = "splicefuzz-cmp" if cmp else "splicefuzz"
+    bench.build(name, bench.descriptions()[name], engine)
+    return bench.BUILDS / name / engine / "out"
 
 
 def grow(directory, executions):

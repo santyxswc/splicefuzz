@@ -428,6 +428,25 @@ impl Campaign {
         self.files.output.create_log(StoredFile::Events)
     }
 
+    /// @brief Stores the words that the campaign learned, in
+    /// `splicefuzz/auto-dictionary`.
+    ///
+    /// The file is there with all of its text, or it is not there.
+    ///
+    /// @param text A dictionary. It is stored as it is, so whoever writes it escapes
+    /// the words.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StoreError::Write { .. })` It was stored before, or it cannot be
+    /// written.
+    ///
+    /// @retval `Err(_)` The directory is not the one that was created, as in
+    /// [`Campaign::save`].
+    pub fn save_dictionary(&self, text: &str) -> Result<(), StoreError> {
+        self.files.write(StoredFile::Dictionary, text.as_bytes())
+    }
+
     /// @brief Stores an input that made the target crash or time out, or one with
     /// which a process of the target died and a new one did not.
     ///

@@ -62,6 +62,7 @@ fn report() -> FuzzReport {
         output: "out\r".into(),
         dictionaries: Vec::new(),
         words_above_level: 0,
+        comparisons: None,
         seeds_used: 3,
         skipped: Vec::new(),
         incomplete_sweeps: 0,
@@ -209,6 +210,7 @@ fn a_campaign_with_coverage_says_what_it_reached() {
              coverage   12 entries, 1000 of 4096 positions seen, 98.5% stable\n\
              queue      explore, in cycle 3, 5 favored\n\
              trimming   170 bytes removed from 1 entry, in 1 execution\n\
+             compared   nothing: the target was built without --cmp\n\
              executor   persistent, "
         ),
         "{text}"
@@ -286,6 +288,8 @@ fn the_repeat_line_has_what_decides_the_inputs() {
         splice: false,
         walk: Some(Mutations::WALK_INPUTS),
         tokens: 1,
+        comparisons: false,
+        auto_dictionary: false,
     };
     report.dictionaries = vec!["a.dict".into(), "b\x1b".into()];
     let text = fuzz(&report, Style::PLAIN);

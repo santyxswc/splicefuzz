@@ -277,3 +277,44 @@ fn the_log_is_created_once_and_never_through_a_link() {
     }
     assert!(!root.path("elsewhere").exists());
 }
+
+#[test]
+fn the_words_of_a_target_are_stored_once_and_never_through_a_link() {
+    let root = Temporary::new("create-words");
+    let first = campaign(&root.path("first"));
+    let path = root.path("first/splicefuzz/auto-dictionary");
+    assert!(!path.exists());
+    first.save_dictionary("\"word\"\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\"word\"\n");
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    // Somebody plants a link after the campaign was created.
+    let second = campaign(&root.path("second"));
+    let planted = root.path("second/splicefuzz/auto-dictionary");
+    symlink(root.path("elsewhere"), &planted).unwrap();
+    for campaign in [&first, &second] {
+        let error = campaign.save_dictionary("\"other\"\n").unwrap_err();
+        assert_eq!(
+            chain(&error),
+            "cannot write splicefuzz/auto-dictionary: the name already exists"
+        );
+    }
+    assert!(!root.path("elsewhere").exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\"word\"\n");
+    // Nothing is left of the ones that were refused, and it is still a campaign.
+    for name in ["first", "second"] {
+        let own = fs::read_dir(root.path(name).join("splicefuzz")).unwrap();
+        let names = own.map(|entry| entry.unwrap().file_name());
+        let hidden = names.filter(|name| name.as_encoded_bytes().starts_with(b"."));
+        assert_eq!(hidden.count(), 0);
+    }
+    OutputDirectory::open(&root.path("first"), StoreLimits::default()).unwrap();
+
+    // The directory is not the one of the campaign any more.
+    let third = campaign(&root.path("third"));
+    fs::rename(root.path("third/splicefuzz"), root.path("moved")).unwrap();
+    fs::create_dir(root.path("third/splicefuzz")).unwrap();
+    assert!(third.save_dictionary("\"word\"\n").is_err());
+    assert!(!root.path("third/splicefuzz/auto-dictionary").exists());
+}

@@ -134,7 +134,7 @@
   "dynamic_analysis_status": "Met",
   "dynamic_analysis_justification": "What reads hostile data is fuzzed with libFuzzer (cargo-fuzz) on pull requests that touch it and weekly: the parsers of sanitizer reports, of the answers of the symbolizer and of dictionaries, the decoders of lineage records, of the memory shared with the target and of its messages, the comparison of coverage, the set of favored entries and the mutations: https://github.com/santyxswc/splicefuzz/blob/main/.github/workflows/fuzz.yml",
   "dynamic_analysis_unsafe_status": "Met",
-  "dynamic_analysis_unsafe_justification": "The only C that ships is a runtime of about 1200 lines with its comments, which is linked into the program under test and not into the fuzzer. Tests run it compiled with AddressSanitizer and UndefinedBehaviorSanitizer. The rest of the C in the repository is test programs, several of them wrong on purpose.",
+  "dynamic_analysis_unsafe_justification": "The only C that ships is a runtime of about 2200 lines with its comments, which is linked into the program under test and not into the fuzzer. Tests run it compiled with AddressSanitizer and UndefinedBehaviorSanitizer. The rest of the C in the repository is test programs, several of them wrong on purpose.",
   "dynamic_analysis_enable_assertions_status": "Met",
   "dynamic_analysis_enable_assertions_justification": "The tests and the fuzz targets run with debug assertions and overflow checks enabled.",
   "dynamic_analysis_fixed_status": "Met",

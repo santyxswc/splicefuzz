@@ -144,6 +144,8 @@ pub fn run(arguments: FuzzArguments) -> Exit {
             blocks: arguments.mutation.block_sizes.into(),
             splice: !arguments.mutation.no_splice,
             walk: arguments.mutation.walk.then_some(Mutations::WALK_INPUTS),
+            comparisons: arguments.comparison.cmp,
+            auto_dictionary: arguments.comparison.auto_dictionary,
             ..Mutations::new()
         },
         ..FuzzOptions::new(arguments.input, arguments.output, target)

@@ -99,7 +99,7 @@ fn the_first_event_has_the_seed_and_the_configuration() {
             r#""event":"started","seed":"18446744073709551615","entries":3,"#,
             r#""budget":{"executions":2000},"progress":{"executions":1000},"#,
             r#""max_findings":8,"deterministic":true,"#,
-            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0}"#
+            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0,"comparisons":false,"auto_dictionary":false}"#
         ))
     );
     config.budget = Budget::Duration(Duration::from_secs(90));
@@ -111,7 +111,7 @@ fn the_first_event_has_the_seed_and_the_configuration() {
             r#""event":"started","seed":"18446744073709551615","entries":3,"#,
             r#""budget":{"duration_us":90000000},"progress":{"duration_us":1000000},"#,
             r#""max_findings":1,"deterministic":false,"#,
-            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0}"#
+            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0,"comparisons":false,"auto_dictionary":false}"#
         ))
     );
     config.budget = Budget::Executions(u64::MAX);
@@ -242,7 +242,7 @@ fn a_campaign_with_coverage_says_what_it_reaches() {
     });
     assert!(
         started.ends_with(concat!(
-            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0},"#,
+            r#""mutations":{"block_sizes":"small","splice":true,"walk_inputs":null,"dictionary_tokens":0,"comparisons":false,"auto_dictionary":false},"#,
             r#""coverage":{"map_len":4096,"buckets":"v5","#,
             r#""calibration_runs":5,"schedule":"explore","favored":true,"cost":"work","#,
             r#""trim_executions":512}}"#
@@ -336,6 +336,7 @@ fn the_first_event_says_how_the_queue_is_gone_through() {
     config.cost = Cost::Time;
     config.mutations.walk = NonZeroU32::new(9);
     config.mutations.tokens = 4;
+    config.mutations.comparisons = true;
     let started = line(&Event::Started {
         config,
         entries: 3,
@@ -343,7 +344,7 @@ fn the_first_event_says_how_the_queue_is_gone_through() {
     });
     assert!(started.contains(r#""deterministic":false"#), "{started}");
     assert!(started.contains(r#""cost":"time""#), "{started}");
-    let changes = r#""splice":true,"walk_inputs":9,"dictionary_tokens":4"#;
+    let changes = r#""splice":true,"walk_inputs":9,"dictionary_tokens":4,"comparisons":true,"auto_dictionary":false"#;
     assert!(started.contains(changes), "{started}");
 }
 

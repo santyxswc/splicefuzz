@@ -17,7 +17,7 @@ use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::mutation::MutationOp;
 use splicefuzz_core::rng::Rng;
 
-use crate::{Corpus, Mutator};
+use crate::{ComparisonLog, Corpus, Mutator};
 
 /// @brief One turn of an entry: the scheduler chose it, and the stages make
 /// inputs from it.
@@ -197,6 +197,31 @@ pub trait Stage {
         input: &mut Vec<u8>,
         applied: &mut Vec<MutationOp>,
     ) -> Result<bool, Unreadable<C::Error>>;
+
+    /// @brief Tells whether the stage has to know what the target compares when it
+    /// runs the parent.
+    ///
+    /// It is asked once in a turn, after [`Stage::begin`]. If it is so, and the
+    /// executor can tell, the campaign runs the parent once more before the first
+    /// input of the turn. That execution counts as any other.
+    ///
+    /// @return Whether it does. `false` by default.
+    fn wants_comparisons(&self) -> bool {
+        false
+    }
+
+    /// @brief Is told what the target compared. By default it is ignored.
+    ///
+    /// It is not called if the parent did not complete this time.
+    ///
+    /// @param parent The bytes of the entry.
+    ///
+    /// @param log What the executor says about them.
+    ///
+    /// @warning All of it is the word of the target.
+    fn compared(&mut self, parent: &[u8], log: &ComparisonLog) {
+        let _ = (parent, log);
+    }
 }
 
 impl<A: Stage, B: Stage> Stage for (A, B) {
@@ -226,6 +251,27 @@ impl<A: Stage, B: Stage> Stage for (A, B) {
         applied: &mut Vec<MutationOp>,
     ) -> Result<bool, Unreadable<C::Error>> {
         Ok(self.0.next(material, input, applied)? || self.1.next(material, input, applied)?)
+    }
+
+    /// @brief Asks both.
+    ///
+    /// @return Whether one of them has to know the comparisons.
+    fn wants_comparisons(&self) -> bool {
+        self.0.wants_comparisons() || self.1.wants_comparisons()
+    }
+
+    /// @brief Tells the ones that asked.
+    ///
+    /// @param parent The bytes of the entry.
+    ///
+    /// @param log What the executor says.
+    fn compared(&mut self, parent: &[u8], log: &ComparisonLog) {
+        if self.0.wants_comparisons() {
+            self.0.compared(parent, log);
+        }
+        if self.1.wants_comparisons() {
+            self.1.compared(parent, log);
+        }
     }
 }
 
@@ -262,6 +308,24 @@ impl<S: Stage> Stage for Option<S> {
             None => Ok(false),
         }
     }
+
+    /// @brief Asks the stage, if there is one.
+    ///
+    /// @return Whether there is one that has to know the comparisons.
+    fn wants_comparisons(&self) -> bool {
+        self.as_ref().is_some_and(Stage::wants_comparisons)
+    }
+
+    /// @brief Tells the stage, if there is one.
+    ///
+    /// @param parent The bytes of the entry.
+    ///
+    /// @param log What the executor says.
+    fn compared(&mut self, parent: &[u8], log: &ComparisonLog) {
+        if let Some(stage) = self {
+            stage.compared(parent, log);
+        }
+    }
 }
 
 /// @brief The stage of a random mutator: as many inputs as the energy of the
@@ -282,6 +346,13 @@ impl<M: Mutator> Random<M> {
     /// @return The stage, which waits for a turn.
     pub const fn new(mutator: M) -> Self {
         Self { mutator, left: 0 }
+    }
+
+    /// @brief Gives the mutator, to change what it knows.
+    ///
+    /// @return The mutator.
+    pub const fn mutator_mut(&mut self) -> &mut M {
+        &mut self.mutator
     }
 }
 

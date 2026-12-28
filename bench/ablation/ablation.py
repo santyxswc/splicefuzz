@@ -14,6 +14,11 @@ Two measures decide whether a configuration is better or worse than the base,
 and they were chosen before the first campaign: the positions of the
 map that were seen at the end, and the executions until the first crash. The
 others describe a campaign and decide nothing.
+
+There are three suites. "mechanisms" is the table of 0.5.0. "comparisons" is about
+what a target compares: the programs are built with --cmp. "limits" is about how
+many inputs of that stage can come from values that are everywhere, and needs the
+programs that limits.sh builds.
 """
 
 import argparse
@@ -58,12 +63,18 @@ BUDGETS = {
     "oniguruma": 200_000,
     "libxml2": 200_000,
 }
-ROADBLOCK_NAMES = ("magic-bytes", "whole-word", "two-halves")
+# The roadblocks of the suite about comparisons, with the same budget as the others
+# that nothing solved in 0.5.0. A campaign with comparisons needs a few dozen.
+COMPARED = ("magic-32", "magic-64", "long-block", "string", "many-cases", "decimal", "checksum",
+            "checksum-word")
+ROADBLOCK_NAMES = ("magic-bytes", "whole-word", "two-halves", *COMPARED)
+LIBRARY_NAMES = ("c-ares", "md4c", "oniguruma", "libxml2")
 
 # What every campaign has: the base is what the defaults were when the table was
 # made, with trimming, and --no-trim after it wins. Nothing depends on the clock,
 # except in the configuration that is about it, which has the same deadline.
 TRIM = ["--trim"]
+COMPARE = ["--cmp", "--auto-dictionary"]
 FIXED = ["--deterministic"]
 CLOCK = ["--cost", "time", "--timeout", "1s"]
 
@@ -91,13 +102,37 @@ EXECUTORS = {
 }
 EXECUTOR_PART = 20
 
+# The suite about comparisons. Its base has the defaults of 0.6.0, so it does not
+# trim, and both uses of the comparisons. They were the default when the table was
+# made. The rule for it was written before the first campaign: the stage and the
+# dictionary stay on if switching them off, one or both, is not significantly better
+# (p < 0.05) on any target by any of the two measures. It was, so they are off now.
+WITHOUT = "built without --cmp"
+OFF = "--no-cmp --no-auto-dictionary"
+COMPARISONS = {
+    BASE: [],
+    "--no-cmp": ["--no-cmp"],
+    "--no-auto-dictionary": ["--no-auto-dictionary"],
+    OFF: OFF.split(),
+    WITHOUT: [],
+}
+# The build without --cmp has another map. So its queue, and the one of the
+# base, are run again on the build with --cmp, and those positions are compared.
+REPLAYED = (BASE, WITHOUT)
+
+# How many of the 128 inputs of the stage can come from a value that is everywhere.
+# The base is the program itself.
+LIMITS = {BASE: None, "0 trivial inputs": "trivial-0", "128 trivial inputs": "trivial-128"}
+VARIANTS = REPOSITORY / "target/limits"
+
 
 class Target:
     """A program that is fuzzed: how it is run, and with what."""
 
-    def __init__(self, name):
+    def __init__(self, name, suite):
         self.name = name
-        self.budget = BUDGETS[name]
+        self.suite = suite
+        self.budget = SUITES[suite][name]
         self.is_roadblock = name in ROADBLOCK_NAMES
         if self.is_roadblock:
             manifest = tomllib.loads((ROADBLOCKS / "manifest.toml").read_text())
@@ -109,11 +144,14 @@ class Target:
             self.options = ["--max-len", str(entry["max-len"])]
             words = entry.get("dictionary")
             self.dictionary = ROADBLOCKS / words if words else None
+            self.plain = place / "plain"
             self.source = ROADBLOCKS / entry["source"]
             self.contents = [entry[key] for key in ("seed", "second-seed") if key in entry]
         else:
-            self.directory = LIBRARIES / name / "splicefuzz/out"
+            build = "splicefuzz" if suite == "mechanisms" else "splicefuzz-cmp"
+            self.directory = LIBRARIES / name / build / "out"
             self.program = self.directory / "target"
+            self.plain = LIBRARIES / name / "splicefuzz/out/target"
             self.seeds = self.directory / "seeds"
             self.options = []
             words = self.directory / "dictionary"
@@ -125,14 +163,24 @@ class Target:
             self.seeds.mkdir(parents=True)
             for number, contents in enumerate(self.contents, start=1):
                 (self.seeds / str(number)).write_text(contents)
-            subprocess.run([SPLICEFUZZ, "cc", "--", "-O2", "-static", "-o", self.program,
-                            self.source], check=True)
-        elif not self.program.exists():
+            builds = {self.program: []}
+            if self.suite != "mechanisms":
+                builds = {self.program: ["--cmp"], self.plain: []}
+            for program, more in builds.items():
+                subprocess.run([SPLICEFUZZ, "cc", *more, "--", "-O2", "-static", "-o", program,
+                                self.source], check=True)
+        elif not self.program.exists() or not self.plain.exists():
+            engines = "splicefuzz" if self.suite == "mechanisms" else "splicefuzz-cmp"
             sys.exit(f"ablation: {self.name} is not built, run "
-                     f"./dev.sh bench bench/cves/bench.py build splicefuzz {self.name}")
+                     f"./dev.sh bench bench/cves/bench.py build {engines} {self.name}, "
+                     "and the same with splicefuzz")
 
     def configurations(self):
         """Returns the options and the budget of each configuration."""
+        if self.suite == "comparisons":
+            return {name: (options, self.budget) for name, options in COMPARISONS.items()}
+        if self.suite == "limits":
+            return {name: ([], self.budget) for name in LIMITS}
         found = {name: (options, self.budget) for name, options in SWITCHES.items()}
         if self.dictionary:
             found[DICTIONARY] = (["-x", str(self.dictionary)], self.budget)
@@ -142,6 +190,25 @@ class Target:
         return found
 
 
+# The targets of each suite, with their budgets.
+SUITES = {
+    "mechanisms": BUDGETS,
+    "comparisons": {name: BUDGETS.get(name, 50_000) for name in (*ROADBLOCK_NAMES, *LIBRARY_NAMES)},
+    "limits": {name: BUDGETS[name] for name in LIBRARY_NAMES},
+}
+
+
+def replay(target, corpus, place, cpu):
+    """Runs a corpus again on the build with --cmp. Returns the positions it reaches."""
+    done = subprocess.run(
+        ["taskset", "-c", str(cpu), SPLICEFUZZ, "cmin", "-i", corpus, "-o", place / "reduced",
+         "--no-check", "--format", "json", "--", target.program],
+        cwd=target.directory, stdout=subprocess.PIPE, check=False)
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f"{target.name}: cmin ended with {done.returncode}")
+    return json.loads(done.stdout)["positions"]
+
+
 def campaign(target, name, options, budget, seed, cpu):
     """Runs one campaign on one CPU. Returns what it came to."""
     place = WORK / f"cpu-{cpu}"
@@ -149,12 +216,16 @@ def campaign(target, name, options, budget, seed, cpu):
     place.mkdir(parents=True)
     out = place / "out"
     fixed = [] if "--cost" in options else FIXED
+    fixed = [*fixed, *(TRIM if target.suite == "mechanisms" else COMPARE)]
+    variant = LIMITS.get(name) if target.suite == "limits" else None
+    fuzzer = VARIANTS / variant / "splicefuzz" if variant else SPLICEFUZZ
+    program = target.plain if name == WITHOUT else target.program
     before = machine.load()
     with open(place / "log", "wb") as log:
         done = subprocess.run(
-            ["taskset", "-c", str(cpu), SPLICEFUZZ, "fuzz", "-i", target.seeds, "-o", out,
-             "--seed", str(seed), "--budget", f"{budget}x", "--quiet", *fixed, *TRIM,
-             *target.options, *options, "--", target.program],
+            ["taskset", "-c", str(cpu), fuzzer, "fuzz", "-i", target.seeds, "-o", out,
+             "--seed", str(seed), "--budget", f"{budget}x", "--quiet", *fixed,
+             *target.options, *options, "--", program],
             cwd=target.directory, stdout=log, stderr=subprocess.STDOUT, check=False,
         )
     if done.returncode not in (0, 1):
@@ -170,6 +241,13 @@ def campaign(target, name, options, budget, seed, cpu):
     if event["event"] != "finished" or event["executions"] != budget:
         raise RuntimeError(f"{target.name} {name} seed {seed}: it ended before its budget")
     coverage = event["coverage"]
+    more = {}
+    if target.suite != "mechanisms":
+        words = out / "splicefuzz/auto-dictionary"
+        lines = words.read_text(encoding="ascii").splitlines() if words.exists() else []
+        more["words"] = sum(not line.startswith("#") for line in lines)
+        if target.suite == "comparisons" and name in REPLAYED:
+            more["replayed"] = replay(target, out / "queue", place, cpu)
     lengths = [path.stat().st_size for path in (out / "queue").iterdir()]
     shutil.rmtree(place)
     return {
@@ -186,6 +264,7 @@ def campaign(target, name, options, budget, seed, cpu):
         "stability_permille": coverage["stability_permille"],
         "first_timeout": event["first_timeout"],
         "load_before": before[0],
+        **more,
     }
 
 
@@ -202,14 +281,16 @@ def write(path, result):
 def run(options):
     """Runs every campaign that the results do not have yet, one on each CPU."""
     shutil.rmtree(WORK, ignore_errors=True)
-    targets = [Target(name) for name in options.targets or BUDGETS]
+    targets = [Target(name, options.suite) for name in options.targets or SUITES[options.suite]]
     for target in targets:
         target.budget = options.budget or target.budget
         target.prepare()
     if options.output.exists():
         result = json.loads(options.output.read_text())
+        if result.get("suite", "mechanisms") != options.suite:
+            sys.exit("ablation: the results are of another suite")
     else:
-        result = {"schema": "splicefuzz.bench.ablation/1",
+        result = {"schema": "splicefuzz.bench.ablation/1", "suite": options.suite,
                   "machine": machine.describe(options.cpus), "sessions": [], "campaigns": []}
     have = {(one["target"], one["configuration"], one["seed"]) for one in result["campaigns"]}
     # All the configurations have their first seed before any has its second, so
@@ -259,7 +340,7 @@ def run(options):
         sys.exit(f"ablation: {failures[0]}")
 
 
-def compare(ours, theirs):
+def compare(ours, theirs, positions="positions"):
     """Compares a cell with its reference by the two measures that decide.
 
     A campaign without a crash counts as one that needed its whole budget. The
@@ -271,7 +352,7 @@ def compare(ours, theirs):
         return entry["budget"] if entry["first_crash"] is None else entry["first_crash"]
 
     found = {}
-    a, b = [one["positions"] for one in ours], [one["positions"] for one in theirs]
+    a, b = [one[positions] for one in ours], [one[positions] for one in theirs]
     found["positions"] = (superiority(a, b), mann_whitney(a, b)[1])
     if any(one["first_crash"] is not None for one in [*ours, *theirs]):
         a, b = [crash(one) for one in ours], [crash(one) for one in theirs]
@@ -320,30 +401,35 @@ def crash_cell(campaigns):
 
 def table(options):
     """Prints the tables of docs/ablation.md from the results."""
-    found = cells(json.loads(options.results.read_text()))
+    result = json.loads(options.results.read_text())
+    suite = result.get("suite", "mechanisms")
+    configurations = {"mechanisms": [*SWITCHES, DICTIONARY, *EXECUTORS],
+                      "comparisons": COMPARISONS, "limits": LIMITS}[suite]
+    found = cells(result)
     tests = []
-    for name in (one for one in BUDGETS if one in found):
+    for name in (one for one in SUITES[suite] if one in found):
         budget = found[name][BASE][0]["budget"]
         print(f"\n### `{name}`: {number(budget)} executions\n")
         print("| Configuration | Positions | Against the base | Executions until the first crash "
               "| Against the base | Entries | Mean length | Executions per second |")
         print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-        for configuration in [*SWITCHES, DICTIONARY, *EXECUTORS]:
+        for configuration in configurations:
             ours = found[name].get(configuration)
             if not ours:
                 continue
             reference = "persistent" if configuration in EXECUTORS else BASE
+            # Two builds are only compared on the map of one of them.
+            measured = "replayed" if configuration == WITHOUT else "positions"
             judged = {}
             if configuration != reference:
-                judged = compare(ours, found[name][reference])
+                judged = compare(ours, found[name][reference], measured)
                 tests += [(name, configuration, measure, *values)
                           for measure, values in judged.items()]
             shown = {key: verdict(*values) for key, values in judged.items()}
-            label = configuration if configuration in (BASE, "as 0.4.0", *EXECUTORS) \
-                else f"`{configuration}`"
+            label = f"`{configuration}`" if configuration.startswith("-") else configuration
             if configuration in EXECUTORS:
                 label = f"`--executor {configuration}`, {number(ours[0]['budget'])} executions"
-            print(f"| {label} | {spread([one['positions'] for one in ours])} "
+            print(f"| {label} | {spread([one[measured] for one in ours])} "
                   f"| {shown.get('positions', '')} | {crash_cell(ours)} | {shown.get('crash', '')} "
                   f"| {number(statistics.median(one['entries'] for one in ours))} "
                   f"| {number(statistics.median(one['mean_length'] for one in ours))} "
@@ -372,7 +458,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("run", help="run the campaigns that the results do not have")
     command.add_argument("targets", nargs="*", metavar="TARGET",
-                         help=f"all by default: {', '.join(BUDGETS)}")
+                         help="all of the suite by default: "
+                              f"{', '.join(SUITES['comparisons'])}")
+    command.add_argument("--suite", choices=SUITES, default="mechanisms",
+                         help="what is compared, mechanisms by default")
     command.add_argument("--cpus", type=lambda text: [int(one) for one in text.split(",")],
                          required=True, help="one campaign at a time on each, as 4,5,6,7")
     command.add_argument("--seeds", type=seeds, default=SEEDS, help="1-10 by default")
@@ -388,7 +477,7 @@ def main():
     if options.command == "table":
         table(options)
         return
-    unknown = set(options.targets) - set(BUDGETS)
+    unknown = set(options.targets) - set(SUITES[options.suite])
     if unknown:
         parser.error(f"unknown target {', '.join(sorted(unknown))}")
     if not SPLICEFUZZ.exists():

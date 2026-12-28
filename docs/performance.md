@@ -1,6 +1,6 @@
 # Performance
 
-How many inputs per second a fuzzer gives to a target. The table has the forkserver and the persistent mode of splicefuzz 0.5.0 next to the ones of AFL++, on two small targets. They were measured in one session, on the machine where splicefuzz is developed.
+How many inputs per second a fuzzer gives to a target. The table has the forkserver and the persistent mode of splicefuzz 0.5.0 next to the ones of AFL++, on two small targets. They were measured in one session, on the machine where splicefuzz is developed. The runs of 0.6.0, with a library and with targets that say what they compare, are [below](#what---cmp-costs-a-campaign).
 
 | How the target runs | `return` | `parse` |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Before splicefuzz was built, it got [two goals of speed](../README.md#how-it-dif
 | Persistent | `return` | 50 % | 60 % | 60 %, 61 %, 61 %, 61 %, 60 % | 60 % | yes |
 | Persistent | `parse` | 50 % | 54 % | 53 %, 54 %, 57 %, 57 %, 52 % | 52 % | yes |
 
-**Both goals are met on both targets, in every round.** On `parse` in persistent mode it is by little. These are two targets that do almost nothing, and [what the numbers do not say](#what-they-do-not-say) is true of the goal too.
+**Both goals are met on both targets, in every round.** On `parse` in persistent mode it is by little. On libxml2, which was measured later, [neither is](#what---cmp-costs-a-campaign). These are two targets that do almost nothing, and [what the numbers do not say](#what-they-do-not-say) is true of the goal too.
 
 This session was made with the final defaults of 0.5.0, in the way that is described [below](#how-it-was-measured), with five passes and on CPU 6. **The machine was quiet**: the load average before the passes was between 2.8 and 4.8, on 16 threads. The passes of one row differ by 9 % at most for AFL++ with the forkserver on `parse` and for splicefuzz in persistent mode on `parse`, by 4 % for the forkservers on `return`, and by less than 2 % for the others. Each pass is in [`2026-12-27-defaults.json`](../bench/speed/results/2026-12-27-defaults.json).
 
@@ -118,9 +118,52 @@ This is the session of 0.4.0, and the one of 0.5.0 differs in what [the goal](#t
 
 Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 20) gave about 4 800 with the forkserver and 133 000 in persistent mode on a trivial target on this same machine. The version, the compiler and the load are others.
 
+## What `--cmp` costs a campaign
+
+A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares, and `fuzz --cmp --auto-dictionary` [asks once for each entry](architecture.md#input-to-state). Each cell is the median of five passes of 30 seconds, in executions per second of whole campaigns, next to AFL++ as [above](#the-goal). libxml2 is the one of the [bug bench](../bench/cves/README.md), with AddressSanitizer:
+
+| Target | Mode | AFL++ 5.03c | Without `--cmp` | With it, never asked | With it, and both options |
+| --- | --- | --- | --- | --- | --- |
+| `return` | forkserver | 4 720 | 4 330 | 4 200 | 4 250 |
+| `parse` | forkserver | 4 770 | 4 240 | 4 220 | 4 100 |
+| libxml2 | forkserver | 356 | 275 | 282 | 277 |
+| `return` | persistent | 138 000 | 83 000 | 83 300 | 83 300 |
+| `parse` | persistent | 134 000 | 74 200 | 71 100 | 73 800 |
+| libxml2 | persistent | 25 800 | 11 700 | 12 000 | 10 900 |
+
+"Never asked" is a campaign without the two options, which is the default: the target could say what it compares.
+
+**`--cmp` costs little.** With the forkserver it is up to 3 % on the small targets, in most of the rounds, and nothing that shows on libxml2. In persistent mode nothing shows on `return` and `parse`. On libxml2 the campaigns that ask had 7 % fewer executions, in four rounds of five, but the passes of that row differ by 56 %, so how much it is was not measured well. The inputs are other ones too: a campaign that asks makes other entries. [The executors alone](#the-comparison-log), with the same inputs for both builds, lost 7 % and 8 % on libxml2.
+
+These are the medians as a part of the one of AFL++, for the goals of 80 % with the forkserver and 50 % in persistent mode. The goals are about a build without `--cmp`:
+
+| Mode | Target | Goal | Without `--cmp` | In each of the five rounds | Met | With it, and both options |
+| --- | --- | --- | --- | --- | --- | --- |
+| Forkserver | `return` | 80 % | 92 % | 113 %, 87 %, 91 %, 92 %, 96 % | yes | 90 % |
+| Forkserver | `parse` | 80 % | 89 % | 85 %, 85 %, 89 %, 89 %, 96 % | yes | 86 % |
+| Forkserver | libxml2 | 80 % | 77 % | 73 %, 72 %, 85 %, 83 %, 77 % | **no** | 78 % |
+| Persistent | `return` | 50 % | 60 % | 61 %, 60 %, 61 %, 58 %, 60 % | yes | 60 % |
+| Persistent | `parse` | 50 % | 55 % | 57 %, 52 %, 55 %, 54 %, 57 % | yes | 55 % |
+| Persistent | libxml2 | 50 % | 45 % | 45 %, 46 %, 42 %, 39 %, 42 % | **no** | 42 % |
+
+**On the two small targets the goals are met, and a build with `--cmp` meets them too. On libxml2 neither build does.** This is the first time that a real library was measured for them. It is not `--cmp`, because the build without it is as far away. What it is was not looked for. Each fuzzer runs its own inputs, so on a library the difference is also in what they are: a campaign that gets deeper into the program has slower inputs.
+
+The load average before the passes was between 2.5 and 7.6, with a median of 4.5, on 16 threads, and every process of a pass was on CPU 6. In the first round other programs of this project ran on other CPUs for a few minutes. That is the round in which AFL++ with the forkserver had its slowest pass on `return`. The passes of a row differ by up to 28 % on the small targets and up to 56 % on libxml2. Each one is in [`2026-12-27-campaign-comparisons.json`](../bench/speed/results/2026-12-27-campaign-comparisons.json). In the program that was measured both options were on by default, and the script gives them now, which makes the same campaigns:
+
+```sh
+./dev.sh bench bench/cves/bench.py build aflpp libxml2
+./dev.sh bench bench/cves/bench.py build splicefuzz libxml2
+./dev.sh bench bench/cves/bench.py build splicefuzz-cmp libxml2
+./dev.sh bench bench/speed/measure.py \
+    aflpp-forkserver splicefuzz-forkserver splicefuzz-forkserver-cmp-unused splicefuzz-forkserver-cmp \
+    aflpp-persistent splicefuzz-persistent splicefuzz-persistent-cmp-unused splicefuzz-persistent-cmp \
+    --targets return,parse,libxml2 --cpu 6 --passes 5 --seconds 30 \
+    --output bench/speed/results/2026-12-27-campaign-comparisons.json
+```
+
 ## The comparison log
 
-A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares. `fuzz` does not ask for it yet, so these numbers are of the executors alone, without a campaign: each one gives the target the same inputs again and again, for 20 seconds. Each cell is the median of three passes in turns, in executions per second. `return` and `parse` run their seed. libxml2 runs the 841 inputs of the queue of a campaign, with AddressSanitizer.
+These numbers are of the executors alone, without a campaign, for a target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) and for the same one without: each one gives the target the same inputs again and again, for 20 seconds. Each cell is the median of three passes in turns, in executions per second. `return` and `parse` run their seed. libxml2 runs the 841 inputs of the queue of a campaign, with AddressSanitizer.
 
 | Target | Executor | Without `--cmp` | With it, never asked | Asked every time |
 | --- | --- | --- | --- | --- |
@@ -133,7 +176,7 @@ A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compare
 
 - **Without `--cmp` nothing changed.** The program that comes out for `return` and for `parse` is byte by byte the one of 0.5.0. Campaigns of both versions, in three turns of 20 seconds, are as fast within what the passes differ: 3 920 and 3 580 with the forkserver on `return`, 77 700 and 74 000 in persistent mode, and on `parse` 3 680 and 3 780, and 64 400 and 66 900, with the number of 0.5.0 first.
 - **With it and never asked**, the two small targets are not measurably slower: they compare little. libxml2 lost 7 % and 8 %, which is about as much as its passes differ. The six functions are called there where clang would have compared in place, and each comparison of integers is a call.
-- **Asked every time**, an input costs about 40 µs more, also if it compares nothing. That is the log: 384 KiB that the fuzzer clears, copies and reads. For the small targets it is most of the time in persistent mode. In libxml2 an input costs 0.5 ms more or longer, and most of that is in the target, which looks at each of its comparisons to see whether it is there already. A campaign should ask for a few inputs and not for all.
+- **Asked every time**, an input costs about 40 µs more, also if it compares nothing. That is the log: 384 KiB that the fuzzer clears, copies and reads. For the small targets it is most of the time in persistent mode. In libxml2 an input costs 0.5 ms more or longer, and most of that is in the target, which looks at each of its comparisons to see whether it is there already. So [a campaign](#what---cmp-costs-a-campaign) asks once for each entry of its queue, and not for every input.
 - **The machine was busy.** The load average before the passes was between 5.0 and 33.1, on 16 threads, and the passes of a row differ by up to 56 %. The slowest pass of most rows is one with a high load. The median leaves it out.
 
 Each pass, with the load before it, is in [`2026-12-27-comparisons.json`](../bench/speed/results/2026-12-27-comparisons.json):

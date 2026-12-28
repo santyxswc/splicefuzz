@@ -119,8 +119,8 @@ pub struct CcArguments {
     /// @brief Whether the program can tell what it compares.
     #[arg(
         long,
-        help = "Let `showmap --cmp` see what the program compares. Use it for every file and \
-                for the link"
+        help = "Let `fuzz` and `showmap --cmp` see what the program compares. Use it for every \
+                file and for the link"
     )]
     pub cmp: bool,
     /// @brief The arguments of the compiler.
@@ -220,6 +220,9 @@ pub struct FuzzArguments {
     /// @brief What is done to an entry.
     #[command(flatten)]
     pub mutation: MutationArguments,
+    /// @brief What the comparisons of the target are used for.
+    #[command(flatten)]
+    pub comparison: ComparisonArguments,
     /// @brief Whether the progress is not shown.
     #[arg(long, help = "Do not write the progress on the standard error")]
     pub quiet: bool,
@@ -371,6 +374,43 @@ pub struct MutationArguments {
         help = "How long the blocks are that a random change inserts, removes or overwrites"
     )]
     pub block_sizes: Blocks,
+}
+
+/// @brief The arguments of `splicefuzz fuzz` about what the target compares.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a switch of the command line, and two of them only undo the others"
+)]
+#[derive(Debug, Args)]
+pub struct ComparisonArguments {
+    /// @brief Whether the values that the target compared are replaced.
+    #[arg(
+        long,
+        help = "Write in each new entry what the target compared parts of it with. The target has \
+                to be built with `splicefuzz cc --cmp`, and else it changes nothing"
+    )]
+    pub cmp: bool,
+    /// @brief Whether they are not.
+    #[arg(
+        long,
+        overrides_with = "cmp",
+        help = "Do not, which is the default. Of this and --cmp, the last one counts"
+    )]
+    pub no_cmp: bool,
+    /// @brief Whether they give words.
+    #[arg(
+        long,
+        help = "Use what the target compared as words of a dictionary. The target has to be built \
+                with `splicefuzz cc --cmp`, and else it changes nothing"
+    )]
+    pub auto_dictionary: bool,
+    /// @brief Whether they do not.
+    #[arg(
+        long,
+        overrides_with = "auto_dictionary",
+        help = "Do not, which is the default. Of this and --auto-dictionary, the last one counts"
+    )]
+    pub no_auto_dictionary: bool,
 }
 
 /// @brief The values of `--cost`.

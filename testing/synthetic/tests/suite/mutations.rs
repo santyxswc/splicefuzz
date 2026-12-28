@@ -37,7 +37,7 @@ use crate::support::{MAX_LEN, SEEDS, executions, havoc};
 /// @param words Its tokens.
 ///
 /// @return The dictionary.
-fn dictionary(words: &[&[u8]]) -> Dictionary {
+pub fn dictionary(words: &[&[u8]]) -> Dictionary {
     let tokens = words.iter().map(|word| CarriedBytes::new(*word).unwrap());
     Dictionary::new(tokens.collect())
 }
@@ -53,7 +53,7 @@ fn dictionary(words: &[&[u8]]) -> Dictionary {
 /// @param words The dictionary.
 ///
 /// @return The ports.
-fn shipped(
+pub fn shipped(
     target: SyntheticTarget,
     seeds: &[&str],
     config: &CampaignConfig,
@@ -73,7 +73,7 @@ fn shipped(
 /// @param ports The campaign, after it ended.
 ///
 /// @param seeds How many seeds it had.
-fn all_rebuild(ports: &StagedPorts<SyntheticTarget, Stages>, seeds: u32) {
+pub fn all_rebuild(ports: &StagedPorts<SyntheticTarget, Stages>, seeds: u32) {
     let rebuilt = |lineage: &Lineage| {
         let Lineage::Derived { parent, ops } = lineage else {
             panic!("only a seed comes from nothing");
@@ -101,14 +101,14 @@ fn all_rebuild(ports: &StagedPorts<SyntheticTarget, Stages>, seeds: u32) {
 /// @param budget The executions.
 ///
 /// @return The configuration.
-fn defaults(seed: u64, budget: u64) -> CampaignConfig {
+pub fn defaults(seed: u64, budget: u64) -> CampaignConfig {
     CampaignConfig::new(seed, splicefuzz_engine::Budget::Executions(budget))
 }
 
 /// @brief One stage outside a campaign.
-struct Bench<S> {
+pub struct Bench<S> {
     /// @brief The stage.
-    stage: S,
+    pub stage: S,
     /// @brief The entries.
     corpus: MemoryCorpus,
     /// @brief Those that can be chosen.
@@ -125,7 +125,7 @@ impl<S: Stage> Bench<S> {
     /// @param entries The entries.
     ///
     /// @return Both.
-    fn new(stage: S, entries: &[&[u8]]) -> Self {
+    pub fn new(stage: S, entries: &[&[u8]]) -> Self {
         Self {
             stage,
             corpus: MemoryCorpus::new(entries.iter().copied()),
@@ -144,15 +144,24 @@ impl<S: Stage> Bench<S> {
     fn turn(&mut self, turn: Turn) -> Vec<(Vec<u8>, Vec<MutationOp>)> {
         let parent = self.corpus.bytes(turn.entry).to_vec();
         self.stage.begin(&turn, &parent);
+        self.rest(&parent)
+    }
+
+    /// @brief Takes what the stage has for the turn that it is in.
+    ///
+    /// @param parent The entry.
+    ///
+    /// @return The inputs, with their operations.
+    pub fn rest(&mut self, parent: &[u8]) -> Vec<(Vec<u8>, Vec<MutationOp>)> {
         let mut made = Vec::new();
         loop {
-            let (mut input, mut applied) = (parent.clone(), Vec::new());
+            let (mut input, mut applied) = (parent.to_vec(), Vec::new());
             let mut material = Material::new(&mut self.corpus, &self.parents, &mut self.rng);
             let more = self.stage.next(&mut material, &mut input, &mut applied);
             if !more.unwrap() {
                 break;
             }
-            let mut rebuilt = parent.clone();
+            let mut rebuilt = parent.to_vec();
             apply_all(&mut rebuilt, &applied, u32::MAX).unwrap();
             assert_eq!(rebuilt, input);
             made.push((input, applied));
@@ -162,7 +171,7 @@ impl<S: Stage> Bench<S> {
         let mut material = Material::new(&mut self.corpus, &self.parents, &mut self.rng);
         let again = self
             .stage
-            .next(&mut material, &mut parent.clone(), &mut Vec::new());
+            .next(&mut material, &mut parent.to_vec(), &mut Vec::new());
         assert!(!again.unwrap());
         assert_eq!(format!("{:?}", self.rng), before);
         made
@@ -176,7 +185,7 @@ impl<S: Stage> Bench<S> {
 /// @param stale Whether the last cycle gave nothing.
 ///
 /// @return The turn, with an energy of 40.
-fn turn(earlier: u64, stale: bool) -> Turn {
+pub fn turn(earlier: u64, stale: bool) -> Turn {
     Turn {
         entry: EntryId::new(0),
         earlier,
@@ -520,6 +529,7 @@ fn every_combination_of_switches_repeats_and_rebuilds() {
             .loops(b'/')
             .flickers(2)
             .crashes(11, |input| input.first() == Some(&0xf0))
+            .compares(crate::comparisons::words)
             .takes(&clock, Duration::from_millis(step));
         let mut ports = Ports {
             clock,
@@ -547,6 +557,10 @@ fn every_combination_of_switches_repeats_and_rebuilds() {
                 splice: on(3),
                 walk: on(4).then_some(NonZeroU32::new(700).unwrap()),
                 tokens: 0,
+                // Not on their own, because there would be four times as many. Each
+                // of the two still meets every value of any other switch.
+                comparisons: on(0) ^ on(2) ^ on(4),
+                auto_dictionary: on(1) ^ on(3) ^ on(5),
             };
             assert!(config.is_deterministic());
             let words = if on(5) { &words } else { &nothing };

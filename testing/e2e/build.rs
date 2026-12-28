@@ -177,7 +177,7 @@ const INSTRUMENTED: [(&str, &str, bool, bool, &[&str]); 25] = [
 
 /// @brief Programs with the comparison log: name, source, whether they have both
 /// sanitizers, and more arguments. The library comes first.
-const COMPARED: [(&str, &str, bool, &[&str]); 14] = [
+const COMPARED: [(&str, &str, bool, &[&str]); 15] = [
     (
         "libcompare-library.so",
         "compare-library",
@@ -234,6 +234,7 @@ const COMPARED: [(&str, &str, bool, &[&str]); 14] = [
         false,
         &["-O2", "-fsanitize=fuzzer", "-pthread"],
     ),
+    ("fields-cmp", "fields", false, &["-O2", "-fsanitize=fuzzer"]),
     ("alternates-cmp", "alternates", false, &[]),
     ("planted-cmp", "planted-signal", false, &[]),
     (
@@ -253,7 +254,22 @@ const COMPARED: [(&str, &str, bool, &[&str]); 14] = [
 /// @brief The roadblocks of `targets/`. They are built with the optimizer, as a
 /// program that somebody fuzzes is, and without a sanitizer. A static program
 /// starts sooner, and a gate starts them more than a million times.
-const ROADBLOCKS: [&str; 3] = ["magic-bytes", "two-halves", "whole-word"];
+///
+/// Each one is built twice. The one with `-cmp` at the end of its name can tell what
+/// it compares.
+const ROADBLOCKS: [&str; 11] = [
+    "magic-bytes",
+    "two-halves",
+    "whole-word",
+    "magic-32",
+    "magic-64",
+    "long-block",
+    "string",
+    "many-cases",
+    "decimal",
+    "checksum",
+    "checksum-word",
+];
 
 /// @brief The harness of `targets/`, and whether it has AddressSanitizer: its
 /// bug is only seen with it.
@@ -437,13 +453,18 @@ fn main() {
 
     let roadblocks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets/roadblocks");
     println!("cargo::rerun-if-changed={}", roadblocks.display());
-    for name in ROADBLOCKS {
+    for (name, cmp) in ROADBLOCKS
+        .into_iter()
+        .flat_map(|name| [(name, false), (name, true)])
+    {
         let flags = ["-std=c11", "-O2", "-static", "-Wall", "-Wextra", "-Werror"];
         let mut args: Vec<OsString> = flags.map(OsString::from).to_vec();
         args.push(roadblocks.join(name).with_extension("c").into());
-        args.extend(["-o".into(), output.join(name).into()]);
+        let program = format!("{name}{}", if cmp { "-cmp" } else { "" });
+        args.extend(["-o".into(), output.join(program).into()]);
         instrumented(&CcOptions {
             compiler: clang.clone(),
+            cmp,
             ..CcOptions::new(Language::C, args)
         });
     }

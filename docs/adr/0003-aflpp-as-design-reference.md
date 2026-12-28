@@ -96,3 +96,5 @@ What these records say about the inside of AFL++ comes from reading its source. 
 ## Notes
 
 **Note of 0.5.0 (2026-12-27).** The deterministic stages are `--walk`, off by default, and the [ablation](../ablation.md) has their value on seven targets. The two tables of buckets exist since 0.3.0, and have not been compared: that row is still a plan.
+
+**Note of 0.6.0 (2026-12-27).** Comparisons are used [as in REDQUEEN, without its transformations and without colorization](../architecture.md#input-to-state), and give a dictionary. Both are off by default, for what [the ablation](../ablation.md#comparisons) says. The stage was written from the paper, and nothing was taken from CMPLOG of AFL++. The bounds are of this project. There is no value profile and comparisons are not split.

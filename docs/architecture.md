@@ -8,7 +8,7 @@ This document describes the code that exists and the rules it is checked against
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict` and `Signal`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `comparison`: two operands that a target compared, and where. `dictionary`: the parser of dictionaries in the format of AFL. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
 | [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `cmin`: runs every input of a corpus and [chooses a few](#how-a-corpus-is-reduced). `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. `comparisons`: does the same with [what the target compared](#how-a-target-reports-its-comparisons). The ports it needs are described [below](#how-a-campaign-runs) |
-| [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations, with the words of a dictionary if it has one. `splice`: the start of one input and the end of another. `walk`: every small change of an input, in order. `stages`: the three as [the stages of a campaign](#what-a-turn-does), by its configuration |
+| [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations, with the words of a dictionary if it has one. `splice`: the start of one input and the end of another. `walk`: every small change of an input, in order. `InputToState`: [what the target compares its input with](#input-to-state), written over it. `stages`: the four as [the stages of a campaign](#what-a-turn-does), by its configuration |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan`: the parser of AddressSanitizer reports, which are text that the target writes. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, `decode_log`, which reads [its comparisons](#how-a-target-reports-its-comparisons), the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
@@ -167,7 +167,7 @@ Processes per second of a small target on one core, one process for each input (
 
 ## How a target reports its comparisons
 
-A target that was built with `splicefuzz cc --cmp` can say what it compares. [ADR 0013](adr/0013-comparison-log.md) has the decisions, and [the protocol](protocol.md#the-comparison-log) the layout and what is left out. **A campaign does not ask for it yet**: `fuzz` does not even create the memory. `showmap --cmp` asks.
+A target that was built with `splicefuzz cc --cmp` can say what it compares. [ADR 0013](adr/0013-comparison-log.md) has the decisions, and [the protocol](protocol.md#the-comparison-log) the layout and what is left out. `showmap --cmp` asks for one input. [A campaign](#input-to-state) with `--cmp` or `--auto-dictionary` asks once for each entry of its queue. Without them it does not create the memory.
 
 1. **The callbacks.** Clang calls the runtime before each comparison of integers and each `switch`. The linker sends the calls of `memcmp` and five others through a function of the runtime, which calls the original. If nobody asked, each of them is a load and a branch more.
 2. **The log** is a third `SharedRegion`, with a header, 4096 records of a fixed size and the counts of what was dropped. The target gets it only if it said that it can write one.
@@ -275,11 +275,12 @@ No measurement chose these factors. The [ablation](ablation.md) compares the sch
 
 A `Stage` is told which entry has the turn, and then gives inputs until it has none left. Each one is the parent and the operations that were done to it, which is what the lineage needs. A pair of stages is a stage, so another kind of stage is one more element of the pair and no change in the loop. A stage can ask for the bytes of another entry, and it knows whether this is the first turn of the entry. It also knows whether the queue is *stale*: whether the cycle before this one ended without a new entry.
 
-`splicefuzz fuzz` uses three, in this order, which `stages` of `splicefuzz-mutators` puts together:
+`splicefuzz fuzz` uses four, in this order, which `stages` of `splicefuzz-mutators` puts together:
 
-1. **`Walking`**, with `--walk`. In the first turn of an entry it goes through the walks: flips, sums, boundary values and words, each change once. AFL has these as its deterministic stages. The whole of it takes about 440 inputs for each byte, without the words. So there are two limits: an entry of more than 1024 bytes is not walked, and an entry gets at most 65536 inputs. A walk that does not fit in what is left is not begun, because half of one would only try the start of the entry. If one was left out, the ones after it do not leave out what it would have made. Both numbers were chosen without a measurement.
-2. **`Random`** with `Havoc`, which makes as many inputs as the energy says. With words, two more operations take part: a word over the input, and a word into it. Without them the choices are the same, bit by bit, as if there were no such thing.
-3. **`Splicing`**, unless there is `--no-splice`. If the queue is stale, it makes as many inputs again as the energy says. For each one it draws another entry, joins the start of the one that has the turn with the end of that one, and changes the result with `Havoc`. The cut is between the first and the last byte in which they differ. If 8 entries in a row cannot be joined with it, the stage ends. The rule that this comes after a cycle that found nothing is the one of `afl-fuzz`. `uniform` has no cycles, so it never joins.
+1. **`InputToState`**, with `--cmp` or `--auto-dictionary`, and if the target can say what it compares. In the first turn of an entry it writes in it what the target compared it with. [Below](#input-to-state) is how.
+2. **`Walking`**, with `--walk`. In the first turn of an entry it goes through the walks: flips, sums, boundary values and words, each change once. AFL has these as its deterministic stages. The whole of it takes about 440 inputs for each byte, without the words. So there are two limits: an entry of more than 1024 bytes is not walked, and an entry gets at most 65536 inputs. A walk that does not fit in what is left is not begun, because half of one would only try the start of the entry. If one was left out, the ones after it do not leave out what it would have made. Both numbers were chosen without a measurement.
+3. **`Random`** with `Havoc`, which makes as many inputs as the energy says. With words, the ones of the user or the ones that [the target gave](#the-words-of-the-target), two more operations take part: a word over the input, and a word into it. Without them the choices are the same, bit by bit, as if there were no such thing.
+4. **`Splicing`**, unless there is `--no-splice`. If the queue is stale, it makes as many inputs again as the energy says. For each one it draws another entry, joins the start of the one that has the turn with the end of that one, and changes the result with `Havoc`. The cut is between the first and the last byte in which they differ. If 8 entries in a row cannot be joined with it, the stage ends. The rule that this comes after a cycle that found nothing is the one of `afl-fuzz`. `uniform` has no cycles, so it never joins.
 
 **An input that was joined has one parent.** The other entry gives bytes and not a lineage: the operations are a deletion and an insertion that carries them. So rebuilding is the same as for any other input.
 
@@ -295,6 +296,42 @@ A `Stage` is told which entry has the turn, and then gives inputs until it has n
 The speeds are medians, and what is in brackets is the slowest and the quickest campaign. The load average was between 8 and 19, on 16 threads. The lengths are the means of a million inputs, with two or three seeds. So short blocks are the default: the inputs of `parse` are about eight times shorter, and it runs about a fifth more of them. `return` does not read its input, and does not gain. On the [roadblocks](roadblocks.md#what-the-switches-do) they are neither better nor worse in executions. One campaign of the first kind, and one of the third in another session, were 5 and 45 times slower than the others. It was not found out why, and 39 more campaigns did not repeat it.
 
 Calibration and trimming are not behind this port. They run when an entry enters, and each of their steps depends on the trace of the one before.
+
+### Input to state
+
+Many programs compare a piece of the input, as it is, with something that the input should have had there. If both operands are known, and one of them is found in the input, writing the other one in its place makes the comparison come out the other way. That needs one execution where random changes would need 2⁶⁴ for a word of eight bytes. The idea, and its name, *input-to-state correspondence*, are of REDQUEEN (C. Aschermann, S. Schumilo, T. Blazytko, R. Gawlik and T. Holz, *REDQUEEN: Fuzzing with Input-to-State Correspondence*, NDSS 2019). The stage was written from the paper.
+
+1. **The execution with the log.** In the first turn of an entry, the campaign runs it once more with [the log](#how-a-target-reports-its-comparisons) on. This execution has a number and counts for the budget, like any other, and no other execution of a campaign records anything. If its log is refused, nothing is used and the turn goes on.
+2. **What is looked for.** Each comparison gives both directions: the first operand is looked for and the second one written, and the other way round. A number is looked for with the size that it had in the comparison, in both byte orders. A block of memory is looked for as it is. So is a string, and it gives two inputs, because the new one has to end as well: after one comes the byte that ended the old string, and after the other a zero.
+3. **The inputs.** Each place gives one input, with one `overwrite-bytes` that carries what is written. So the lineage of such an input is as short as it can be, and no new operation was needed. The length never changes: what does not fit is left out.
+
+**Everything is bounded before the first input of the stage is run**, because the log is the word of the target:
+
+| Bound | Value |
+| --- | --- |
+| Length of an entry whose comparisons are asked for | 8192 bytes |
+| Comparisons of a log that are used: the first ones with different operands | 1024 |
+| Places for one value: the first two and the last two | 4 |
+| Inputs for an entry | 128 |
+| Those of them that come from a value that is everywhere | 16 |
+
+**Values that are everywhere.** A loop that compares each byte with zero, or a length with a limit, gives hundreds of comparisons whose operands are found in many places by chance. So the values have three ranks. First come those with at least two bytes that are neither 0 nor 255. Then the numbers of more than one byte that have only one of those. Then the rest: single bytes, values that are all 0 or 255, and what the compiler says is a constant of the program, which is not what came from the input. The last rank has the limit of its own. In each rank, every value gets its first place before any gets its second one. [The ablation](ablation.md#inputs-from-values-that-are-everywhere) has what that limit does: with none of those inputs two of four libraries are worse, and with 128 one is better.
+
+**What is not written.** A number of eight bytes in the range where Linux puts programs, libraries and stacks, if it is not a constant: it is an address, it is another one in each run, and a campaign that wrote it would not repeat.
+
+**What is left out of the paper**, on purpose:
+
+- *No transformations.* If the program changes the value before it compares it, the operand is not in the input. A number in decimal, a sum of two fields and a word in base64 are not found. A string that is compared without its case is found, because the log has it as the program gave it.
+- *No colorization.* REDQUEEN first makes as much of the input random as it can, so that a value is found only where it matters. Here a value that is in the input by chance is tried too, and costs one of the bounded inputs.
+- *No repair of checksums.* A checksum that the program compares with a number in the input [is written like any other value](roadblocks.md#what-comparisons-buy), once. A change that has to be made together with its checksum is not found.
+
+### The words of the target
+
+What the program compares with is a dictionary that nobody had to write. From the same logs, a campaign keeps the constants that the compiler knew, in both byte orders, and the blocks and the strings of the six functions that are not in the input. `Havoc` uses them like the words of `-x`, also when it changes what was spliced. The walks do not: their length is computed from the words, and an entry would be walked with other ones than the entry before.
+
+More than half of the bytes of a word are neither 0 nor 255, and at least two are. The others are mostly limits and sizes, and random changes make small numbers anyway. A word that is known, from `-x` or from before, is not kept twice. The first 256 words stay and the later ones are not kept: what is kept depends on the order of the comparisons and on nothing else, so a campaign repeats. An operand that was cut by the log, at 32 bytes, is no word.
+
+At the end the words are [in the output directory](output-directory.md#contents), in a form that `-x` takes. `--cmp` turns the inputs of the stage on and `--auto-dictionary` the words, each without the other. Both are off by default, for what [the ablation](ablation.md#comparisons) says each one is worth.
 
 ### Trimming
 

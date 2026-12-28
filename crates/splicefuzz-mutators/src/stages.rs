@@ -9,8 +9,8 @@
 
 //! @brief The stages of a campaign that need more than a mutator.
 //!
-//! [`stages()`] puts together what an entry gets in its turn: the walks, the first
-//! time; then havoc, as often as the energy says; and then, if the queue gives
+//! [`stages()`] puts together what an entry gets in its turn: the first time, the
+//! inputs that come from its comparisons, and the walks; then havoc, as often as the energy says; and then, if the queue gives
 //! nothing new any more, joins with other entries.
 
 use alloc::vec::Vec;
@@ -18,14 +18,33 @@ use alloc::vec::Vec;
 use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::mutation::{MutationOp, apply};
-use splicefuzz_engine::{Corpus, Material, Mutations, Mutator, Random, Stage, Turn, Unreadable};
+use splicefuzz_engine::{
+    ComparisonLog, Corpus, Material, Mutations, Mutator, Random, Stage, Turn, Unreadable,
+};
 
 use crate::walk::{self, Cursor, Repeats, Walk, WalkConfig};
-use crate::{Havoc, HavocConfig, splice};
+use crate::{ComparisonLimits, Havoc, HavocConfig, InputToState, splice};
 
-/// @brief All the stages of a campaign, in their order. The ones that can be turned
-/// off are options.
-pub type Stages = (Option<Walking>, (Random<Havoc>, Option<Splicing<Havoc>>));
+/// @brief The stages that do not use the comparisons, in their order.
+type Others = (Option<Walking>, (Random<Havoc>, Option<Splicing<Havoc>>));
+
+/// @brief All the stages of a campaign, in their order.
+///
+/// 1. [`InputToState`], in the first turn of an entry.
+/// 2. [`Walking`], in the same turn.
+/// 3. The random stage, with [`Havoc`].
+/// 4. [`Splicing`], once the queue gives nothing new.
+///
+/// The ones that can be turned off are not there if they are.
+#[derive(Debug, Clone)]
+pub struct Stages {
+    /// @brief The words of the user.
+    words: Dictionary,
+    /// @brief What the comparisons are for.
+    comparing: Option<InputToState>,
+    /// @brief The other ones.
+    others: Others,
+}
 
 /// @brief Makes the stages of a campaign.
 ///
@@ -47,10 +66,10 @@ pub type Stages = (Option<Walking>, (Random<Havoc>, Option<Splicing<Havoc>>));
 /// use splicefuzz_engine::Mutations;
 /// use splicefuzz_mutators::{HavocConfig, stages};
 ///
-/// let mutations = Mutations { splice: false, ..Mutations::new() };
+/// let mutations = Mutations { comparisons: true, ..Mutations::new() };
 /// let nothing = Dictionary::new(Vec::new());
-/// let (walks, (_, splicing)) = stages(&mutations, HavocConfig::default(), &nothing);
-/// assert!(walks.is_none() && splicing.is_none());
+/// let stages = stages(&mutations, HavocConfig::default(), &nothing);
+/// assert!(stages.comparing().is_some());
 /// ```
 #[must_use]
 pub fn stages(mutations: &Mutations, config: HavocConfig, dictionary: &Dictionary) -> Stages {
@@ -59,13 +78,97 @@ pub fn stages(mutations: &Mutations, config: HavocConfig, dictionary: &Dictionar
         ..config
     };
     let havoc = Havoc::with_dictionary(config, dictionary.clone());
+    let Mutations {
+        comparisons,
+        auto_dictionary: learns,
+        ..
+    } = *mutations;
+    let comparing = (comparisons || learns)
+        .then(|| InputToState::new(ComparisonLimits::default(), comparisons, learns, dictionary));
     let walking = mutations
         .walk
         .map(|inputs| Walking::new(inputs.get(), config.max_len, dictionary.clone()));
     let splicing = mutations
         .splice
         .then(|| Splicing::new(havoc.clone(), config.max_len));
-    (walking, (Random::new(havoc), splicing))
+    Stages {
+        words: dictionary.clone(),
+        comparing,
+        others: (walking, (Random::new(havoc), splicing)),
+    }
+}
+
+impl Stages {
+    /// @brief Gives the stage that uses the comparisons.
+    ///
+    /// @return It, with what it learned and did, or `None` if there is none.
+    #[must_use]
+    pub const fn comparing(&self) -> Option<&InputToState> {
+        self.comparing.as_ref()
+    }
+}
+
+impl Stage for Stages {
+    /// @brief Tells all of them.
+    ///
+    /// @param turn The turn.
+    ///
+    /// @param parent The bytes of the entry.
+    fn begin(&mut self, turn: &Turn, parent: &[u8]) {
+        self.comparing.begin(turn, parent);
+        self.others.begin(turn, parent);
+    }
+
+    /// @brief Asks one after the other.
+    ///
+    /// @param material The other entries, and the generator.
+    ///
+    /// @param\[in,out\] input The parent, and then the new input.
+    ///
+    /// @param applied Receives the operations.
+    ///
+    /// @return Whether one of them had an input.
+    fn next<C: Corpus>(
+        &mut self,
+        material: &mut Material<'_, C>,
+        input: &mut Vec<u8>,
+        applied: &mut Vec<MutationOp>,
+    ) -> Result<bool, Unreadable<C::Error>> {
+        Ok(self.comparing.next(material, input, applied)?
+            || self.others.next(material, input, applied)?)
+    }
+
+    /// @brief Asks the one that uses them.
+    ///
+    /// @return Whether it is there and has to know the comparisons.
+    fn wants_comparisons(&self) -> bool {
+        self.comparing.wants_comparisons()
+    }
+
+    /// @brief Tells the one that uses them, and gives the words that it learns to
+    /// the random mutations. The walks keep those of the user: each word more is an
+    /// input for every byte of every entry there.
+    ///
+    /// @param parent The bytes of the entry.
+    ///
+    /// @param log What the executor says.
+    fn compared(&mut self, parent: &[u8], log: &ComparisonLog) {
+        let Some(comparing) = &mut self.comparing else {
+            return;
+        };
+        let before = comparing.learned().len();
+        comparing.compared(parent, log);
+        let learned = comparing.learned();
+        if learned.len() != before {
+            let words = [self.words.tokens(), learned].concat();
+            let words = Dictionary::new(words);
+            let (_, (random, splicing)) = &mut self.others;
+            if let Some(splicing) = splicing {
+                splicing.mutator.set_dictionary(words.clone());
+            }
+            random.mutator_mut().set_dictionary(words);
+        }
+    }
 }
 
 /// @brief Joins the entry that has its turn with others, and mutates each result.

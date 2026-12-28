@@ -29,9 +29,11 @@ builder/smoke-bench.sh          # checks it, in about a minute
 
 splicefuzz is not in the image, so that the image does not depend on the checkout. The first command builds it in the volume of the checkout, which the container of the bench also has. It is a static program with musl, as in a release.
 
-The second one takes about half an hour: three passes of 50 seconds for each of the six ways and the two harnesses. Every case gets its first pass before any gets its second, so that a change in the load of the machine reaches all of them. `--help` lists the rest, and names after the options run only those. Choose a CPU that nothing else uses, and look at the thread that shares its core too.
+The second one takes about an hour: three passes of 50 seconds for each of the ten ways and the two harnesses. Every case gets its first pass before any gets its second, so that a change in the load of the machine reaches all of them. `--help` lists the rest, and names after the options run only those. Choose a CPU that nothing else uses, and look at the thread that shares its core too.
 
-**What `--cmp` costs** has a script of its own, because no campaign asks for comparisons. It needs one more program, an example that runs an executor without a campaign, and the sources of the libraries, as for [the bugs](#bugs):
+The ways that end in `-cmp` are built with `splicefuzz cc --cmp`, and the ones in `-cmp-unused` too, but the campaign does not ask what is compared. `--targets return,parse,libxml2` adds a library, which has to be [built before](#bugs) for `aflpp`, `splicefuzz` and `splicefuzz-cmp`.
+
+**What the comparison log costs** without a campaign has a script of its own, where every input is asked. It needs one more program, an example that runs an executor without a campaign, and the sources of the libraries, as for [the bugs](#bugs):
 
 ```sh
 ./dev.sh cargo build --release --locked --target x86_64-unknown-linux-musl \
@@ -72,10 +74,11 @@ Without names, each command takes all the targets. A run ends when it has found 
 - `build.sh`: how the library and the harness are built, with `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LINK`, which the engine sets, to `$OUT/target`;
 - the harness, if it is ours or if its license lets us copy it. Then it is named in [`cves/THIRD-PARTY.md`](cves/THIRD-PARTY.md).
 
-**To build the libraries for splicefuzz,** build the program first, as for [the speed](#speed), and then give the name `splicefuzz` as the engine:
+**To build the libraries for splicefuzz,** build the program first, as for [the speed](#speed), and then give the name `splicefuzz` as the engine, or `splicefuzz-cmp` for a build that can say what it compares:
 
 ```sh
 ./dev.sh bench bench/cves/bench.py build splicefuzz c-ares md4c oniguruma libxml2
+./dev.sh bench bench/cves/bench.py build splicefuzz-cmp c-ares md4c oniguruma libxml2
 ```
 
 It takes the place of the compiler under its names `splicefuzz-cc` and `splicefuzz-c++`, as in [any build system](../docs/cli.md#in-a-build-system). There is no function for it in `RUNNERS` yet.
@@ -92,7 +95,19 @@ It needs the program and the four libraries that the two sections above build:
 
 The second one runs 800 campaigns, one at a time on each of the CPUs, which takes some hours. The results are written after each campaign. If it is stopped, the same command runs those that are missing. Names of targets, `--only CONFIGURATION` and `--seeds 1-3` run a part of it. The third one prints the tables of the document.
 
-**To add a configuration,** write an entry in `SWITCHES` of `ablation.py`. **To add a target,** write its budget in `BUDGETS`: the name is the one of a roadblock or of a directory of `cves/`.
+**There are two more suites.** `comparisons` is about what a target compares, on all the roadblocks and the four libraries, and needs the builds of `splicefuzz-cmp` too. `limits` is about how many inputs of that stage may come from values that are everywhere. It needs two more programs, which `limits.sh` builds from a copy of the sources:
+
+```sh
+./dev.sh bench bench/ablation/ablation.py run --suite comparisons --cpus 4,5,6,7 \
+    --output bench/ablation/results/DATE-comparisons.json
+./dev.sh sh bench/ablation/limits.sh
+./dev.sh bench bench/ablation/ablation.py run --suite limits --cpus 4,5,6,7 \
+    --output bench/ablation/results/DATE-limits.json
+```
+
+`table` prints the tables of any of them.
+
+**To add a configuration,** write an entry in `SWITCHES` or `COMPARISONS` of `ablation.py`. **To add a target,** write its budget in `BUDGETS` or its name in `COMPARED`: the name is the one of a roadblock or of a directory of `cves/`.
 
 ## What stays out of the repository
 

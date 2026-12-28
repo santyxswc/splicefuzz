@@ -43,10 +43,23 @@ pub enum Kind {
     Guided(&'static str),
     /// @brief With coverage and the dictionary of the roadblock.
     Dictionary,
+    /// @brief With coverage, on the program that can tell what it compares, and these
+    /// options besides.
+    Comparisons(&'static str),
 }
+
+/// @brief The signal of a call to a place that is no memory of the program.
+const SEGV: u64 = 11;
+
+/// @brief The signal of a call to a place where there is something else than code.
+const ILL: u64 = 4;
 
 /// @brief With coverage, and the default of everything else.
 pub const GUIDED: Kind = Kind::Guided("");
+
+/// @brief With coverage and both uses of the comparisons, and the default of
+/// everything else.
+pub const COMPARED: Kind = Kind::Comparisons("--cmp --auto-dictionary");
 
 /// @brief With coverage, and nothing that 0.4.0 did not have.
 const LIKE_0_4_0: Kind = Kind::Guided("--schedule uniform --no-trim --block-sizes even");
@@ -120,7 +133,7 @@ impl Roadblock {
         let place = Place::new(&name.replace(['"', '(', ')', ' '], ""), &seeds);
         let budget = match kind {
             Kind::Blind => self.blind_budget,
-            Kind::Guided(_) | Kind::Dictionary => self.budget,
+            Kind::Guided(_) | Kind::Dictionary | Kind::Comparisons(_) => self.budget,
         };
         let options = format!(
             "--deterministic --quiet --seed {seed} --budget {budget}x --max-len {}",
@@ -128,13 +141,17 @@ impl Roadblock {
         );
         let mut command = match kind {
             Kind::Blind => place.fuzz(&options),
-            Kind::Guided(more) => place.guided(&format!("{options} {more}")),
+            Kind::Guided(more) | Kind::Comparisons(more) => {
+                place.guided(&format!("{options} {more}"))
+            }
             Kind::Dictionary => place.guided(&options),
         };
         if kind == Kind::Dictionary {
             command.arg("-x").arg(self.dictionary.as_ref().unwrap());
         }
-        command.arg("--").arg(splicefuzz_e2e::program(&self.name));
+        let can_tell = matches!(kind, Kind::Comparisons(_));
+        let program = format!("{}{}", self.name, if can_tell { "-cmp" } else { "" });
+        command.arg("--").arg(splicefuzz_e2e::program(&program));
         let mut child = start(&mut command);
         let start = Instant::now();
         let mut stopped = false;
@@ -159,7 +176,11 @@ impl Roadblock {
             .find(|event| event["event"] == "finding_saved");
         stdout(&output, i32::from(found.is_some()));
         found.map(|event| {
-            assert_eq!(event["verdict"]["signal"], self.signal);
+            let signal = event["verdict"]["signal"].as_u64().unwrap();
+            // The programs are static, so a few letters of the input can be an
+            // address in their code. What is there is no instruction then.
+            let is_lost = self.signal == SEGV && signal == ILL;
+            assert!(signal == self.signal || is_lost, "{name} {signal}");
             event["execution"].as_u64().unwrap()
         })
     }
@@ -245,6 +266,68 @@ fn splicing_gets_all_of_them_through_two_halves_and_nothing_else_does() {
     none_gets_through("two-halves", Kind::Blind);
 }
 
+/// @brief Checks that the ten campaigns with comparisons find the bug, and that none
+/// of the ones without them does.
+///
+/// @param name The roadblock.
+fn only_comparisons_get_through(name: &str) {
+    all_get_through(name, COMPARED);
+    none_gets_through(name, GUIDED);
+    none_gets_through(name, Kind::Blind);
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn comparisons_get_all_of_them_through_a_whole_word_without_a_dictionary() {
+    // Without them the same program is as closed as the one of the other gate.
+    all_get_through("whole-word", COMPARED);
+    all_get_through("whole-word", Kind::Comparisons("--auto-dictionary"));
+    all_get_through("whole-word", Kind::Comparisons("--cmp"));
+    none_gets_through("whole-word", Kind::Comparisons(""));
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn comparisons_get_all_of_them_through_a_number_and_nothing_else_does() {
+    only_comparisons_get_through("magic-32");
+    only_comparisons_get_through("magic-64");
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn comparisons_get_all_of_them_through_a_block_and_a_string_and_nothing_else_does() {
+    only_comparisons_get_through("long-block");
+    only_comparisons_get_through("string");
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn comparisons_get_all_of_them_through_a_switch_and_nothing_else_does() {
+    only_comparisons_get_through("many-cases");
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn comparisons_get_all_of_them_through_a_checksum_and_nothing_else_does() {
+    only_comparisons_get_through("checksum");
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn nothing_gets_through_a_number_in_decimal() {
+    for kind in [COMPARED, GUIDED, Kind::Blind] {
+        none_gets_through("decimal", kind);
+    }
+}
+
+#[test]
+#[ignore = "a gate that needs minutes, with a job of its own in CI"]
+fn nothing_gets_through_a_word_that_a_checksum_protects() {
+    for kind in [COMPARED, GUIDED, Kind::Blind] {
+        none_gets_through("checksum-word", kind);
+    }
+}
+
 #[test]
 fn a_campaign_gets_through_each_roadblock() {
     // One of the ten, for whoever does not run the gates.
@@ -252,6 +335,13 @@ fn a_campaign_gets_through_each_roadblock() {
         ("magic-bytes", QUICKEST, GUIDED),
         ("whole-word", 1, Kind::Dictionary),
         ("two-halves", 1, GUIDED),
+        ("whole-word", 1, COMPARED),
+        ("magic-32", 1, COMPARED),
+        ("magic-64", 1, COMPARED),
+        ("long-block", 1, COMPARED),
+        ("string", 1, COMPARED),
+        ("many-cases", 1, COMPARED),
+        ("checksum", 1, COMPARED),
     ] {
         assert!(Roadblock::read(name).solve(seed, kind).is_some(), "{name}");
     }

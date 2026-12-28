@@ -8,7 +8,7 @@
  *
  *          The bug: a line of 24 bytes is copied into a name of 16, over the
  *          address of a function that is called next. The program ends with
- *          SIGSEGV, with any compiler options and without a sanitizer.
+ *          SIGSEGV, also without a sanitizer. targets/README.md has the exception.
  * @author Santiago Caicedo
  * @date 2026-12-26
  * @since 0.3.0

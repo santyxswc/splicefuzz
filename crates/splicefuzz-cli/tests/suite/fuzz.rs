@@ -187,6 +187,8 @@ fn the_summary_has_the_fields_of_the_document() {
                 "splice": false,
                 "walk_inputs": null,
                 "dictionary_tokens": 0,
+                "comparisons": false,
+                "auto_dictionary": false,
             },
             "executor": "forkexec",
             "iterations": null,

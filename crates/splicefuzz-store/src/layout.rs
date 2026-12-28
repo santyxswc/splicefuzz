@@ -175,6 +175,8 @@ pub enum StoredFile {
     Parameters,
     /// @brief The log of what happened in the campaign.
     Events,
+    /// @brief The words that the target compared, as a dictionary.
+    Dictionary,
     /// @brief The bytes of an input.
     Input(SavedInput),
     /// @brief An input that the same process had run before a finding. It says how
@@ -195,7 +197,7 @@ impl StoredFile {
     pub(crate) fn folder(self) -> String {
         match self {
             Self::Events => String::new(),
-            Self::Format | Self::Seeds | Self::Parameters => OWN.to_owned(),
+            Self::Format | Self::Seeds | Self::Parameters | Self::Dictionary => OWN.to_owned(),
             Self::Input(input) | Self::Before(input, _) => input.kind().to_owned(),
             Self::Lineage(input) => format!("{OWN}/lineage/{}", input.kind()),
             Self::Diagnostics(input) => format!("{OWN}/diagnostics/{}", input.kind()),
@@ -211,6 +213,7 @@ impl StoredFile {
             Self::Seeds => "seeds".to_owned(),
             Self::Parameters => "parameters".to_owned(),
             Self::Events => "events.jsonl".to_owned(),
+            Self::Dictionary => "auto-dictionary".to_owned(),
             Self::Input(
                 SavedInput::Crash { number, signal } | SavedInput::NotReproduced { number, signal },
             ) => format!("id:{number:06},sig:{:02}", signal.number()),
@@ -304,6 +307,7 @@ mod tests {
             StoredFile::Format,
             StoredFile::Seeds,
             StoredFile::Parameters,
+            StoredFile::Dictionary,
             StoredFile::Input(id),
             StoredFile::Lineage(id),
             StoredFile::Input(SavedInput::Hang(0)),

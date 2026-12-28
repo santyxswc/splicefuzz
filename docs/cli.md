@@ -12,7 +12,7 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--max-edges 1048576 | --blind]
                 [--schedule explore|fast|uniform] [--no-favored] [--trim]
                 [--cost time|work] [-x <DICTIONARY>]... [--no-splice] [--walk]
-                [--block-sizes small|even]
+                [--block-sizes small|even] [--cmp] [--auto-dictionary]
                 [--executor auto|forkexec|forkserver|persistent] [--iterations 1000]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
@@ -105,7 +105,7 @@ splicefuzz cc --cmp -- -O2 -o parser parser.c
 splicefuzz showmap --cmp input -- ./parser
 ```
 
-**`fuzz` does not use it yet.** It runs such a target like any other, never asks for its comparisons, and is slower with it. [`showmap --cmp`](#comparisons) shows them.
+[`fuzz --cmp`](#what-the-target-compares) then gets through values that are compared all at once, and [`showmap --cmp`](#comparisons) shows what one input is compared with. It is not on by default, because it makes the target slower ([how much](performance.md#what---cmp-costs-a-campaign)).
 
 - Give it to every file of the program and to its link. A library that was compiled with `--cmp` needs a program that was linked with it: the functions that it calls are there.
 - The six functions are always called, also where clang would have compared in place. So a program that uses them can have other edges than without `--cmp`.
@@ -215,6 +215,10 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--no-trim` | on | Keeps a new entry as it is, which is what happens without either of the two. The last one that is given counts |
 | `--cost COST` | `time`, or `work` with `--deterministic` | What makes an entry cheap, besides being short: how long the target takes with it, or how many edges it passes. With `time` the campaign cannot be repeated, so `--deterministic` refuses it. It changes nothing with `uniform` |
 | `-x FILE`, `--dictionary FILE` | none | [A dictionary](#dictionaries): words that the target may compare its input with. Can be repeated |
+| `--cmp` | off | Writes in the inputs [what the target compares](#what-the-target-compares). It changes nothing if the target was built without `cc --cmp`, or with `--blind` |
+| `--no-cmp` | on | Does not, which is what happens without either of the two. The last one that is given counts |
+| `--auto-dictionary` | off | Takes [words from what the target compares](#what-the-target-compares). It changes nothing in the same cases |
+| `--no-auto-dictionary` | on | Does not, which is what happens without either of the two. The last one that is given counts |
 | `--no-splice` | off | Does not [join an entry with others](#how-an-entry-is-changed). It changes nothing with `uniform`, which never does |
 | `--walk` | off | Makes every small change of a new entry once, in order. It is [not `--deterministic`](#how-an-entry-is-changed) |
 | `--block-sizes SIZES` | `small` | How long the blocks are that a random change inserts, removes or overwrites. `small`: up to 31 bytes in most of them. `even`: every power of two up to 4096 as often, as in 0.4.0 |
@@ -255,15 +259,29 @@ With `--trim`, a new entry is **trimmed**: blocks are removed from it as long as
 
 ### How an entry is changed
 
-In a turn, an entry goes through up to three stages, in this order:
+In a turn, an entry goes through up to four stages, in this order:
 
-1. **The walk**, only with `--walk` and only in the first turn of the entry. It makes every small change once: each bit flipped, small numbers added, boundary values written, and each word of the dictionaries at each place. It makes at most 65536 inputs for an entry. A kind of change that does not fit in what is left of them is left out whole. An entry of more than 1024 bytes is not walked.
-2. **The random changes**, always. Each input has a random number of them, up to 64.
-3. **Splicing**, unless there is `--no-splice`. The start of the entry is joined with the end of another one, and the result is changed at random. It only happens after a whole cycle that added nothing to the queue.
+1. **What the target compares**, only with `--cmp`, only if the target was [built with it](#what-a-target-compares), and only in the first turn of the entry. [Below](#what-the-target-compares) is what it does.
+2. **The walk**, only with `--walk` and only in the first turn of the entry. It makes every small change once: each bit flipped, small numbers added, boundary values written, and each word of the dictionaries at each place. It makes at most 65536 inputs for an entry. A kind of change that does not fit in what is left of them is left out whole. An entry of more than 1024 bytes is not walked.
+3. **The random changes**, always. Each input has a random number of them, up to 64.
+4. **Splicing**, unless there is `--no-splice`. The start of the entry is joined with the end of another one, and the result is changed at random. It only happens after a whole cycle that added nothing to the queue.
 
 **`--walk` and `--deterministic` are two things.** AFL calls its walks "the deterministic stages", because they draw no random numbers, and its option `-D` is about them. Here `--deterministic` says that the campaign can be repeated, whatever its stages are. A campaign can have any of the two, both or none.
 
 With `--blind`, or `--schedule uniform`, there are no cycles, so nothing is joined.
+
+### What the target compares
+
+A target that was built with [`splicefuzz cc --cmp`](#what-a-target-compares) can say what it compares. `fuzz` has two uses for it, each with an option of its own:
+
+- **`--cmp` writes in the input what the target compared it with.** In its first turn, an entry is run once more, and the target says what it compares. Where one of the two operands is found in the entry, the other one is written over it. So a number, a word or a block that is compared all at once is found with a few dozen executions, or fewer, if the program compares the bytes of the input as they are. An entry gets at most 128 inputs of this kind.
+- **`--auto-dictionary` learns words.** The constants of the program, and the strings and blocks that it compares and the input does not have, are used by the random changes like [the ones of `-x`](#dictionaries). There are at most 256. At the end they are in [`splicefuzz/auto-dictionary`](output-directory.md#contents), which `-x` takes.
+
+**Try both on a program that checks its input against values of its own.** Neither is on by default, and without them the target is never asked. That is what [the ablation](ablation.md#comparisons) says with the rule that it had from the start: each one was better on more targets than it was worse on, but each was worse on one library.
+
+**What it does not find** is a value that the program changes before it compares it, such as a number that is written in decimal, and a change that has to come together with its checksum. [`roadblocks.md`](roadblocks.md#what-comparisons-do-not-buy) has one of each, and what to do then. How it works is in [`architecture.md`](architecture.md#input-to-state).
+
+The line `compared` of the summary says what it came to. It is `nothing: the target was built without --cmp` if there was nothing to ask, also with the two options, and that is no error. It is `nothing: neither --cmp nor --auto-dictionary was given` if the target could have said it.
 
 ### Dictionaries
 
@@ -347,16 +365,17 @@ output     target/campaign
 
 "Repeated" are the findings whose input was already saved, and "over the limit" those that came when `--max-findings` were. Different inputs can reach the same bug, so the counts are not numbers of bugs.
 
-**With coverage** there are three lines more, four with `--trim`, and each way of ending also says how many findings had nothing new:
+**With coverage** there are four lines more, five with `--trim`, and each way of ending also says how many findings had nothing new:
 
 ```text
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 2 with nothing new
 guards     8 in the target
 coverage   4 entries, 5 of 9 positions seen, 100.0% stable
 queue      explore, in cycle 129, 4 favored
+compared   nothing: the target was built without --cmp
 ```
 
-This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and with `--trim` a line says what trimming removed. The lines of progress have the same, without the trimming. With a dictionary there is a line `dictionary` with the number of its words, also in a blind campaign.
+This is the campaign of the picture in [`roadblocks.md`](roadblocks.md). The guards are the edges of the target. The entries are those of the queue, with the seeds. The positions are the edges and one more, for guards without a position of their own, and those that were seen are the ones that an input that completed has reached. The stable ones are those that did not change when an input was run again. The queue has the schedule, the cycle in which it ended and how many entries are favored, and with `--trim` a line says what trimming removed. The line `compared` is about [what the target compares](#what-the-target-compares). The lines of progress have the same, without the trimming. With a dictionary there is a line `dictionary` with the number of its words, also in a blind campaign.
 
 ### Summary as JSON
 
@@ -374,7 +393,9 @@ The same campaign with `--format json`, in another output directory:
     "block_sizes": "small",
     "splice": false,
     "walk_inputs": null,
-    "dictionary_tokens": 0
+    "dictionary_tokens": 0,
+    "comparisons": false,
+    "auto_dictionary": false
   },
   "executor": "forkexec",
   "iterations": null,
@@ -416,7 +437,8 @@ The same campaign with `--format json`, in another output directory:
 
 - `seed` is a string, because many readers of JSON round a number of 64 bits.
 - `schedule` is the one of `--schedule`, and `uniform` in a blind campaign. `favored` says whether the cheapest entries came first. `cost` is `time` or `work`, which is what an entry costs, and is not there with `uniform`. With `time` the campaign cannot be repeated. `trim_executions` is the most executions to trim an entry, or `null` without trimming.
-- `mutations` is [how an entry was changed](#how-an-entry-is-changed). `splice` is `false` in a blind campaign and with `uniform`. `walk_inputs` is the most inputs of a walk, or `null` without `--walk`. `dictionary_tokens` is how many different words the dictionaries have together.
+- `mutations` is [how an entry was changed](#how-an-entry-is-changed). `splice` is `false` in a blind campaign and with `uniform`. `walk_inputs` is the most inputs of a walk, or `null` without `--walk`. `dictionary_tokens` is how many different words the dictionaries have together. `comparisons` says whether [what the target compares](#what-the-target-compares) is written in the inputs, and `auto_dictionary` whether it gives words. Both are `false` if the target cannot say it.
+- `comparisons`, outside of `mutations`, is only there if the target was asked: `entries` whose comparisons were read, those that were `refused` because the target gave something else, the `inputs` that came from them, and the `words` that were learned.
 - `executor` is `forkexec`, `forkserver` or `persistent`. `iterations` is the most inputs of one process, or `null` if each input had its own. `timeout_us` is the deadline at the end of the campaign.
 - `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
 - `stop` is `budget_spent` or `stop_requested`.

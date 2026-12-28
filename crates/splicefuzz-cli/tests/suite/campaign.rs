@@ -148,6 +148,9 @@ impl Place {
         for name in ["format", "seeds", "parameters"] {
             files.push(self.out.join("splicefuzz").join(name));
         }
+        // It is there if the target gave a word.
+        let words = self.out.join("splicefuzz/auto-dictionary");
+        files.extend(words.exists().then_some(words));
         files
             .into_iter()
             .map(|path| {

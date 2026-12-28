@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`FuzzOptions` has the switches of a campaign: dictionaries, the schedule, trimming, splicing, walks. The pieces behind them are there too: `load_dictionary`, `Havoc::with_dictionary`, `splice` and `walk`.
+`FuzzOptions` has the switches of a campaign: dictionaries, the schedule, trimming, splicing, walks, and what is done with the comparisons of a target that was built with `CcOptions::cmp`. `FuzzReport::comparisons` says what they were used for. Nothing is done with them by default.
 
 The results implement `serde::Serialize` and serialize to the objects that [the document of the command line](https://github.com/santyxswc/splicefuzz/blob/main/docs/cli.md) describes, where everything that the target chose is printable ASCII.
 

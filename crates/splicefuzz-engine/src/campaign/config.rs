@@ -225,6 +225,13 @@ pub struct Mutations {
     pub walk: Option<NonZeroU32>,
     /// @brief How many words of a dictionary there are.
     pub tokens: usize,
+    /// @brief Whether an entry gets, in its first turn, the inputs in which a value
+    /// that the target compared is replaced by the one that it was compared with.
+    /// It changes nothing if the executor cannot tell the comparisons.
+    pub comparisons: bool,
+    /// @brief Whether what the target compares with becomes words of the random
+    /// mutations. It changes nothing if the executor cannot tell the comparisons.
+    pub auto_dictionary: bool,
 }
 
 impl Mutations {
@@ -240,7 +247,8 @@ impl Mutations {
 
     /// @brief Gives what a campaign does if nothing else is said.
     ///
-    /// @return Small blocks, splicing, no walks and no words.
+    /// @return Small blocks, splicing, no walks, no words, and no use of the
+    /// comparisons.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -248,6 +256,8 @@ impl Mutations {
             splice: true,
             walk: None,
             tokens: 0,
+            comparisons: false,
+            auto_dictionary: false,
         }
     }
 }
@@ -404,6 +414,8 @@ impl CampaignConfig {
                 splice: false,
                 walk: None,
                 tokens: 0,
+                comparisons: false,
+                auto_dictionary: false,
             },
             ..self
         }
@@ -433,6 +445,14 @@ impl CampaignConfig {
     #[must_use]
     pub const fn splices(&self) -> bool {
         self.mutations.splice && !matches!(self.schedule, Schedule::Uniform)
+    }
+
+    /// @brief Tells whether the target is asked what it compares.
+    ///
+    /// @return Whether some part of the campaign has a use for it.
+    #[must_use]
+    pub const fn compares(&self) -> bool {
+        self.mutations.comparisons || self.mutations.auto_dictionary
     }
 
     /// @brief Tells whether the choice of the entries looks at the clock.

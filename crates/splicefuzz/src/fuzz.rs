@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::Buckets;
 use splicefuzz_core::dictionary::{Dictionary, DictionaryLimits};
+use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_engine::{
     Budget, CampaignConfig, CampaignError, Configured, Cost, CoverageFeedback, Deadline,
     DeadlineRule, Executor as _, Mutations, Ports, ProgressInterval, Schedule, StopSignal, Summary,
@@ -30,7 +31,9 @@ use splicefuzz_exec::{
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_mutators::{HavocConfig, stages};
 use splicefuzz_os::{file, random};
-use splicefuzz_store::{Campaign, SeedLimits, Seeds, StoreLimits, load_dictionary, load_seeds};
+use splicefuzz_store::{
+    Campaign, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
+};
 
 use crate::{Error, target};
 
@@ -39,7 +42,7 @@ mod ports;
 pub(crate) mod report;
 
 pub use ports::{StopOnSignal, Watcher};
-pub use report::FuzzReport;
+pub use report::{ComparisonReport, FuzzReport};
 
 use ports::{Log, Stopwatch};
 
@@ -171,7 +174,9 @@ pub struct FuzzOptions {
     pub dictionaries: Vec<PathBuf>,
     /// @brief What is done to an entry in its turn. [`Mutations::new`] by default.
     /// Its `tokens` is not looked at, because the dictionaries say how many words
-    /// there are. Its `splice` changes nothing with [`Schedule::Uniform`].
+    /// there are. Its `splice` changes nothing with [`Schedule::Uniform`]. Its
+    /// `comparisons` and `auto_dictionary` change nothing if the target was built
+    /// without [`CcOptions::cmp`](crate::CcOptions::cmp), or in a blind campaign.
     pub mutations: Mutations,
     /// @brief Most bytes that are kept of the standard error of one execution.
     /// 1 MiB by default.
@@ -252,6 +257,8 @@ impl FuzzOptions {
             mutations: Mutations {
                 splice: self.mutations.splice && schedule != Schedule::Uniform,
                 tokens: 0,
+                comparisons: self.mutations.comparisons && !blind,
+                auto_dictionary: self.mutations.auto_dictionary && !blind,
                 ..self.mutations
             },
             trim: default.trim.filter(|_| self.trim && !blind),
@@ -368,8 +375,10 @@ impl FuzzOptions {
     /// @brief Gives the settings of a target that stays alive. They are the same
     /// as those of a new process.
     ///
+    /// @param has_log Whether the target is asked what it compares.
+    ///
     /// @return The settings.
-    fn session(&self) -> SessionSettings {
+    fn session(&self, has_log: bool) -> SessionSettings {
         let default = SessionSettings::default();
         SessionSettings {
             startup: default.startup.max(self.first_timeout()),
@@ -378,8 +387,7 @@ impl FuzzOptions {
             env: self.env.clone(),
             core_dumps: CoreDumps::Suppress,
             sanitizers: SanitizerPolicy::default(),
-            // No stage uses the comparisons yet.
-            has_log: false,
+            has_log,
         }
     }
 
@@ -390,6 +398,8 @@ impl FuzzOptions {
     ///
     /// @param guards What it said about its guards. `None` in a blind campaign.
     ///
+    /// @param has_log Whether it is asked what it compares.
+    ///
     /// @return The executor.
     ///
     /// @retval `Err(Error::Forkserver { .. })` The target does not say hello.
@@ -399,11 +409,12 @@ impl FuzzOptions {
         &self,
         command: &TargetCommand,
         guards: Option<TargetGuards>,
+        has_log: bool,
     ) -> Result<ExecutorKind, Error> {
         let Some(guards) = guards.filter(|_| self.executor != Some(ExecutorKind::ForkExec)) else {
             return Ok(ExecutorKind::ForkExec);
         };
-        let greeted = Launched::start(command, guards.guards, self.session())
+        let greeted = Launched::start(command, guards.guards, self.session(has_log))
             .and_then(Launched::greet)
             .map_err(|source| Error::Forkserver {
                 program: command.program.clone(),
@@ -544,12 +555,12 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         Some(seed) => seed,
         None => random::number()?,
     };
-    let mut config = options.config(seed)?;
+    let config = options.config(seed)?;
     let (words, words_above_level) = options.words()?;
-    config.mutations.tokens = words.tokens().len();
     let command = options.command()?;
     let clean = options.fork_exec(&command)?;
-    let executor = options.choose(&command, clean.guards())?;
+    let config = known(config, &words, clean.guards());
+    let executor = options.choose(&command, clean.guards(), config.compares())?;
     let limits = SeedLimits {
         max_input_len: options.max_len,
         ..SeedLimits::default()
@@ -598,7 +609,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     };
     let guards = around.clean.guards().map_or(0, |known| known.guards);
     let timeout = options.first_timeout();
-    let session = options.session();
+    let session = options.session(config.compares());
     let program = command.program.clone();
     let done = match executor {
         ExecutorKind::ForkExec => around.run(options.fork_exec(&command)?),
@@ -630,12 +641,52 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         output: options.output,
         dictionaries: options.dictionaries,
         words_above_level,
+        comparisons: done.comparisons,
         seeds_used,
         skipped: done.log.skipped,
         incomplete_sweeps: tally.incomplete_sweeps,
         cleanup_complete: !tally.left_behind,
         log_error: done.log.lines.finish().err(),
     })
+}
+
+/// @brief Completes a configuration with what only the files and the target say.
+///
+/// @param config What follows from the options.
+///
+/// @param words The words of the dictionaries.
+///
+/// @param guards What the target said. `None` in a blind campaign.
+///
+/// @return The configuration, which uses no comparisons if the target cannot tell
+/// them.
+fn known(
+    mut config: CampaignConfig,
+    words: &Dictionary,
+    guards: Option<TargetGuards>,
+) -> CampaignConfig {
+    config.mutations.tokens = words.tokens().len();
+    if !guards.is_some_and(|guards| guards.has_log) {
+        config.mutations.comparisons = false;
+        config.mutations.auto_dictionary = false;
+    }
+    config
+}
+
+/// @brief Saves the words of the target, if it gave some.
+///
+/// @param store The output directory.
+///
+/// @param words The words.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` They could not be written. The campaign has everything else.
+fn save_words(store: &Campaign, words: &[CarriedBytes]) -> Result<(), StoreError> {
+    if words.is_empty() {
+        return Ok(());
+    }
+    store.save_dictionary(&parameters::dictionary(words))
 }
 
 /// @brief What a campaign needs besides the executor of its inputs.
@@ -668,6 +719,8 @@ struct Done {
     timeout: Duration,
     /// @brief What is known about the guards.
     guards: Option<TargetGuards>,
+    /// @brief What the comparisons were used for.
+    comparisons: Option<ComparisonReport>,
     /// @brief What the executors did besides.
     tally: Tally,
     /// @brief The log.
@@ -702,7 +755,14 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             clock: Stopwatch::start(),
             stop: self.stop,
         };
-        let summary = campaign(&mut ports, &self.config).map_err(|error| match error {
+        let ended = campaign(&mut ports, &self.config);
+        // The words are worth keeping also if the campaign failed.
+        let comparisons = ports.stages.comparing().map(|stage| ComparisonReport {
+            work: stage.work(),
+            words: stage.learned().len(),
+            error: save_words(&ports.findings, stage.learned()).err(),
+        });
+        let summary = ended.map_err(|error| match error {
             CampaignError::NoUsableSeed { seeds } => Error::NoUsableSeed {
                 seeds,
                 output: self.options.output.clone(),
@@ -715,6 +775,7 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             summary,
             timeout: executor.timeout(),
             guards: executor.guards(),
+            comparisons,
             tally: executor.into_tally(),
             log: ports.events.0,
         })

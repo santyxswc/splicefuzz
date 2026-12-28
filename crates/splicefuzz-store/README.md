@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A crash that a new process did not repeat is a `FindingKind::NotReproduced`. It goes to `not-reproduced/`, and `earlier` has the inputs that the same process had run before.
 
-`Campaign::queue` gives the `Queue`, which is the `Corpus` of the engine: it has the seeds, and writes the inputs that a campaign with coverage adds, each with its lineage. `OutputDirectory` reads a directory that somebody else may have written, and rebuilds an input through all the entries it comes from.
+`Campaign::queue` gives the `Queue`, which is the `Corpus` of the engine: it has the seeds, and writes the inputs that a campaign with coverage adds, each with its lineage. `Campaign::save_dictionary` keeps the words that the target gave. `OutputDirectory` reads a directory that somebody else may have written, and rebuilds an input through all the entries it comes from.
 
 `load_dictionary` reads the file of a dictionary with the rules of a seed, and `CorpusDirectory` writes a directory that has inputs and nothing else, such as a corpus that was reduced.
 
