@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use splicefuzz_core::Verdict;
-use splicefuzz_core::coverage::Trace;
+use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_triage::{Cause, Diagnosis, Limits, ReportOutcome, diagnose};
 
 use crate::{Execution, Executor};
@@ -79,15 +79,37 @@ pub fn repro<E: Executor>(
     input: &[u8],
     limits: &Limits,
 ) -> Result<Reproduction, E::Error> {
-    let Execution {
-        verdict, elapsed, ..
-    } = executor.run(input, &mut Trace::new())?;
-    let diagnostics = executor.diagnostics().to_vec();
-    let Diagnosis { verdict, report } = diagnose(verdict, &diagnostics, limits);
+    let (elapsed, Diagnosis { verdict, report }) =
+        observe(executor, input, limits, &mut Trace::new())?;
     Ok(Reproduction {
         verdict,
         elapsed,
         report,
-        diagnostics,
+        diagnostics: executor.diagnostics().to_vec(),
     })
+}
+
+/// @brief Runs the target once and says what happened, without a copy of what it wrote.
+///
+/// @param executor Runs the target.
+///
+/// @param input The input.
+///
+/// @param limits How much of a report is read and kept.
+///
+/// @param\[out\] trace Receives what the execution reached.
+///
+/// @return How long it took, and what happened.
+///
+/// @retval `Err(_)` The execution did not take place.
+pub(crate) fn observe<E: Executor>(
+    executor: &mut E,
+    input: &[u8],
+    limits: &Limits,
+    trace: &mut Trace<Raw>,
+) -> Result<(Duration, Diagnosis), E::Error> {
+    let Execution {
+        verdict, elapsed, ..
+    } = executor.run(input, trace)?;
+    Ok((elapsed, diagnose(verdict, executor.diagnostics(), limits)))
 }

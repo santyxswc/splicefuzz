@@ -128,6 +128,22 @@ pub struct Signature {
 }
 
 impl Signature {
+    /// @brief Makes a signature with a hash that is not the one of its parts.
+    ///
+    /// @param hash The hash.
+    ///
+    /// @param kind The kind of error.
+    ///
+    /// @return The signature, without frames.
+    #[cfg(test)]
+    pub(crate) fn forged(hash: u64, kind: &str) -> Self {
+        Self {
+            hash,
+            kind: kind.into(),
+            frames: Vec::new(),
+        }
+    }
+
     /// @brief Gives the kind of error, with the direction of the access if it is known.
     ///
     /// @return For example `heap-buffer-overflow write`, `signal 11` or `timeout`.

@@ -19,12 +19,18 @@ use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::mutation::apply;
 
-use super::blocks::Blocks;
 use super::{CampaignError, Cost, Life, Looked, PortsError, Run, StopReason};
+use crate::blocks::Blocks;
 use crate::{
     CalibrationOutcome, Candidate, Clock, Corpus, Event, EventSink, Executor, Feedback,
     FindingKind, FindingSink, Scheduler, Stage, Standing, StopSignal, Trimming,
 };
+
+/// @brief The smallest block that trimming removes, in bytes.
+///
+/// `afl-fuzz` has the same limit. Going down to single bytes costs one execution
+/// for each byte that stays, and leaves nothing for the mutator to overwrite.
+const SMALLEST_BLOCK: u32 = 4;
 
 /// @brief What trimming did, if it ran anything, and why the campaign ends, if it
 /// does.
@@ -265,7 +271,7 @@ where
     /// `ops` has the removals that lead to it.
     fn trim(&mut self, limit: NonZeroU32) -> TrimmedOr<PortsError<X, C, F>> {
         let before = self.kept.len();
-        let mut blocks = Blocks::new(before);
+        let mut blocks = Blocks::new(before, SMALLEST_BLOCK);
         let mut executions: u32 = 0;
         let mut stop = None;
         while executions < limit.get()

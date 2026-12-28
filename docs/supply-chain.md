@@ -90,6 +90,7 @@ The advisories are checked again every week, because one can be published agains
 | --- | --- | --- |
 | Pinned actions | Every third-party action is named by its full commit SHA | `.github/workflows/` |
 | Pinned tools and images | The compiler has a fixed version, base images a digest, and each downloaded tool a SHA-256 that is checked before it is installed | `rust-toolchain.toml`, `builder/` |
+| Schema of SARIF | An unmodified copy of the file of OASIS, with its notice, its origin and its SHA-256, which the test checks before it uses it. It takes no part in a release | [`testing/schemas/`](../testing/schemas/THIRD-PARTY.md) |
 | Third-party code of the bench | AFL++ and the vulnerable libraries that the [bench](../bench/README.md) uses are named by their full commit, and each download has a SHA-256 that is checked before it is unpacked. They are built and run without network, and take no part in a release | `builder/bench.Dockerfile`, `bench/cves/*/cve.toml` |
 | Waiting period | A new version of a dependency or an action is not proposed or resolved until a week after it was published | `.cargo/config.toml`, `.github/dependabot.yml` |
 | Admission of dependencies | Allowed licenses, one registry, no C code, no open advisories, and an audit or a recorded exemption for each crate | `deny.toml`, `supply-chain/` |

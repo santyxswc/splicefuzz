@@ -183,6 +183,17 @@ fn only_a_regular_file_is_read() {
     let devices = Directory::open(Path::new("/dev")).unwrap();
     let error = devices.read_file(&name("null"), 4, &mut contents);
     assert!(matches!(error, Err(ReadError::NotRegular)));
+
+    // The size is known without opening it, and by the same rules.
+    assert_eq!(handle.file_size(&name("file")).unwrap(), 5);
+    let size = |text: &str| handle.file_size(&name(text)).unwrap_err();
+    assert!(matches!(size("link"), ReadError::Link));
+    for other in ["directory", "fifo", "socket"] {
+        assert!(matches!(size(other), ReadError::NotRegular), "{other}");
+    }
+    assert!(matches!(size("missing"), ReadError::System(_)));
+    let error = devices.file_size(&name("null"));
+    assert!(matches!(error, Err(ReadError::NotRegular)));
     fs::remove_dir_all(root).unwrap();
 }
 

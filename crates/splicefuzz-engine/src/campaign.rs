@@ -9,7 +9,6 @@
 
 //! @brief The use case that fuzzes a target.
 
-mod blocks;
 mod calibration;
 mod config;
 mod entering;

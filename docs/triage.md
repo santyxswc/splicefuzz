@@ -1,10 +1,16 @@
 # From a crash to a bug
 
-A campaign saves inputs that end the target. Many of them are the same bug. This page says what splicefuzz can tell about a crash **without executing anything**: what happened, which crashes are probably the same bug, which ones to read first, and in which forms that is written.
+A campaign saves inputs that end the target. Many of them are the same bug. This page says how splicefuzz decides what happened in a crash, which crashes are probably the same bug and which ones to read first, and in which forms that is written.
 
-All of it is in [`splicefuzz-triage`](../crates/splicefuzz-triage), except the JSON and the SARIF, which are in [`splicefuzz-monitor`](../crates/splicefuzz-monitor). The only command that uses it so far is [`repro`](cli.md#splicefuzz-repro), and only for the first step.
+Three commands use it:
 
-**Planned, and not there yet:** the command `triage`, which will run every finding of a campaign and write these reports; the command `tmin`, which will make an input smaller; a measurement of the signatures on real libraries with known bugs; and an optional class from [CASR](https://github.com/ispras/casr) next to the one of splicefuzz.
+- [`triage`](cli.md#splicefuzz-triage) runs every crash and every hang of a campaign again, and does all that this page describes.
+- [`tmin`](cli.md#splicefuzz-tmin) makes one input smaller while its signature is the same.
+- [`repro`](cli.md#splicefuzz-repro) runs one input, and only does the first step.
+
+The rules execute nothing. They are in [`splicefuzz-triage`](../crates/splicefuzz-triage), except the JSON and the SARIF, which are in [`splicefuzz-monitor`](../crates/splicefuzz-monitor).
+
+**Planned, and not there yet:** a measurement of the signatures on real libraries with known bugs; and an optional class from [CASR](https://github.com/ispras/casr) next to the one of splicefuzz.
 
 ## What happened
 
@@ -109,11 +115,11 @@ What is done with the rest of a report:
 
 ## The three forms
 
-`TriageReport` has the findings of a target in groups, the worst class first, then the largest group. Its limits are decided before the first finding: 10,000 findings, 1000 groups and 512 bytes for each name by default. Nothing is left out in silence. A finding without room for its group is listed apart, an input that did not make the target fail is listed too, and one more finding than the limit is an error.
+`TriageReport` has the findings of a target in groups, the worst class first, then the largest group. Its limits are decided before the first finding: 10,000 inputs, 1000 groups and 512 bytes for each name by default. Nothing is left out in silence. A finding without room for its group is listed apart. An input that did not make the target fail is listed with what happened, and one that was not run with the reason. The inputs over the limit are counted.
 
 - **Markdown**, for people. All text of the target is in code spans, where it has no meaning.
 - **JSON**, `splicefuzz.triage/1`. It has everything.
-- **SARIF 2.1.0**, for GitHub and other services that show code findings.
+- **SARIF 2.1.0**, for GitHub and other services that show code findings. A test checks what `triage` writes about the planted bugs against [the schema of OASIS](../testing/schemas/THIRD-PARTY.md).
 
 ### JSON
 
@@ -124,9 +130,13 @@ What is done with the rest of a report:
 | `class_note` | The sentence that says that a class is a heuristic |
 | `findings` | How many inputs made the target fail |
 | `classes` | For each class, the worst first, how many `groups` have it |
-| `groups` | For each group: `signature`, `kind`, `frames`, `class`, `worst`, `count` and the names of its `inputs` |
+| `groups` | For each group: `id`, `signature`, `kind`, `frames`, `class`, `worst`, `count` and the names of its `inputs` |
 | `ungrouped` | The findings without a group |
-| `not_reproduced` | The names of the inputs with which the target did not fail |
+| `not_reproduced` | The inputs with which the target did not fail as before: `input`, `verdict`, and `contradictory`, which is `true` if it completed and left a report of a sanitizer |
+| `not_run` | The inputs that were not run: `input` and `reason` |
+| `omitted` | How many more there were over the limit |
+
+`id` is the name of the group, also in the Markdown and in the [report directory](cli.md#the-report-directory). It is the signature, with `-2` if another group has the same digits.
 
 `worst` and each element of `ungrouped` are a finding: `input`, `reported_by` (`asan`, `ubsan`, `signal` or `timeout`), `kind`, `class`, `cwes`, `function`, `file`, `line` and `column`. What is not known is `null`.
 
@@ -136,6 +146,7 @@ What is done with the rest of a report:
 - **The rule is who reported it, the kind and the first CWE:** `asan-heap-buffer-overflow-cwe-122`. A kind that this version does not know is `unknown-error`, never a word of the target.
 - **The CWE is a tag**, `external/cwe/cwe-122`, which is what GitHub reads. Section 3.8.2.1 of the format recommends taxonomies instead.
 - **`partialFingerprints` has the signature**, as `splicefuzzSignature/v1`, so a service knows a bug again in the next upload.
+- **What has no group is only counted**, in the properties of the run: `ungroupedFindings`, `notReproduced`, `notRun` and `omitted`.
 - **There is no `security-severity`.** GitHub would show the heuristic as "critical" or "high".
 - **There is no column.** Clang counts bytes, and the format only knows units of UTF-16 and code points.
 - **The level** is `error` for `memory-corruption` and `invalid-read`, `note` for `hang`, and `warning` for the others.
@@ -152,4 +163,6 @@ GitHub only shows a result that has a file. The others are in the Markdown and i
 - **Anything about a timeout.** All of them are one group, because there is no stack to compare.
 - **Much about a crash without a sanitizer.** Only the signal is known, so all the crashes with SIGSEGV are one group. Build the target with `--asan` or `--ubsan` for the triage.
 - **The truth, if the target lies.** It writes the report, so it chooses the kind, the frames and with them the group and the class. [What a target can do to its own triage](threat-model.md#what-the-triage-opens) is in the threat model.
+- **Whether a crash that did not happen again is not a bug.** Each input is run once. A crash that depends on chance, on time or on the inputs before it can stay away.
+- **Whether a smaller input still has the same bug.** `tmin` knows that the signature is the same, and a signature is a guess.
 - **Whether two builds have the same bug, without names.** A frame without a name is an offset, which changes when the program is built again. The names of `llvm-symbolizer` do not. The same crash with names and without them has two signatures.

@@ -2,10 +2,12 @@
 
 The engine of [splicefuzz](https://github.com/santyxswc/splicefuzz), and the ports it works through. The engine decides what to run and what a result means. It knows no processes and never looks at a clock: what it needs from the outside, it asks for through a trait.
 
-It has five use cases:
+It has seven use cases:
 
 * `campaign` is the loop of the fuzzer. It runs the seeds, changes them until a budget is spent or somebody asks it to stop, and saves the inputs that make the target crash or time out. When the executor reports a trace of edge counts, it also keeps the inputs that reach something new, runs each of them several times to find what changes between runs, makes them shorter, and mutates them in turn; with an executor that reports none, it is blind. With a budget in executions, the same seed gives the same campaign, if the target depends only on its input and nothing times out.
 * `repro` runs a target once and reads the sanitizer report it left.
+* `Triage` runs the findings of a campaign, one at a time, and puts them in groups.
+* `tmin` makes an input smaller while an `Oracle` says that it does the same: that it has the same signature, or that it reaches the same edges.
 * `showmap` runs a target once and lists the positions of the map that it reached, with their places and names.
 * `comparisons` runs a target once and lists what it compared, with the places and names.
 * `cmin` runs every input of a corpus and chooses a few that reach exactly what all of them do. None of those can be left out.

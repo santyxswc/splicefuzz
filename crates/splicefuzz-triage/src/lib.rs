@@ -91,8 +91,10 @@ pub use class::{Assessment, CLASS_NOTE, Class, Cwe, assess};
 pub use diagnosis::{Cause, Diagnosis, ReportOutcome, SANITIZER_SIGNAL, diagnose};
 pub use error::{HeaderPart, LimitKind, ParseError};
 pub use limits::Limits;
-pub use markdown::markdown;
-pub use report::{Finding, Full, Group, Origin, TriageLimits, TriageReport};
+pub use markdown::{Package, markdown, package_page};
+pub use report::{
+    Added, Finding, Full, Group, NotReproduced, NotRun, Origin, TriageLimits, TriageReport,
+};
 pub use signature::{Precision, Signature, SignaturePolicy};
 pub use symbols::{Symbol, SymbolsError, parse_symbols};
 pub use text::Text;

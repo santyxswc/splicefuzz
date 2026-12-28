@@ -12,9 +12,9 @@
 //! The marks of `targets/bugs/mark.h` say which bug happened, whatever the sanitizer
 //! says. The table is in `targets/manifest.toml`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use splicefuzz::triage::{
@@ -23,71 +23,16 @@ use splicefuzz::triage::{
 use splicefuzz::{
     CoreDumps, ReportOutcome, ReproOptions, ReproReport, Reproduction, repro, repro::Symbolizer,
 };
-use splicefuzz_e2e::program;
+use splicefuzz_e2e::{BUGS, Bug, program};
 
 use crate::support::{LONG, completed, crashed};
 
-/// @brief How many bugs the manifest has.
-const BUGS: usize = 11;
-
-/// @brief A planted bug of `targets/manifest.toml`.
-struct Bug {
-    /// @brief Its keys and values.
-    values: BTreeMap<String, String>,
-}
-
-impl Bug {
-    /// @brief Reads all of them.
-    ///
-    /// @return The bugs, in the order of the file.
-    fn all() -> Vec<Self> {
-        let targets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../targets");
-        let text = std::fs::read_to_string(targets.join("manifest.toml")).unwrap();
-        let bugs: Vec<Self> = text
-            .split("[[bug]]\n")
-            .skip(1)
-            .map(|entry| Self {
-                values: entry
-                    .lines()
-                    .take_while(|line| !line.starts_with('['))
-                    .filter_map(|line| line.split_once(" = "))
-                    .map(|(key, value)| (key.to_owned(), value.trim_matches('"').to_owned()))
-                    .collect(),
-            })
-            .collect();
-        assert_eq!(bugs.len(), BUGS);
-        bugs
-    }
-
-    /// @brief Gives a value.
-    ///
-    /// @param key Its key.
-    ///
-    /// @return The value.
-    fn get(&self, key: &str) -> &str {
-        &self.values[key]
-    }
-
-    /// @brief Gives the name of its program.
-    ///
-    /// @param variant What follows the name in `build.rs`.
-    ///
-    /// @return The name.
-    fn program(&self, variant: &str) -> String {
-        let source = Path::new(self.get("source")).file_stem().unwrap();
-        format!("bug-{}{variant}", source.to_str().unwrap())
-    }
-
+/// @brief What these tests do with a planted bug.
+trait Planted {
     /// @brief Lists the ways in which its program is built.
     ///
     /// @return What follows the name.
-    fn variants(&self) -> [&'static str; 3] {
-        let elsewhere = match self.get("sanitizer") {
-            "ubsan" => "-static",
-            _ => "-shared",
-        };
-        ["", "-nodebug", elsewhere]
-    }
+    fn variants(&self) -> [&'static str; 3];
 
     /// @brief Runs its program.
     ///
@@ -96,6 +41,25 @@ impl Bug {
     /// @param input The key of the input.
     ///
     /// @return What is known about the run.
+    fn run(&self, variant: &str, input: &str) -> ReproReport;
+
+    /// @brief Lists the marks that a run should leave.
+    ///
+    /// @param triggered Whether the bug happens.
+    ///
+    /// @return The lines. The neighbour that comes first is reached by the second one.
+    fn marks(&self, triggered: bool) -> Vec<String>;
+}
+
+impl Planted for Bug {
+    fn variants(&self) -> [&'static str; 3] {
+        let elsewhere = match self.get("sanitizer") {
+            "ubsan" => "-static",
+            _ => "-shared",
+        };
+        ["", "-nodebug", elsewhere]
+    }
+
     fn run(&self, variant: &str, input: &str) -> ReproReport {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
@@ -111,11 +75,6 @@ impl Bug {
         report.unwrap()
     }
 
-    /// @brief Lists the marks that a run should leave.
-    ///
-    /// @param triggered Whether the bug happens.
-    ///
-    /// @return The lines. The neighbour that comes first is reached by the second one.
     fn marks(&self, triggered: bool) -> Vec<String> {
         let name = self.get("name");
         let mut marks = Vec::new();

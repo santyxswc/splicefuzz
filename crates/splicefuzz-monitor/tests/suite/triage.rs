@@ -10,7 +10,7 @@
 //! @brief Tests of the report of a triage as JSON and as SARIF.
 //!
 //! The structure of the log is checked against the text of SARIF 2.1.0, errata 01,
-//! section by section. The official schema is not used here.
+//! section by section. The test of `splicefuzz triage` uses the official schema.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -306,7 +306,7 @@ fn text_of_the_target_does_not_change_the_structure() {
     let object: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         object["groups"][0]["inputs"][0],
-        object["not_reproduced"][0]
+        object["not_reproduced"][0]["input"]
     );
     assert!(!object["groups"][0].to_string().contains("\\u001b"));
 }
@@ -329,6 +329,8 @@ fn the_object() {
         let diagnosis = diagnose(verdict, text.as_bytes(), &Limits::default());
         report.add(name.as_bytes(), &diagnosis).unwrap();
     }
+    report.add_not_run(b"d", "it is a link").unwrap();
+    report.omit(3);
     let mut bytes = Vec::new();
     triage::write(&report, &mut bytes).unwrap();
     assert!(bytes.ends_with(b"}\n"));
@@ -348,6 +350,7 @@ fn the_object() {
             { "class": "hang", "groups": 0 },
         ],
         "groups": [{
+            "id": report.groups()[0].id,
             "signature": report.groups()[0].signature.to_string(),
             "kind": "heap-buffer-overflow write",
             "frames": ["put"],
@@ -364,12 +367,19 @@ fn the_object() {
             "input": "b", "reported_by": "timeout", "kind": "timeout", "class": "hang",
             "cwes": [], "function": null, "file": null, "line": null, "column": null,
         }],
-        "not_reproduced": ["c"],
+        "not_reproduced": [{
+            "input": "c", "verdict": { "kind": "completed", "exit_code": 0 },
+            "contradictory": false,
+        }],
+        "not_run": [{ "input": "d", "reason": "it is a link" }],
+        "omitted": 3,
     });
     assert_eq!(object, expected);
     let run = log(&report, None);
     assert_eq!(run["properties"]["ungroupedFindings"], 1);
     assert_eq!(run["properties"]["notReproduced"], 1);
+    assert_eq!(run["properties"]["notRun"], 1);
+    assert_eq!(run["properties"]["omitted"], 3);
 }
 
 #[test]

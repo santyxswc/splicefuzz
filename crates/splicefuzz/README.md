@@ -11,7 +11,9 @@ The fuzzer keeps the inputs that reach new edges of a target that `cc` compiled.
 | `showmap` | Runs a target once on an input, and lists the edges that it reached, with function, file and line |
 | `cmin` | Copies to a new directory a few files of a corpus that together reach what all of them do |
 | `lineage` | Rebuilds a saved input from its seed, and compares it with the stored file |
-| `repro` | Runs a target once on an input, says how it ended and reads the AddressSanitizer report it left |
+| `repro` | Runs a target once on an input, says how it ended and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer it left |
+| `triage` | Runs the crashes and the hangs of a campaign again, puts them in groups by their signature, and can write the report in three forms with a package for each group |
+| `tmin` | Makes an input smaller while it has the same signature, or while it reaches the same edges |
 | `doctor` | Says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers |
 
 ```rust
@@ -37,5 +39,5 @@ The results implement `serde::Serialize` and serialize to the objects that [the 
 ## Before using it
 
 * **The target is not confined.** It gets a deadline, a process group and a clean environment, and otherwise it can do what you can. Run only programs you trust, or do it in a disposable machine.
-* **Do not start other processes from the same one.** `fuzz`, `showmap`, `cmin`, `repro` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start. `cc` starts a compiler, so do not call it from that process either.
-* **A report is text that the target wrote.** It can be forged. The coverage is what the target says too. The verdict of `repro`, `showmap` and `cmin` comes from the operating system. In `fuzz`, that is so for every crash and every hang that it saves, and not for an input that is said to have completed: a target that stays alive can hide a crash.
+* **Do not start other processes from the same one.** `fuzz`, `showmap`, `cmin`, `repro`, `triage`, `tmin` and `doctor` make the process adopt the orphans of its descendants, and kill the children that splicefuzz did not start. `cc` starts a compiler, so do not call it from that process either.
+* **A report is text that the target wrote.** It can be forged. The coverage is what the target says too. The verdict of `repro`, `triage`, `tmin`, `showmap` and `cmin` comes from the operating system. In `fuzz`, that is so for every crash and every hang that it saves, and not for an input that is said to have completed: a target that stays alive can hide a crash.

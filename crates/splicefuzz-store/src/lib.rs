@@ -19,6 +19,8 @@
 //!   writes the entries that a campaign adds.
 //! * [`OutputDirectory`] reads one, and [`OutputDirectory::rebuild`] makes a
 //!   saved input again from its seed.
+//! * [`OutputDirectory::findings`] lists the inputs of a directory of findings, and
+//!   [`ReportDirectory`] writes what a triage of them found.
 //!
 //! **A kill does not corrupt anything.** Each file is created whole or not at
 //! all, and an input appears after the record that says where it comes from.
@@ -68,16 +70,20 @@ mod campaign;
 mod corpus;
 mod dictionary;
 mod error;
+mod findings;
 mod layout;
 mod output;
+mod report;
 mod seeds;
 
 pub use campaign::{Campaign, Queue};
 pub use corpus::{CorpusDirectory, CorpusError, is_plain};
 pub use dictionary::{DictionaryLoadError, load_dictionary};
 pub use error::StoreError;
+pub use findings::{Findings, FindingsFolder, MAX_ENTRIES};
 pub use layout::{SavedInput, StoredFile};
 pub use output::{OutputDirectory, Rebuilt, Step, StoreLimits};
+pub use report::{ReportDirectory, ReportError, ReportFile};
 pub use seeds::{LoadError, Seed, SeedLimits, Seeds, SkipReason, Skipped, load_seeds};
 pub use splicefuzz_os::directory::{DirectoryError, FileName, NameError, Operation};
 pub use splicefuzz_os::file::ReadError;

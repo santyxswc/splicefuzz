@@ -99,6 +99,10 @@ pub enum SkipReason {
     /// directory is the queue of a campaign that was killed.
     #[error("it is a temporary file")]
     Temporary,
+    /// @brief It is in a directory of findings, and its name is not the one of a
+    /// finding.
+    #[error("its name is not the one of a saved input")]
+    OtherName,
 }
 
 /// @brief What a directory of seeds has.

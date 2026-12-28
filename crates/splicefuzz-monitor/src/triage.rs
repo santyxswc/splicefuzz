@@ -20,6 +20,8 @@ use splicefuzz_triage::{
     TriageReport,
 };
 
+use crate::json::Ending;
+
 /// @brief Name and version of the format.
 pub const SCHEMA: &str = "splicefuzz.triage/1";
 
@@ -42,8 +44,32 @@ struct Document<'a> {
     groups: Vec<Bug<'a>>,
     /// @brief The findings for which there was no room in the groups.
     ungrouped: Vec<Crash>,
-    /// @brief The inputs with which the target did not fail.
-    not_reproduced: Vec<String>,
+    /// @brief The inputs that did not do again what they are known for.
+    not_reproduced: Vec<Unlike>,
+    /// @brief The inputs that were not run.
+    not_run: Vec<Left<'a>>,
+    /// @brief How many inputs were over a limit.
+    omitted: u64,
+}
+
+/// @brief An input that did not do again what it is known for.
+#[derive(Serialize)]
+struct Unlike {
+    /// @brief The name of the input.
+    input: String,
+    /// @brief How the run ended.
+    verdict: Ending,
+    /// @brief Whether the target completed and left a report.
+    contradictory: bool,
+}
+
+/// @brief An input that was not run.
+#[derive(Serialize)]
+struct Left<'a> {
+    /// @brief The name of the input.
+    input: String,
+    /// @brief The reason.
+    reason: &'a str,
 }
 
 /// @brief How the signatures were made.
@@ -69,6 +95,8 @@ struct Count {
 /// @brief A group.
 #[derive(Serialize)]
 struct Bug<'a> {
+    /// @brief The name of the group, which no other one has.
+    id: &'a str,
     /// @brief The short form of the signature.
     signature: String,
     /// @brief The kind of error in it, with the direction of the access.
@@ -140,6 +168,7 @@ impl<'a> From<&'a Group> for Bug<'a> {
     fn from(group: &'a Group) -> Self {
         let signature: &Signature = &group.signature;
         Self {
+            id: &group.id,
             signature: signature.to_string(),
             kind: signature.kind(),
             frames: signature.frames(),
@@ -204,8 +233,21 @@ pub fn write(report: &TriageReport, mut to: impl Write) -> io::Result<()> {
         not_reproduced: report
             .not_reproduced()
             .iter()
-            .map(Text::to_string)
+            .map(|run| Unlike {
+                input: run.name.to_string(),
+                verdict: run.verdict.into(),
+                contradictory: run.contradictory,
+            })
             .collect(),
+        not_run: report
+            .not_run()
+            .iter()
+            .map(|input| Left {
+                input: input.name.to_string(),
+                reason: &input.reason,
+            })
+            .collect(),
+        omitted: report.omitted(),
     };
     serde_json::to_writer(&mut to, &document)?;
     to.write_all(b"\n")

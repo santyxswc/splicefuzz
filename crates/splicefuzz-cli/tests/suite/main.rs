@@ -40,4 +40,7 @@ mod roadblock_seeds;
 mod roadblocks;
 mod showmap;
 mod support;
+mod tmin;
+mod triage;
+mod triage_hostile;
 mod verdicts;

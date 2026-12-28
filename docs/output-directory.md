@@ -28,6 +28,8 @@ This is the specification of the directory in which splicefuzz keeps what a camp
 
 The first three directories follow the layout of AFL, which other tools already read. `not-reproduced/` is ours. It is apart from `crashes/` so that whoever reads that one can rely on it: every input in it made a new process crash.
 
+[`splicefuzz triage`](cli.md#splicefuzz-triage) reads `crashes/` and `hangs/` and changes nothing here. Its report goes to [a directory of its own](cli.md#the-report-directory).
+
 **A crash that was not reproduced** comes from a target that stays alive ([`--executor`](cli.md#how-an-input-is-run)). A process of it died with an input, or was found dead after it, and a new process with the same input did not crash. The cause can be in what earlier inputs left in the memory of the process, so the last ones are there too. They are plain bytes in the order in which they can be given to the target again: the highest number first, then down to `before:01`, and then the input.
 
 ## Names

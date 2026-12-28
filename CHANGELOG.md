@@ -8,9 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **`splicefuzz triage` runs the crashes and the hangs of a campaign again and puts them in groups**, one for each signature, with the kind of error, a class and the CWE. It prints them as text, Markdown, JSON or SARIF 2.1.0. With `--report` it writes the last three, and a package for each group: its smallest input, what the target wrote, and the command that runs it again. The target can be another build than the one of the campaign, such as one with AddressSanitizer.
+- **`splicefuzz tmin` makes an input smaller while it shows the same bug**, which is told by its signature and not only by a crash. With `--keep edges` it keeps what an input reaches. An input that does not do the same three times is refused.
 - `splicefuzz repro` reads the reports of UndefinedBehaviorSanitizer, and shows them as the ones of AddressSanitizer. In the JSON, `sanitizer.status` can be `ubsan`, whose `report` also has `message`, `file`, `line` and `column`.
 - `splicefuzz repro` warns if the target left a report and ended with another signal than the one of a sanitizer.
-- `splicefuzz-triage` says what happened in a run (`diagnose`), which crashes are the same bug (`SignaturePolicy`, `Signature`), how bad a kind of error usually is and its CWE (`assess`), and puts the findings of a target in groups (`TriageReport`), with a page in Markdown. `splicefuzz-monitor` writes such a report as JSON (`splicefuzz.triage/1`) and as SARIF 2.1.0. [`docs/triage.md`](docs/triage.md) has the rules and what they do not tell. No command uses this yet.
+- `splicefuzz-triage` says what happened in a run (`diagnose`), which crashes are the same bug (`SignaturePolicy`, `Signature`), how bad a kind of error usually is and its CWE (`assess`), and puts the findings of a target in groups (`TriageReport`), with a page in Markdown. `splicefuzz-monitor` writes such a report as JSON (`splicefuzz.triage/1`) and as SARIF 2.1.0. [`docs/triage.md`](docs/triage.md) has the rules and what they do not tell.
 - `targets/bugs/` has ten small programs with [planted bugs](targets/README.md#planted-bugs) whose truth is known.
 - Two more fuzz targets, `ubsan_report` and `crash_signature`.
 
@@ -18,7 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **`splicefuzz repro` has the exit code 4, and `contradictory` is `true`, if the target completed and left a report of UndefinedBehaviorSanitizer.** Before, that report was not read, and the exit code was 0.
 - Without a report, the text of `repro` says `no AddressSanitizer or UndefinedBehaviorSanitizer report`.
-- In the libraries: `ReportOutcome` has the variant `Ubsan`, and is now of `splicefuzz-triage`. `splicefuzz-engine` and `splicefuzz` still export it. `HeaderPart` has the variant `Place`, and `ParseError::NoReport` has other words.
+- In the libraries: `ReportOutcome` has the variant `Ubsan`, and is now of `splicefuzz-triage`. `splicefuzz-engine` and `splicefuzz` still export it. `HeaderPart` has the variant `Place`, and `ParseError::NoReport` has other words. `splicefuzz::Error` and `SkipReason` of `splicefuzz-store` have new variants.
+- The image for development has `python3-jsonschema`, for the test that checks the SARIF against [the schema of OASIS](testing/schemas/THIRD-PARTY.md). Build it again with `./dev.sh images stable`.
+
+### Security
+
+- What a target writes can choose its own group, kind and class, and nothing can tell. It cannot choose the name of a file, reach the terminal, or change the structure of a report. [The threat model](docs/threat-model.md#what-the-triage-opens) has the list, with a test for each claim.
+- A package of `triage --report` has the reproducer of a bug, the raw standard error of the target and the values of `--env`. The files are only for the user (0600). Look at them before you share one.
+- `triage` and `tmin` do not confine the target, like every other command.
 
 ## [0.6.0] - 2026-12-28
 

@@ -22,7 +22,7 @@ use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
 use splicefuzz_os::random::RandomError;
 use splicefuzz_store::{
-    CorpusError, DictionaryLoadError, LoadError, SavedInput, Skipped, StoreError,
+    CorpusError, DictionaryLoadError, LoadError, ReportError, SavedInput, Skipped, StoreError,
 };
 use thiserror::Error;
 
@@ -192,6 +192,40 @@ pub enum Error {
     /// of it.
     #[error("the reduced corpus is not complete")]
     Reduced(#[from] CorpusError),
+    /// @brief A part of the report of a triage was not written. What is there is not
+    /// all of it.
+    #[error("the report is not complete")]
+    Report(#[from] ReportError),
+    /// @brief A report could not be turned into JSON.
+    #[error("cannot serialize the report")]
+    Serialize(#[source] io::Error),
+    /// @brief The target completed with an input that was to be made smaller, and there
+    /// is no signature to keep.
+    #[error(
+        "the target completed with {}, so there is no signature to keep: to keep what it reaches, \
+         ask for --keep edges",
+        Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
+    )]
+    NoSignature(PathBuf),
+    /// @brief The target did not complete with an input that was to be made smaller, or
+    /// reached nothing, and there are no edges to keep.
+    #[error(
+        "the target did not complete with {}, or reached no edge, so there are no edges to keep: \
+         to keep how it fails, ask for --keep signature",
+        Escaped::truncated(.0.as_os_str().as_bytes(), SHOWN)
+    )]
+    NoEdges(PathBuf),
+    /// @brief An input that was to be made smaller does not do the same each time.
+    #[error(
+        "run {run} of {} was not like the first one, so a smaller input would be judged by chance",
+        Escaped::truncated(input.as_os_str().as_bytes(), SHOWN)
+    )]
+    Unstable {
+        /// @brief The input.
+        input: PathBuf,
+        /// @brief The run, counted from 1.
+        run: u32,
+    },
     /// @brief The compiler has a name without a slash, and no directory of
     /// `PATH` has a program with that name.
     #[error("there is no compiler {} in PATH", Escaped::truncated(.0.as_bytes(), SHOWN))]
@@ -328,6 +362,9 @@ impl Error {
             | Self::BlindExecutor(_)
             | Self::HangTimeout { .. }
             | Self::MaxLen { .. }
+            | Self::NoSignature(_)
+            | Self::NoEdges(_)
+            | Self::Unstable { .. }
             | Self::Output(StoreError::Directory { .. } | StoreError::NotEmpty { .. })
             | Self::NewFile {
                 source: DirectoryError::Exists,
@@ -338,6 +375,8 @@ impl Error {
             | Self::Signals(_)
             | Self::Rebuild { .. }
             | Self::Reduced(_)
+            | Self::Report(_)
+            | Self::Serialize(_)
             | Self::Scratch { .. }
             | Self::NewFile { .. } => ErrorClass::Infrastructure,
         }
@@ -371,6 +410,24 @@ mod tests {
                 ErrorClass::Rejected,
             ),
             (Error::Placeholder("a@@".into()), ErrorClass::Rejected),
+            (Error::NoSignature("a".into()), ErrorClass::Rejected),
+            (Error::NoEdges("a".into()), ErrorClass::Rejected),
+            (
+                Error::Unstable {
+                    input: "a".into(),
+                    run: 2,
+                },
+                ErrorClass::Rejected,
+            ),
+            (Error::Serialize(system()), ErrorClass::Infrastructure),
+            (
+                Error::Report(ReportError::Write {
+                    path: "a".into(),
+                    file: "report.md".into(),
+                    source: DirectoryError::Exists,
+                }),
+                ErrorClass::Infrastructure,
+            ),
             (
                 ExecError::VariableName("".into()).into(),
                 ErrorClass::Rejected,

@@ -43,6 +43,8 @@ mod output;
 mod repro;
 mod showmap;
 mod text;
+mod tmin;
+mod triage;
 mod value;
 
 use std::process::ExitCode;
@@ -72,6 +74,8 @@ fn main() -> ExitCode {
             Command::Repro(options) => repro::run(options),
             Command::Showmap(options) => showmap::run(options),
             Command::Cmin(options) => cmin::run(options),
+            Command::Triage(options) => triage::run(options),
+            Command::Tmin(options) => tmin::run(options),
             Command::Doctor(options) => doctor::run(&options),
         },
         Err(error) => explain(&error),
