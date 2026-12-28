@@ -2,7 +2,7 @@
 
 splicefuzz runs a program with memory errors, on purpose, millions of times, with random inputs, and reads what that program writes. The target is treated as compromised in every execution, because that is the condition the fuzzer looks for. This document says what is protected, from whom, and with which controls.
 
-**A part of what is described here exists, and the confinement of the target does not.** Version 0.6.0 runs a target once, in a campaign or over a corpus, reads the coverage and the comparisons that it reports, can keep it alive from one input to the next, and takes a dictionary, with the controls of phases 0 to 5. [What exists in v0.6.0](#what-exists-in-v060) lists them with their tests. Every other control and test in this document is planned, and the last column of the table of threats says when each one arrives. **There is no confinement yet:** a target can do whatever the user can.
+**A part of what is described here exists, and the confinement of the target does not.** Version 0.7.0 runs a target once, in a campaign or over a corpus, reads the coverage and the comparisons that it reports, can keep it alive from one input to the next, takes a dictionary, and reads the reports of two sanitizers to put crashes in groups, with the controls of phases 0 to 6. [What exists in v0.7.0](#what-exists-in-v070) lists them with their tests. Every other control and test in this document is planned, and the last column of the table of threats says when each one arrives. **There is no confinement yet:** a target can do whatever the user can.
 
 ## What is protected
 
@@ -26,7 +26,7 @@ The user is trusted, and so are the command line arguments, the build of the tar
 
 ## Trust boundaries
 
-In the design, the fuzzer is divided into three processes with different permissions. [ADR 0009](adr/0009-target-is-hostile.md) gives the reasons. This division does not exist yet: in v0.6.0 one process, which is not confined, starts the target and reads what it writes. The boundary in the second table that names the auxiliary process is planned too. The shared map exists since v0.3.0, the control channel since v0.4.0, and the comparison log, which is a second map, since v0.6.0. Only `fuzz` uses the channel, and `fuzz` and `showmap --cmp` the log.
+In the design, the fuzzer is divided into three processes with different permissions. [ADR 0009](adr/0009-target-is-hostile.md) gives the reasons. This division does not exist yet: in v0.7.0 one process, which is not confined, starts the target and reads what it writes. The boundary in the second table that names the auxiliary process is planned too. The shared map exists since v0.3.0, the control channel since v0.4.0, and the comparison log, which is a second map, since v0.6.0. Only `fuzz` uses the channel, and `fuzz` and `showmap --cmp` the log.
 
 | Process | What it may do | What it reads |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ The project advances in phases, and each phase ends in a release: phase 0 in v0.
 | 17 | A pipeline publishes the reproducer of a bug that is not fixed | In the GitHub action, uploading reproducers is off by default; findings in third-party software live outside the repository | A test of the action with its default configuration: it uploads no artifact. A CI job that fails if a file that looks like a reproducer appears outside `targets/` | control and test: phase 3 (repository check), phase 9 (action) |
 | 18 | A compromised dependency or release | Admission rules for dependencies; releases with signed provenance; the action verifies the binary before using it | Checks of advisories, licenses, sources and audits in CI; verification of each release after it is published; a test of the action with an altered binary, which has to fail | control and test: phase 0 (dependencies and releases, described in [`supply-chain.md`](supply-chain.md)), phase 9 (action) |
 
-### What exists in v0.6.0
+### What exists in v0.7.0
 
 Each row is about the part of the threat that it names, and the rest of that threat has no control yet. A *session* is a target that stays alive between inputs, which is what `fuzz` uses with its executors `forkserver` and `persistent` ([the executors](architecture.md#the-executors-of-a-campaign)). `repro`, `showmap`, `cmin` and `fuzz --executor forkexec` start a new process for each input.
 
@@ -102,7 +102,7 @@ The files of the tests are relative to the root of the repository. *cli* is `cra
 
 ### What the triage opens
 
-It is not in a release yet. What [the triage](triage.md) says about a crash comes from the report, and the target writes the report. Only the way in which the process ended comes from the operating system. `splicefuzz triage` runs the target once for each input and writes what comes out, and `splicefuzz tmin` runs it up to thousands of times. The target is not confined in either of them.
+It came with v0.7.0. What [the triage](triage.md) says about a crash comes from the report, and the target writes the report. Only the way in which the process ended comes from the operating system. `splicefuzz triage` runs the target once for each input and writes what comes out, and `splicefuzz tmin` runs it up to thousands of times. The target is not confined in either of them.
 
 The files of the rules are in `crates/splicefuzz-triage/tests/suite/`, and `triage.rs` in `crates/splicefuzz-monitor/tests/suite/`. The ones of the commands are `triage_hostile.rs` and `tmin.rs` in `crates/splicefuzz-cli/tests/suite/`.
 

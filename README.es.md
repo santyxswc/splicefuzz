@@ -10,7 +10,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 ## Estado
 
-**splicefuzz 0.6.0 se guía por la cobertura y, si se le pide, por aquello con lo que el target compara su entrada. Mantiene vivo el target de una entrada a la siguiente y elige qué entradas merecen más cambios.** Lo que funciona hoy:
+**splicefuzz 0.7.0 se guía por la cobertura y, si se le pide, por aquello con lo que el target compara su entrada. Mantiene vivo el target de una entrada a la siguiente, elige qué entradas merecen más cambios y dice cuáles de los fallos que encontró son probablemente el mismo error.** Lo que funciona hoy:
 
 - `splicefuzz cc` y `splicefuzz c++` compilan un programa, o un harness de libFuzzer, con el clang de serie para que informe de a cuáles de sus aristas llega una entrada. AddressSanitizer y UndefinedBehaviorSanitizer son opciones.
 - `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Recorre su cola por ciclos y cambia más veces las entradas más prometedoras. Con `--trim`, además, acorta cada una de las nuevas. Con `--deterministic`, con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
@@ -22,8 +22,8 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `splicefuzz cmin` copia a un directorio nuevo unos pocos archivos de un corpus que juntos llegan exactamente a lo mismo que todos.
 - `splicefuzz lineage` reconstruye una entrada guardada a partir de la semilla de la que viene, y muestra cada operación.
 - `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal o tiempo agotado) y lee el informe de AddressSanitizer o de UndefinedBehaviorSanitizer que haya dejado.
-- `splicefuzz triage` ejecuta otra vez los fallos y los cuelgues de una campaña y junta en un grupo los que probablemente son el mismo error. Escribe un informe en Markdown, JSON y SARIF y, por cada grupo, un directorio con una entrada y la orden que la vuelve a ejecutar. Un grupo es una conjetura, y [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) (en inglés) dice dónde falla. Todavía no está en ninguna release.
-- `splicefuzz tmin` hace más pequeña una entrada mientras muestre el mismo error, o mientras llegue a las mismas aristas. Todavía no está en ninguna release.
+- `splicefuzz triage` ejecuta otra vez los fallos y los cuelgues de una campaña y junta en un grupo los que probablemente son el mismo error. Escribe un informe en Markdown, JSON y SARIF y, por cada grupo, un directorio con una entrada y la orden que la vuelve a ejecutar. Un grupo es una conjetura, y [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) (en inglés) dice dónde falla.
+- `splicefuzz tmin` hace más pequeña una entrada mientras muestre el mismo error, o mientras llegue a las mismas aristas.
 - `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de los informes de los sanitizers y las reglas de los grupos son una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata cada informe como texto hostil.
 
@@ -347,7 +347,7 @@ En dos targets pequeños y con un solo procesador, el forkserver de splicefuzz a
 
 ### Versiones
 
-Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md); las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md); y el código que existe, en [`docs/architecture.md`](docs/architecture.md) (los tres en inglés). Todo lo que va más allá de la 0.6.0 es diseño y plan, y se describe a continuación.
+Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/README.md); las amenazas que tiene que resistir, en [`docs/threat-model.md`](docs/threat-model.md); y el código que existe, en [`docs/architecture.md`](docs/architecture.md) (los tres en inglés). Todo lo que va más allá de la 0.7.0 es diseño y plan, y se describe a continuación.
 
 | Versión | Qué añade |
 | --- | --- |
@@ -357,7 +357,7 @@ Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/READ
 | v0.4.0 | El forkserver y el modo persistente, con mensajes añadidos al protocolo y targets hostiles para ellos; un `main` para los harnesses de libFuzzer; hallazgos que confirma un proceso nuevo; y las primeras [mediciones](docs/performance.md) al lado de AFL++ |
 | v0.5.0 | Una cola por ciclos con entradas favoritas y dos planes de energía, splicing, diccionarios, y recorte y recorridos opcionales; `cmin`, que reduce un corpus; dos obstáculos más; y la [ablación](docs/ablation.md), que mide cada mecanismo frente a sí mismo apagado |
 | v0.6.0 | Comparaciones: un target compilado con `cc --cmp` dice qué compara, `fuzz --cmp` lo escribe en la entrada y `fuzz --auto-dictionary` aprende palabras de ahí; `showmap --cmp`; y ocho obstáculos más, dos de los cuales no resuelve nada de lo que hay aquí |
-| v0.7.0 | Triage: grupos de fallos, severidad y CWE, minimización que conserva el mismo error e informes en Markdown, JSON y SARIF |
+| v0.7.0 | Triage: `triage` junta los fallos de una campaña en grupos según una firma, con una clase y el CWE, y escribe informes en Markdown, JSON y SARIF; `tmin` hace más pequeña una entrada mientras muestre el mismo error; se leen los informes de UndefinedBehaviorSanitizer; y los grupos se midieron con errores conocidos, junto a CASR |
 | v0.8.0 | Encierro del target y del motor, límites de recursos y campañas que sobreviven a que las maten |
 | v0.9.0 | La evaluación frente a AFL++ y libFuzzer, con sus datos crudos, y la tabla de lo que detiene al fuzzer |
 | v1.0.0 | Un modo para CI con una acción de GitHub y una campaña sobre proyectos reales |
@@ -367,8 +367,8 @@ Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/READ
 Cada [versión publicada](https://github.com/santyxswc/splicefuzz/releases) trae un binario estático para Linux en x86-64. No hay que instalarlo ni necesita bibliotecas, pero `splicefuzz cc` necesita [clang](#requisitos). Con la [CLI de GitHub](https://cli.github.com) y la sesión iniciada:
 
 ```sh
-archive=splicefuzz-0.6.0-x86_64-unknown-linux-musl.tar.gz
-gh release download v0.6.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
+archive=splicefuzz-0.7.0-x86_64-unknown-linux-musl.tar.gz
+gh release download v0.7.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/splicefuzz \
   --signer-workflow santyxswc/splicefuzz/.github/workflows/build-release.yml
@@ -389,7 +389,7 @@ Los crates están en [crates.io](https://crates.io/crates/splicefuzz-cli) desde 
 
 ## Cómo está diseñado
 
-Este es el diseño de la 1.0. La 0.6.0 tiene todo lo que describe este párrafo menos el final: los fallos se confirman en un proceso nuevo, pero todavía no se agrupan ni se reducen. `splicefuzz cc` compila el target con el clang de serie y le enlaza un runtime pequeño en C, que numera las aristas del programa y las cuenta en memoria compartida. El motor elige una entrada del corpus, la muta y ejecuta el target con un forkserver o en un bucle persistente. Si la ejecución tocó una arista, o un rango de cuentas, que no se había visto, la entrada pasa al corpus. Si el target se compiló para decir qué compara, eso también se puede escribir en la entrada. Los fallos se confirman en un proceso nuevo, se agrupan por su firma y se reducen a una entrada pequeña que sigue provocando el mismo error.
+Este es el diseño de la 1.0. La 0.7.0 tiene todo lo que describe este párrafo: una campaña confirma sus fallos en un proceso nuevo, y `triage` y `tmin` los agrupan y los reducen después. `splicefuzz cc` compila el target con el clang de serie y le enlaza un runtime pequeño en C, que numera las aristas del programa y las cuenta en memoria compartida. El motor elige una entrada del corpus, la muta y ejecuta el target con un forkserver o en un bucle persistente. Si la ejecución tocó una arista, o un rango de cuentas, que no se había visto, la entrada pasa al corpus. Si el target se compiló para decir qué compara, eso también se puede escribir en la entrada. Los fallos se confirman en un proceso nuevo, se agrupan por su firma y se reducen a una entrada pequeña que sigue provocando el mismo error.
 
 - **El target se trata como hostil.** Lo que escribe se lee con límites y se escapa antes de mostrarlo. En la 1.0, el proceso que lo lee no tendrá permisos para lanzar el target, y el que lo lanza no leerá nada de él ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Hoy un solo proceso hace las dos cosas. Lo que ya existe es que el motor nunca juzga memoria que el target todavía pueda cambiar: juzga una copia.
 - **El motor no puede mirar el reloj.** Se construye sin la biblioteca estándar y recibe de fuera la hora y la semilla de azar. Por eso se puede repetir una campaña ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
