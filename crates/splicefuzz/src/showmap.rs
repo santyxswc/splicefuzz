@@ -33,6 +33,9 @@ mod json;
 
 pub use comparisons::{ComparisonsReport, comparisons};
 
+/// @brief Why the process that reads what the target writes keeps its rights here.
+const NOT_CONFINED: &str = "this command starts a symbolizer on files that the target names";
+
 /// @brief How long the symbolizer may take for all the modules together.
 const SYMBOLIZER_BUDGET: Duration = Duration::from_secs(60);
 
@@ -256,7 +259,7 @@ fn prepare(options: ShowmapOptions) -> Result<Prepared, Error> {
     let program = command.program.clone();
     let symbolizer = options.choose();
     let limits = options.run.limits.resolve(&program);
-    let confined = options.run.sandbox.resolve()?;
+    let confined = options.run.sandbox.resolve()?.open(NOT_CONFINED);
     // The symbolizer is a program of this process, and is there although it is hidden.
     let confined = confined.about(&command.args, None);
     let settings = Settings {

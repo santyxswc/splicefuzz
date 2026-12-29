@@ -18,7 +18,7 @@ use std::time::Duration;
 use splicefuzz_e2e::program;
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::shared::SharedRegion;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Running, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Limits, Running, Supervisor, Word};
 use splicefuzz_proto::layout::{MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, map_len, table_len};
 use splicefuzz_proto::{AddressTable, MapHeader, ProtoError, decode_greeting};
 
@@ -156,7 +156,10 @@ impl Target {
     pub fn start_with(&self, input: &[u8], regions: &[(&str, &SharedRegion)]) -> Started {
         let stdout = CappedCapture::new(1 << 16).unwrap();
         let stderr = CappedCapture::new(1 << 16).unwrap();
-        let mut env = self.env.clone();
+        let given = self.env.iter();
+        let mut env: Vec<(OsString, Word)> = given
+            .map(|(name, value)| (name.clone(), value.into()))
+            .collect();
         let mut inherit = Vec::new();
         for (variable, region) in regions {
             let descriptor = region.descriptor().unwrap();
@@ -165,7 +168,7 @@ impl Target {
         }
         let launch = Launch {
             program: self.program.clone(),
-            args: self.args.clone(),
+            args: self.args.iter().map(Into::into).collect(),
             env,
             stdin: Some(SealedInput::new(input).unwrap().reader().unwrap()),
             stdout: Some(stdout.writer().unwrap()),

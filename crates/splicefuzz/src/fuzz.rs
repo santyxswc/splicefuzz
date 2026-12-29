@@ -31,13 +31,15 @@ use splicefuzz_exec::{
 use splicefuzz_monitor::JsonLines;
 use splicefuzz_mutators::{HavocConfig, stages};
 use splicefuzz_os::probe::{self, CorePattern};
+use splicefuzz_os::reserved::Reserved;
 use splicefuzz_os::{file, random};
 use splicefuzz_store::{
     Campaign, Seed, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
+    reserve,
 };
 
 use crate::limits::LimitOptions;
-use crate::sandbox::{Confined, RESTART, SandboxOptions, SandboxReport};
+use crate::sandbox::{Confined, Needs, RESTART, SandboxOptions, SandboxReport, keep};
 use crate::{Error, target};
 
 mod parameters;
@@ -430,25 +432,15 @@ impl FuzzOptions {
         Ok(command)
     }
 
-    /// @brief Prepares an executor with a new process for each input. With
-    /// coverage, the target answers a greeting here.
+    /// @brief Gives the settings of an executor with a new process for each input.
     ///
-    /// @param command The target.
-    ///
-    /// @param limits How much it may use.
+    /// @param limits How much the target may use.
     ///
     /// @param confined Where it runs.
     ///
-    /// @return The executor.
-    ///
-    /// @retval `Err(_)` The errors of [`fuzz`] about the target.
-    fn fork_exec(
-        &self,
-        command: &TargetCommand,
-        limits: ResourceLimits,
-        confined: &Confined,
-    ) -> Result<ForkExec, Error> {
-        let settings = Settings {
+    /// @return The settings.
+    fn settings(&self, limits: ResourceLimits, confined: &Confined) -> Settings {
+        Settings {
             timeout: self.first_timeout(),
             capture_capacity: self.capture_capacity,
             env: self.env.clone(),
@@ -459,8 +451,43 @@ impl FuzzOptions {
             coverage: self.coverage,
             limits,
             sandbox: confined.sandbox.clone(),
-        };
-        Ok(ForkExec::new(command.clone(), settings)?)
+        }
+    }
+
+    /// @brief Creates the output directory, the process that starts the target, and the
+    /// limits of this one. Nothing of the target was read before.
+    ///
+    /// @param command The target.
+    ///
+    /// @param limits How much it may use.
+    ///
+    /// @param confined Where it runs. The output is hidden there.
+    ///
+    /// @return The output directory, if it was not there. It is removed again if nothing
+    /// is written in it.
+    ///
+    /// @retval `Err(_)` The output cannot be used, or the errors of [`Confined::enclose`].
+    fn enclose(
+        &self,
+        command: &TargetCommand,
+        limits: ResourceLimits,
+        confined: &mut Confined,
+    ) -> Result<Option<Reserved>, Error> {
+        let reserved = reserve(&self.output).map_err(Error::Output)?;
+        confined.hide(&self.output)?;
+        let mut plans = ForkExec::plans(command, &self.settings(limits, confined))?;
+        plans.extend(Launched::plans(
+            command,
+            &self.session(false, limits, confined),
+        )?);
+        confined.enclose(Needs {
+            program: &command.program,
+            plans,
+            reads: &[],
+            writes: Some(&self.output),
+            reserved: reserved.as_ref(),
+        })?;
+        Ok(reserved)
     }
 
     /// @brief Gives the settings of a target that stays alive. They are the same
@@ -666,11 +693,15 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let command = options.command()?;
     let limits = options.limits.resolve(&command.program);
     let mut confined = options.sandbox.resolve()?.about(&command.args, None);
-    let mut clean = options.fork_exec(&command, limits, &confined)?;
-    let config = known(config, &words, clean.guards());
-    let mut session = options.session(config.compares(), limits, &confined);
-    let executor = options.choose(&command, clean.guards(), session.clone())?;
     let Seeds { seeds, skipped } = options.load_seeds()?;
+    let pattern = probe::core_pattern().ok();
+    // After this, this process opens nothing outside of its output.
+    let reserved = options.enclose(&command, limits, &mut confined)?;
+    let settings = options.settings(limits, &confined);
+    let clean = ForkExec::new(command.clone(), settings.clone())?;
+    let config = known(config, &words, clean.guards());
+    let session = options.session(config.compares(), limits, &confined);
+    let executor = options.choose(&command, clean.guards(), session.clone())?;
     let seeds_used = seeds.len();
     let havoc = options.havoc();
     let parameters = parameters::describe(
@@ -683,10 +714,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         &confined.report,
     );
     let store = options.store(seeds, &parameters)?;
-    // It is there now, and no input was run yet.
-    confined.hide(&options.output)?;
-    clean.set_sandbox(confined.sandbox.clone());
-    session.sandbox.clone_from(&confined.sandbox);
+    keep(reserved.as_ref(), &options.output)?;
     let iterations = options.iterations_of(executor);
     let log = Log {
         lines: JsonLines::new(store.create_log().map_err(Error::Output)?),
@@ -694,7 +722,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         executor,
         iterations,
     };
-    announce(&mut watcher, executor, &confined.report);
+    announce(&mut watcher, executor, &confined.report, pattern.as_ref());
 
     let program = command.program.clone();
     let around = Around {
@@ -713,7 +741,7 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
     let guards = around.clean.guards().map_or(0, |known| known.guards);
     let timeout = options.first_timeout();
     let done = match executor {
-        ExecutorKind::ForkExec => around.run(options.fork_exec(&command, limits, &confined)?),
+        ExecutorKind::ForkExec => around.run(ForkExec::new(command, settings)?),
         ExecutorKind::Forkserver => around.run(Retrying::new(Forkserver::new(
             command, guards, timeout, session,
         ))),
@@ -762,16 +790,20 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
 /// @param executor The executor.
 ///
 /// @param sandbox Where the target runs.
-fn announce(watcher: &mut impl Watcher, executor: ExecutorKind, sandbox: &SandboxReport) {
+///
+/// @param pattern What the kernel does with a core dump, if it is known.
+fn announce(
+    watcher: &mut impl Watcher,
+    executor: ExecutorKind,
+    sandbox: &SandboxReport,
+    pattern: Option<&CorePattern>,
+) {
     watcher.chosen(executor);
     watcher.confined(sandbox);
     for warning in sandbox.warnings() {
         watcher.warned(&warning);
     }
-    if hands_over_cores(
-        probe::core_pattern().ok().as_ref(),
-        probe::core_limit_is_zero(),
-    ) {
+    if hands_over_cores(pattern, probe::core_limit_is_zero()) {
         watcher.warned(CORES);
     }
 }

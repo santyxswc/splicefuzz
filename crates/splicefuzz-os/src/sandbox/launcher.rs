@@ -19,8 +19,9 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
-use std::path::Path;
+use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd, RawFd};
+use std::os::unix::fs::FileExt as _;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use rustix::event::{PollFd, PollFlags, Timespec};
@@ -29,8 +30,10 @@ use rustix::process::{DumpableBehavior, Pid, PidfdFlags, Resource, Rlimit, Signa
 use rustix::thread::{CapabilitySet, CapabilitySets, UnshareFlags};
 
 use super::link::{Ending, Link, Message, SWEEP};
-use super::order::Order;
-use super::{Confinement, ENTRY, Layer, Layers, Trouble, failed, landlock, mounts, trial};
+use super::order::{FIRST_INHERITED, Order};
+use super::template::NONE;
+use super::{Confinement, ENTRY, Hiding, Layer, Layers, Trouble, failed, landlock, mounts, trial};
+use crate::auxiliary;
 use crate::spawn::{self, Launch};
 
 /// @brief Exit code after an error that the fuzzer was told about, or that has nobody
@@ -42,20 +45,27 @@ const USAGE: i32 = 2;
 
 /// @brief Most bytes of an order. The kernel takes less than this for the arguments
 /// and the environment of a program.
-const LONGEST_ORDER: u64 = 64 << 20;
+const LONGEST_ORDER: usize = 64 << 20;
+
+/// @brief Most arguments that are looked at. Both entries take fewer.
+const MOST_ARGUMENTS: usize = 64;
+
+/// @brief The variable that says where a target finds a directory for temporary files.
+pub(super) const TMPDIR: &str = "TMPDIR";
 
 /// @brief The number that the kernel uses for the first process of a PID namespace.
 const FIRST: Pid = Pid::INIT;
 
-/// @brief Is the launcher, if this program was started as one.
+/// @brief Is the launcher or the auxiliary process, if this program was started as one.
 ///
 /// A program that names itself as the launcher of a [`Sandbox`](super::Sandbox) calls
 /// this before anything else in its `main`, while it has one thread.
 ///
 /// @param args The arguments of this program, with its name.
 ///
-/// @return Nothing, if they are not for the launcher. If they are, it never returns:
-/// the process ends as the target does.
+/// @return Nothing, if they are for neither. If they are, it never returns: a launcher
+/// ends as the target does, and an [`Auxiliary`](crate::auxiliary::Auxiliary) process
+/// when the fuzzer does.
 ///
 /// @note The entry is not a part of any interface. It trusts neither its arguments
 /// nor what it reads, and gives nothing that whoever calls it does not have.
@@ -68,26 +78,67 @@ const FIRST: Pid = Pid::INIT;
 /// ```
 pub fn enter(args: impl IntoIterator<Item = OsString>) {
     let mut args = args.into_iter().skip(1);
-    if args.next().is_none_or(|first| first != ENTRY) {
+    let first = args.next();
+    let first = first.as_deref().and_then(OsStr::to_str);
+    let Some(entry) = first.filter(|first| [ENTRY, auxiliary::ENTRY].contains(first)) else {
         return;
-    }
-    let args: Vec<OsString> = args.take(4).collect();
+    };
+    let args: Vec<OsString> = args.take(MOST_ARGUMENTS).collect();
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    let refused = match args[..] {
-        [link] => descriptor(link).map(|link| trial::run(&Link::from_descriptor(link))),
-        [order, link] if order != link => descriptor(order)
-            .zip(descriptor(link))
-            .map(|(order, link)| run(order, Link::from_descriptor(link))),
-        _ => None,
+    let refused = if entry == auxiliary::ENTRY {
+        auxiliary::run(&args)
+    } else {
+        be_launcher(&args)
     };
     let code = refused.unwrap_or_else(|| {
         let _ = writeln!(
             io::stderr(),
-            "error: `{ENTRY}` is only for splicefuzz, which starts a target with it"
+            "error: `{entry}` is only for splicefuzz, which starts a target with it"
         );
         USAGE
     });
     process::exit(code);
+}
+
+/// @brief Is the launcher.
+///
+/// @param args The arguments after the first one: the connection for a trial. For a
+/// target they are the order, the connection, the temporary directory of the host or
+/// [`NONE`], and the descriptors that the target inherits.
+///
+/// @return The exit code. `None` if these are not the arguments of the fuzzer.
+fn be_launcher(args: &[&OsStr]) -> Option<i32> {
+    if let [link] = args {
+        return descriptor(link).map(|link| trial::run(&Link::from_descriptor(link)));
+    }
+    let [order, link, scratch, inherit @ ..] = args else {
+        return None;
+    };
+    let mut descriptors = descriptors([order, link].into_iter().chain(inherit))?.into_iter();
+    let order = descriptors.next()?;
+    let link = Link::from_descriptor(descriptors.next()?);
+    let scratch = (*scratch != NONE).then(|| PathBuf::from(scratch));
+    Some(run(order, link, scratch, descriptors.collect()))
+}
+
+/// @brief Takes descriptors that this process inherited.
+///
+/// @param numbers Their numbers, as text.
+///
+/// @return Them. `None` if one is not there, is a standard one, or comes twice, because
+/// it would be closed twice.
+pub(crate) fn descriptors<'text>(
+    numbers: impl IntoIterator<Item = &'text &'text OsStr>,
+) -> Option<Vec<OwnedFd>> {
+    let mut taken: Vec<OwnedFd> = Vec::new();
+    for number in numbers {
+        let number = number.to_str()?.parse().ok()?;
+        if taken.iter().any(|other| other.as_raw_fd() == number) {
+            return None;
+        }
+        taken.push(adopt(number)?);
+    }
+    Some(taken)
 }
 
 /// @brief Takes a descriptor that this process inherited.
@@ -128,9 +179,20 @@ fn adopt(number: RawFd) -> Option<OwnedFd> {
 ///
 /// @param link The connection to the fuzzer.
 ///
+/// @param scratch The temporary directory of the host for the target, if it gets one.
+///
+/// @param inherit The descriptors for the target.
+///
 /// @return The exit code, if the target did not end by a signal.
-fn run(order: OwnedFd, link: Link) -> i32 {
-    match start(order, &link) {
+fn run(order: OwnedFd, link: Link, scratch: Option<PathBuf>, inherit: Vec<OwnedFd>) -> i32 {
+    let (order, link, inherit) = match prepare(order, link, scratch, inherit) {
+        Ok(prepared) => prepared,
+        Err((link, trouble)) => {
+            let _ = link.send(Message::Failed(trouble));
+            return FAILED;
+        }
+    };
+    match start(&order, inherit, &link) {
         Ok(Ending::Code(code)) => i32::from(code),
         Ok(Ending::Signal(number)) => {
             // Nobody waits for the connection after this.
@@ -166,39 +228,142 @@ impl From<Trouble> for Stop {
     }
 }
 
+/// @brief Reads the order, and gives each descriptor the number that the target is told.
+///
+/// @param order Where the order is. It closes it.
+///
+/// @param link The connection to the fuzzer.
+///
+/// @param scratch The temporary directory of the host for the target.
+///
+/// @param inherit The descriptors for the target.
+///
+/// @return The order with the directory in it, the connection, and the descriptors.
+///
+/// @retval `Err(_)` The order is none, or what came with it does not fit it. The
+/// connection is there to say so.
+fn prepare(
+    order: OwnedFd,
+    link: Link,
+    scratch: Option<PathBuf>,
+    inherit: Vec<OwnedFd>,
+) -> Result<(Order, Link, Vec<OwnedFd>), (Link, Trouble)> {
+    let trouble = |error: io::Error| failed(Confinement::Order)(error);
+    let order = match read_order(&File::from(order)) {
+        Ok(order) => order,
+        Err(error) => return Err((link, trouble(error))),
+    };
+    let needs_scratch = order.sandbox.hiding() == Some(Hiding::Landlock);
+    if inherit.len() != order.inherit
+        || scratch.is_some() != needs_scratch
+        || scratch.as_deref().is_some_and(Path::is_relative)
+    {
+        return Err((link, trouble(Errno::INVAL.into())));
+    }
+    let order = with_scratch(order, scratch);
+    match renumber(&inherit, link.socket()) {
+        Ok((high, moved)) => {
+            // The numbers are free from here on.
+            drop((inherit, link));
+            let link = Link::from_descriptor(high);
+            match settle(moved) {
+                Ok(inherit) => Ok((order, link, inherit)),
+                Err(error) => Err((link, trouble(error))),
+            }
+        }
+        Err(error) => Err((link, trouble(error))),
+    }
+}
+
+/// @brief Reads an order.
+///
+/// @param file Where it is. The next launcher can share the position in it, which is not
+/// changed.
+///
+/// @return The order.
+///
+/// @retval `Err(_)` It cannot be read, or is none.
+fn read_order(file: &File) -> io::Result<Order> {
+    let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    if len > LONGEST_ORDER {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let mut bytes = vec![0; len];
+    file.read_exact_at(&mut bytes, 0)?;
+    Order::decode(&bytes).ok_or_else(|| Errno::INVAL.into())
+}
+
+/// @brief Tells the target about its temporary directory.
+///
+/// @param order The order.
+///
+/// @param scratch The directory, if it gets one of the host.
+///
+/// @return The order with it. A variable `TMPDIR` of the user stays.
+fn with_scratch(mut order: Order, scratch: Option<PathBuf>) -> Order {
+    if let Some(directory) = &scratch
+        && order.env.iter().all(|(name, _)| name != TMPDIR)
+    {
+        order.env.push((TMPDIR.into(), directory.into()));
+    }
+    order.scratch = scratch;
+    order
+}
+
+/// @brief Copies descriptors to numbers above the ones that the target is told.
+///
+/// @param inherit The ones for the target.
+///
+/// @param link The one of the connection.
+///
+/// @return The copy of the connection, and the ones for the target.
+///
+/// @retval `Err(_)` There are none left.
+fn renumber(inherit: &[OwnedFd], link: impl AsFd) -> io::Result<(OwnedFd, Vec<OwnedFd>)> {
+    let count = i32::try_from(inherit.len()).map_err(io::Error::other)?;
+    let above = FIRST_INHERITED.saturating_add(count);
+    let copy = |descriptor: BorrowedFd<'_>| rustix::io::fcntl_dupfd_cloexec(descriptor, above);
+    let link = copy(link.as_fd())?;
+    let moved: Result<_, Errno> = inherit.iter().map(|own| copy(own.as_fd())).collect();
+    Ok((link, moved?))
+}
+
+/// @brief Gives descriptors the numbers that the target is told.
+///
+/// @param moved The descriptors, above these numbers.
+///
+/// @return The same ones, from [`FIRST_INHERITED`] on.
+///
+/// @retval `Err(_)` Something else has one of the numbers.
+fn settle(moved: Vec<OwnedFd>) -> io::Result<Vec<OwnedFd>> {
+    let mut settled = Vec::new();
+    for (number, descriptor) in (FIRST_INHERITED..).zip(moved) {
+        // It takes the first number that is free, from this one on.
+        let own = rustix::io::fcntl_dupfd_cloexec(&descriptor, number)?;
+        if own.as_raw_fd() != number {
+            return Err(Errno::BUSY.into());
+        }
+        settled.push(own);
+    }
+    Ok(settled)
+}
+
 /// @brief Does what process A does.
 ///
-/// @param order Where the order is.
+/// @param order What to do.
+///
+/// @param inherit The descriptors for the target.
 ///
 /// @param link The connection to the fuzzer.
 ///
 /// @return How the target ended, after the fuzzer was told.
 ///
 /// @retval `Err(_)` It was not started, or its end is not known.
-fn start(order: OwnedFd, link: &Link) -> Result<Ending, Stop> {
-    // The fuzzer started this process, which asked to end with it before it executed
-    // this program. Until the request is repeated, the parent cannot change unseen.
+fn start(order: &Order, inherit: Vec<OwnedFd>, link: &Link) -> Result<Ending, Stop> {
+    // The fuzzer, or its auxiliary process, started this one, which asked to end with it
+    // before it executed this program. Until the request is repeated, the parent cannot
+    // change unseen.
     let parent = rustix::process::getppid();
-    let mut bytes = Vec::new();
-    File::from(order)
-        .take(LONGEST_ORDER)
-        .read_to_end(&mut bytes)
-        .map_err(failed(Confinement::Order))?;
-    let order = Order::decode(&bytes).ok_or(Errno::INVAL);
-    let order = order.map_err(failed(Confinement::Order))?;
-    let mut inherit = Vec::new();
-    for number in &order.inherit {
-        let number = i32::try_from(*number).ok();
-        // Taken twice, it would be closed twice.
-        let fresh = number.filter(|number| {
-            *number != link.socket().as_raw_fd()
-                && inherit
-                    .iter()
-                    .all(|taken: &OwnedFd| taken.as_raw_fd() != *number)
-        });
-        let taken = fresh.and_then(adopt).ok_or(Errno::BADF);
-        inherit.push(taken.map_err(failed(Confinement::Order))?);
-    }
     alone()?;
 
     let layers = order.sandbox.layers;
@@ -207,15 +372,15 @@ fn start(order: OwnedFd, link: &Link) -> Result<Ending, Stop> {
     end_with(parent)?;
     let program = if layers.has(Layer::Mount) {
         mounts::separate()?;
-        mounts::arrange(&order)?
+        mounts::arrange(order)?
     } else if layers.has(Layer::Landlock) {
-        mounts::stay(&order)?
+        mounts::stay(order)?
     } else {
         order.program.clone()
     };
     let target = Target {
         program: &program,
-        order: &order,
+        order,
         inherit,
     };
     if layers.has(Layer::Pid) {
@@ -772,8 +937,12 @@ impl Target<'_> {
         };
         let launch = Launch {
             program: order.program.clone(),
-            args: order.args.clone(),
-            env: order.env.clone(),
+            args: order.args.iter().map(Into::into).collect(),
+            env: order
+                .env
+                .iter()
+                .map(|(name, value)| (name.clone(), value.into()))
+                .collect(),
             stdin: None,
             stdout: None,
             stderr,
@@ -876,6 +1045,7 @@ mod tests {
     fn only_an_open_descriptor_is_taken() {
         for number in ["", "x", "-1", "0", "2", "99999", "4294967296"] {
             assert!(descriptor(number.as_ref()).is_none(), "{number}");
+            assert!(descriptors([&number.as_ref()]).is_none(), "{number}");
         }
         let file = OwnedFd::from(File::open("/dev/null").unwrap());
         let number = std::os::fd::IntoRawFd::into_raw_fd(file);

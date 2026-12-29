@@ -165,6 +165,34 @@ pub fn parse(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+/// @brief Lists the processes that have a parent.
+///
+/// @param parent The parent.
+///
+/// @return Their PIDs.
+pub fn children(parent: u32) -> Vec<u32> {
+    let text = std::fs::read_to_string(format!("/proc/{parent}/task/{parent}/children"));
+    let text = text.unwrap_or_default();
+    text.split_whitespace()
+        .map(|pid| pid.parse().unwrap())
+        .collect()
+}
+
+/// @brief Finds the process that starts the targets of a fuzzer.
+///
+/// @param fuzzer The fuzzer.
+///
+/// @return Its auxiliary process, or the fuzzer itself if it has none.
+pub fn starter(fuzzer: u32) -> u32 {
+    let is_auxiliary = |pid: &u32| {
+        let arguments = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let mut arguments = arguments.split(|byte| *byte == 0);
+        arguments.nth(1) == Some(b"__splicefuzz-auxiliary")
+    };
+    let found = children(fuzzer).into_iter().find(is_auxiliary);
+    found.unwrap_or(fuzzer)
+}
+
 /// @brief Checks what a report says about the sandbox and takes it out, because it
 /// depends on the machine.
 ///
@@ -173,7 +201,7 @@ pub fn parse(text: &str) -> Value {
 /// @return Whether every layer is in place.
 pub fn take_sandbox(report: &mut Value) -> bool {
     let sandbox = report["sandbox"].take();
-    assert_eq!(sandbox.as_object().unwrap().len(), 8, "{sandbox}");
+    assert_eq!(sandbox.as_object().unwrap().len(), 9, "{sandbox}");
     assert_eq!(sandbox["mode"], "auto");
     let layers = sandbox["layers"].as_array().unwrap();
     let names: Vec<&Value> = layers.iter().map(|layer| &layer["name"]).collect();
@@ -206,6 +234,23 @@ pub fn take_sandbox(report: &mut Value) -> bool {
         json!({"abi": landlock.version(), "denied": denied, "not_denied": open})
     });
     assert_eq!(sandbox["landlock"], json!(expected));
+    // The engine is denied the same, if its command confines it.
+    let engine = &sandbox["engine"];
+    assert_eq!(engine.as_object().unwrap().len(), 5, "{engine}");
+    if engine["state"] == "in_place" {
+        assert!(landlock && engine["reason"].is_null(), "{engine}");
+        assert_eq!(engine["landlock"], sandbox["landlock"]);
+    } else {
+        let reason = engine["reason"].as_str().unwrap();
+        let chosen = reason.starts_with("this command starts a symbolizer");
+        assert_eq!(engine["state"], "missing");
+        assert!(!landlock || chosen, "{engine}");
+        assert!(engine["landlock"].is_null(), "{engine}");
+        assert_eq!(
+            (&engine["readable"], &engine["writable"]),
+            (&json!([]), &json!([]))
+        );
+    }
     let hidden_by = match (mounts, landlock) {
         (true, _) => json!("mounts"),
         (false, true) => json!("landlock"),

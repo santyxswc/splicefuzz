@@ -106,7 +106,7 @@ pub use fuzz::{
 pub use limits::LimitOptions;
 pub use lineage::{LineageReport, lineage, save_new};
 pub use repro::{ReproOptions, ReproReport, repro};
-pub use sandbox::{LayerState, SandboxMode, SandboxOptions, SandboxReport};
+pub use sandbox::{EngineReport, LayerState, SandboxMode, SandboxOptions, SandboxReport};
 pub use showmap::{ComparisonsReport, ShowmapOptions, ShowmapReport, comparisons, showmap};
 
 pub use tmin::{Keep, Kept, TminOptions, TminReport, tmin};

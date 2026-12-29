@@ -61,3 +61,5 @@ What was rejected:
 
 * Linux kernel documentation, "Landlock: unprivileged access control": <https://docs.kernel.org/userspace-api/landlock.html>
 * `include/uapi/linux/landlock.h` in the Linux sources, and `landlock(7)` in the manual pages, which has the version of Linux of each ABI.
+
+**Second note after 0.7.0 (2026-12-28).** The engine confines itself with the same module ([ADR 0017](0017-confined-engine-and-auxiliary-process.md)). The temporary directory of a target without mounts is created and removed by the auxiliary process, so a fuzzer that is killed does not leave it any more.

@@ -69,8 +69,8 @@ splicefuzz doctor [--format text|json]
 | 0 | The command finished. For `repro`, `showmap`, `fuzz` and `cmin`, the target ended by itself in every run, with any exit code, and that is not a finding. It does not mean that the target has no bugs. For `lineage`, the rebuilt bytes are the stored ones. For `triage`, no input made the target fail again. For `tmin`, the result was written |
 | 1 | `repro`, `showmap`, `fuzz` or `cmin` has a finding: the target crashed or did not end in time. For `fuzz`, also if a new process did not do it again. For `cmin`, with at least one file, and the reduced corpus is complete. For `triage`, there is at least one group |
 | 2 | The arguments, the input, the seeds, the output directory or a path of `--sandbox-hide`, `--sandbox-show` or `--sandbox-write` were refused. For `tmin`, also an input that does not do the same each time, or with nothing to keep |
-| 3 | The target is missing or cannot be executed. Also that it needs something that [the sandbox](#sandbox) hides, or that `--sandbox require` finds a layer missing. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
-| 4 | The system failed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
+| 3 | The target is missing or cannot be executed. Also that it needs something that [the sandbox](#sandbox) hides, or that `--sandbox require` finds a layer missing or splicefuzz cannot confine itself. For `showmap`, `cmin` and `tmin --keep edges`, and for `fuzz` without `--blind`, also that it was not compiled with `splicefuzz cc`, that it has more edges than `--max-edges`, or that its coverage cannot be read for another reason. For `showmap --cmp`, also that it was compiled without `--cmp`. For `fuzz`, also that it cannot do what [`--executor`](#how-an-input-is-run) needs |
+| 4 | The system failed, a process of splicefuzz was killed, or the output or a file of the campaign could not be written. For `fuzz`, also that a target that worked cannot be started again. For `repro`, also that the verdict cannot be trusted: the target completed and left a sanitizer report. For `triage`, also that this happened and there is no group. For `lineage`, also that the output directory contradicts itself |
 | 5 | For `repro` and `showmap`: the target went over [a limit](#limits) of splicefuzz. It did not fail, and it did not end by itself. The other commands count or list such an input, and it does not change their code |
 
 A campaign that is interrupted with Ctrl-C ends with 0 or 1, like one whose budget is spent. If its log could not be written, it ends with 4, also if there are findings.
@@ -147,23 +147,45 @@ Most containers deny them. Landlock then does what it can of the work of the oth
 
 - **What is hidden cannot be read, listed or executed**, and neither can the `/tmp`, `/var/tmp` and `/dev/shm` of the machine. The target can find out that something is there, with its size and its dates, if it knows the name.
 - Landlock can only allow. So everything next to what is hidden is allowed one by one, when the target starts. **A file that appears there later cannot be read**, and the directories above what is hidden cannot be listed: `ls /` fails. If one of them has more than 4096 entries, the target does not start, and the error names it. Choose another output directory then, or `--sandbox off`.
-- **It gets one temporary directory of its own**, and `TMPDIR` names it. It is in the one of the system, with a random name and for your user only, and it is removed when the target has ended. **Nothing limits its size.** A program that writes in `/tmp` by its name gets an error, and so do `shm_open` and `sem_open`: give it `--sandbox-write PATH`, or `--sandbox off`. If splicefuzz is killed, the directory stays, with a name that starts with `splicefuzz-target-`.
+- **It gets one temporary directory of its own**, and `TMPDIR` names it. It is in the one of the system, with a random name and for your user only, and it is removed when the target has ended. **Nothing limits its size.** A program that writes in `/tmp` by its name gets an error, and so do `shm_open` and `sem_open`: give it `--sandbox-write PATH`, or `--sandbox off`. Its name starts with `splicefuzz-target-`. If splicefuzz is killed, it is removed all the same. If its [auxiliary process](#the-fuzzer-confines-itself) is killed too, it stays.
 - The network, the signals and the sockets are denied as far as the table above says.
 - Nothing hides the other processes, and nothing limits how many the target has. What it leaves is looked for and ended, as in v0.7.0.
+
+### The fuzzer confines itself
+
+A target chooses every byte that splicefuzz reads from it. If one of them ever found an error in splicefuzz, whoever chose it could do what you can. So where the layer `landlock` works, splicefuzz also gives up its own rights, before the target runs for the first time:
+
+- **It writes only in its output and reads only its output and what is in this table.** What else it needs, it reads before.
+- **It executes nothing.** Another process of splicefuzz, the *auxiliary process*, starts the target. It can start that one and nothing else, and reads nothing that a target writes.
+- It has no network, and reaches no other process with a signal, as far as [the kernel can deny it](#what-landlock-denies). It cannot trace one either.
+
+| Command | Writes in | Reads |
+| --- | --- | --- |
+| `fuzz`, `cmin` | the output directory | the output directory. The seeds, the corpus and the dictionaries were read before |
+| `triage` | the directory of `--report`, if there is one | that one, and the directory of the campaign |
+| `tmin` | the file of `-o`, which it opened before | nothing |
+| `repro` | nothing | nothing |
+| `showmap` | *not confined* | It starts a symbolizer on files that the target names, and that cannot be fixed before |
+
+`--sandbox off` turns it off too. `--sandbox require` refuses to run if it does not work, except in `showmap`. With `auto` the output says why it is missing. If the auxiliary process is killed, the command ends with the code 4, and there is no verdict about the input that was running. What a campaign wrote until then can be used.
+
+In a list of processes the auxiliary process is `/proc/self/exe __splicefuzz-auxiliary`. It ends with splicefuzz, also if that is killed, and it removes the temporary directory of the target then. The file of `tmin -o` is there while the command runs, empty and without permissions, and goes away if there is no result.
 
 ### What the output says
 
 A line `sandbox` in the text of every command, and in `fuzz` also one on the standard error before the campaign starts:
 
 ```text
-sandbox    user, pid, network, mount, proc, process_limit, ipc, landlock; no process outlives it; denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by mounts
+sandbox    user, pid, network, mount, proc, process_limit, ipc, landlock; no process outlives it; denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by mounts; the engine writes only /work/target/campaign, reads only /work/target/campaign, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 ```
 
 Where the system denies the namespaces, as in the default container of Docker, Landlock is what is left, and the line says why:
 
 ```text
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/campaign, reads only /work/target/campaign, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 ```
+
+The last part is about [the fuzzer itself](#the-fuzzer-confines-itself).
 
 The JSON of every command except `triage` has it in the object `sandbox`. The state of a layer is `in_place`, `missing`, with a reason, or `off`. This one is of the container of `./dev.sh userns`, where the home is `/tmp`. **The examples of JSON in the rest of this document leave this object out.**
 
@@ -236,11 +258,30 @@ The JSON of every command except `triage` has it in the object `sandbox`. The st
   ],
   "writable": [],
   "tmp_size": 67108864,
-  "process_limit": 256
+  "process_limit": 256,
+  "engine": {
+    "state": "in_place",
+    "reason": null,
+    "landlock": {
+      "abi": 11,
+      "denied": [
+        "writes",
+        "tcp",
+        "device_ioctl",
+        "abstract_sockets",
+        "signals",
+        "unix_sockets",
+        "udp"
+      ],
+      "not_denied": []
+    },
+    "readable": [],
+    "writable": []
+  }
 }
 ```
 
-`landlock` is `null` if the layer is not in place. Its `not_denied` has the names that a newer kernel would deny and this one left open. `hidden_by` is `mounts`, `landlock` or `null`, and `writable` has the paths of `--sandbox-write`. `tmp_size` is `null` without the layer `mount`.
+`landlock` is `null` if the layer is not in place. Its `not_denied` has the names that a newer kernel would deny and this one left open. `hidden_by` is `mounts`, `landlock` or `null`, and `writable` has the paths of `--sandbox-write`. `tmp_size` is `null` without the layer `mount`. `engine` is about [the fuzzer itself](#the-fuzzer-confines-itself), and this one is of `repro`, which reads and writes no file after its start. Its `state` is one of the three of a layer, `readable` and `writable` are the directories and files that it could still open, and `landlock` has the same form as the other one, or is `null`.
 
 `splicefuzz/parameters`, in the output directory of a campaign, has it too, and `triage` puts the options of the sandbox in the command of each package.
 
@@ -262,7 +303,7 @@ If a step fails that worked at the start, the run stops with an error. The targe
 
 ### What it costs
 
-Each start of the target needs some milliseconds more, and `elapsed` in the output of `repro` has them. A campaign with `--executor forkexec` pays it for every input, and the other two only when the target starts again. Where namespaces are denied, it also grows with the number of files next to the output directory and next to everything else that is hidden. [`docs/performance.md`](performance.md#what-the-sandbox-costs) has the numbers.
+Each start of the target needs some milliseconds more, and `elapsed` in the output of `repro` has them. The process that starts the target takes [a few milliseconds more](performance.md#what-the-confinement-of-the-engine-costs), once for each command. A campaign with `--executor forkexec` pays it for every input, and the other two only when the target starts again. Where namespaces are denied, it also grows with the number of files next to the output directory and next to everything else that is hidden. [`docs/performance.md`](performance.md#what-the-sandbox-costs) has the numbers.
 
 `--sandbox-restart` is about what a target leaves in its temporary directories. The processes of an input are ended before the next one in any case, but a file in `/tmp` stays for the inputs after it, until there is no room.
 
@@ -340,7 +381,7 @@ elapsed    1.7 ms
 input      target/w (1 byte)
 target     /work/target/resources
 limits     2MiB for a file, 2GiB of address space
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -357,7 +398,7 @@ elapsed    21.4 ms
 input      target/m (1 byte)
 target     /work/target/resources-asan
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     AddressSanitizer: allocation-size-too-big
 stack
   #0   malloc /work/target/resources-asan+0xde518
@@ -655,7 +696,7 @@ The program is [`testing/programs/planted-overflow.c`](../testing/programs/plant
 The standard error:
 
 ```text
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/campaign, reads only /work/target/campaign, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 started    --seed 7, 1 seed in the queue, forkexec executor
 progress   1000 executions in 4.5 s (219 per second), 4 findings saved, 176 more not saved
 progress   2000 executions in 9.2 s (216 per second), 4 findings saved, 364 more not saved
@@ -672,7 +713,7 @@ findings   4 findings saved, 364 more not saved
   SIGABRT (signal 6): 4 saved, 0 repeated, 364 over the limit
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/campaign, reads only /work/target/campaign, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 repeat     --seed 7 --budget 2000x --deterministic --executor forkexec
 seeds      1 used, 1 skipped
 target     /work/target/planted-overflow
@@ -864,7 +905,7 @@ reached    8 positions with 35 buckets, the same as the whole corpus
 findings   0 files: 0 crashed and 0 timed out
 ran        54 executions
 target     /work/target/echo-records
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/reduced, reads only /work/target/reduced, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 output     target/reduced
 ```
 
@@ -981,7 +1022,7 @@ It runs a target once on an input, and lists the edges that the input reached, o
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine is not confined: this command starts a symbolizer on files that the target names
 reached    2 of 8 edges
 position  count  place
        1      1  /work/target/roadblock/magic-bytes+0x1250 main /work/targets/roadblocks/magic-bytes.c:44
@@ -1070,7 +1111,7 @@ The same run with `--format json`, with only the last position:
 verdict    completed with exit code 0
 input      target/roadblock/word (4 bytes)
 target     /work/target/roadblock/magic-bytes
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine is not confined: this command starts a symbolizer on files that the target names
 compared   4 at 4 places, and 0 again
 dropped    0
 kind        size  operands, place
@@ -1223,7 +1264,7 @@ elapsed    22.2 ms
 input      LICENSE (11358 bytes)
 target     /work/target/heap-overflow
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     AddressSanitizer: heap-buffer-overflow
 access     write of 1 byte at 0x7b3b421e0020
 stack
@@ -1408,7 +1449,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/triage, reads only /work/target/persistent, /work/target/triage, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     target/triage
 ```
 
@@ -1422,7 +1463,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/guided
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads only /work/target/guided, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 ```
 
 Without `llvm-symbolizer` in `PATH`, or with `--no-symbolize`, a frame is a module and an offset. There is a warning, because another build has other offsets and with them other signatures:
@@ -1436,7 +1477,7 @@ names      none: symbolization was turned off
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads only /work/target/persistent, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 ```
 
 The text shows at most 50 groups, and 10 inputs of each kind that has no group. The other forms have them all.
@@ -1506,7 +1547,7 @@ ran        3 executions of the input and 16 smaller or simpler ones: 6 did the s
 stopped    at a fixed point
 input      target/persistent/crashes/id:000001,sig:06
 target     /work/target/echo-records
-sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/small, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 output     target/small
 ```
 
@@ -1615,6 +1656,8 @@ missing  namespace_user_ipc: cannot create the namespaces: Operation not permitt
          A target does not find the System V objects and message queues of the host. It is used if it is there, unless `--sandbox off` is given.
 ok       landlock: works, ABI 11: denies writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
          A target writes only in its temporary directories and in what `--sandbox-write` names, and where nothing can be mounted it hides files too. It is used if it is there, unless `--sandbox off` is given.
+ok       engine_confinement: possible
+         The fuzzer writes only in its output, reads only its inputs and its output, and executes nothing, while another process starts the target. `showmap` does without it, and so does every command with `--sandbox off`.
 missing  memory_cgroup: not delegated to this process
          It would limit the memory of a target. This version only reports it, and does not use it.
 ok       clang: Debian clang version 23.1.9 (++20261222104032+e3402e4cd501-1~exp1~20261222104045.109) in /usr/lib/llvm-23/bin/clang

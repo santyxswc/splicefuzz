@@ -10,12 +10,14 @@
 //! @brief Reads an output directory, and rebuilds the inputs in it.
 
 use std::fs::File;
+use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use splicefuzz_core::lineage::{self, EntryId, Lineage};
 use splicefuzz_core::mutation::{MutationOp, apply_all};
-use splicefuzz_os::directory::{Directory, DirectoryError};
+use splicefuzz_os::directory::{Directory, DirectoryError, Operation};
+use splicefuzz_os::reserved::Reserved;
 
 use crate::error::StoreError;
 use crate::layout::{FORMAT, FORMAT_START, MAX_EARLIER, SavedInput, StoredFile, own_name};
@@ -499,19 +501,70 @@ fn missing_parent(error: StoreError, input: SavedInput, parent: EntryId) -> Stor
 ///
 /// @retval `Err(StoreError::Directory { .. })` It cannot be used.
 pub(crate) fn create_empty(path: &Path) -> Result<Directory, StoreError> {
-    let directory = match Directory::create(path, PRIVATE) {
-        Err(DirectoryError::Exists) => Directory::open(path),
+    // A confined process can open one that is there, and not the directory that it is in,
+    // which is the first step to create one.
+    let directory = match Directory::open(path) {
+        Err(error) if is_missing(&error) => match Directory::create(path, PRIVATE) {
+            Err(DirectoryError::Exists) => Directory::open(path),
+            result => result,
+        },
         result => result,
     };
     directory
         .and_then(|directory| directory.names(0).map(|_| directory))
-        .map_err(|error| match error {
-            DirectoryError::TooManyNames { .. } => StoreError::NotEmpty {
-                path: path.to_owned(),
-            },
-            source => StoreError::Directory {
-                path: path.to_owned(),
+        .map_err(about(path))
+}
+
+/// @brief Tells whether there is nothing with the name of a directory.
+///
+/// @param error Why it was not opened.
+///
+/// @return Whether that is the reason.
+fn is_missing(error: &DirectoryError) -> bool {
+    matches!(error, DirectoryError::System { source, .. }
+        if source.kind() == io::ErrorKind::NotFound)
+}
+
+/// @brief Names the directory in an error.
+///
+/// @param path The directory.
+///
+/// @return A function that describes the failure.
+fn about(path: &Path) -> impl FnOnce(DirectoryError) -> StoreError {
+    move |error| match error {
+        DirectoryError::TooManyNames { .. } => StoreError::NotEmpty {
+            path: path.to_owned(),
+        },
+        source => StoreError::Directory {
+            path: path.to_owned(),
+            source,
+        },
+    }
+}
+
+/// @brief Creates an output directory before there is anything to write in it, so that a
+/// process can confine itself to it.
+///
+/// [`Campaign::create`](crate::Campaign::create),
+/// [`CorpusDirectory::create`](crate::CorpusDirectory::create) and
+/// [`ReportDirectory::create`](crate::ReportDirectory::create) take it as it is.
+///
+/// @param path The directory.
+///
+/// @return What removes it again, unless [`Reserved::keep`] is called or something is in
+/// it. `None` if it was there, and empty.
+///
+/// @retval `Err(StoreError::NotEmpty { .. })` It was there, with something in it.
+///
+/// @retval `Err(StoreError::Directory { .. })` It cannot be used.
+pub fn reserve(path: &Path) -> Result<Option<Reserved>, StoreError> {
+    match Directory::open(path).and_then(|directory| directory.names(0)) {
+        Err(error) if is_missing(&error) => Reserved::directory(path, PRIVATE)
+            .map_err(|source| DirectoryError::System {
+                operation: Operation::CreateDirectory,
                 source,
-            },
-        })
+            })
+            .map_err(about(path)),
+        found => found.map(|_| None).map_err(about(path)),
+    }
 }

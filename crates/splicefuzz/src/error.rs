@@ -21,6 +21,7 @@ use splicefuzz_exec::{ExecError, SessionError, SpawnError};
 use splicefuzz_os::directory::DirectoryError;
 use splicefuzz_os::file::ReadError;
 use splicefuzz_os::random::RandomError;
+use splicefuzz_os::sandbox::Confinement;
 use splicefuzz_store::{
     CorpusError, DictionaryLoadError, LoadError, ReportError, SavedInput, Skipped, StoreError,
 };
@@ -79,6 +80,15 @@ pub enum Error {
     /// allow one. Nothing was run.
     #[error("the target was not run, because `--sandbox require` asks for every layer: {0}")]
     NoSandbox(String),
+    /// @brief The process that reads what the target writes cannot be confined, because
+    /// of itself and not of the machine. Nothing was run.
+    #[error("cannot confine the fuzzer itself: cannot {step}")]
+    Engine {
+        /// @brief The step that failed.
+        step: Confinement,
+        /// @brief The reason.
+        source: io::Error,
+    },
     /// @brief A path cannot be hidden from the target, shown to it, or written by it.
     #[error(
         "cannot hide, show or make writable {} in the sandbox",
@@ -411,7 +421,8 @@ impl Error {
             | Self::Report(_)
             | Self::Serialize(_)
             | Self::Scratch { .. }
-            | Self::NewFile { .. } => ErrorClass::Infrastructure,
+            | Self::NewFile { .. }
+            | Self::Engine { .. } => ErrorClass::Infrastructure,
         }
     }
 }

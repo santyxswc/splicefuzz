@@ -82,7 +82,7 @@ pub use dictionary::{DictionaryLoadError, load_dictionary};
 pub use error::StoreError;
 pub use findings::{Findings, FindingsFolder, MAX_ENTRIES};
 pub use layout::{SavedInput, StoredFile};
-pub use output::{OutputDirectory, Rebuilt, Step, StoreLimits};
+pub use output::{OutputDirectory, Rebuilt, Step, StoreLimits, reserve};
 pub use report::{ReportDirectory, ReportError, ReportFile};
 pub use seeds::{LoadError, Seed, SeedLimits, Seeds, SkipReason, Skipped, load_seeds};
 pub use splicefuzz_os::directory::{DirectoryError, FileName, NameError, Operation};

@@ -130,7 +130,7 @@ fn a_descriptor_that_this_process_inherited_does_not_reach_the_target() {
     launch.env.push((inner.into(), "1".into()));
     // Under coverage, it says where the inner run writes its counters.
     if let Some(file) = std::env::var_os("LLVM_PROFILE_FILE") {
-        launch.env.push(("LLVM_PROFILE_FILE".into(), file));
+        launch.env.push(("LLVM_PROFILE_FILE".into(), file.into()));
     }
     let running = supervisor().spawn(launch).unwrap();
     let exit = running.wait(LONG).unwrap();
@@ -333,9 +333,7 @@ fn a_limit_that_cannot_be_set_is_an_error_and_nothing_runs() {
             "exec \"$0\" --exact spawn::a_limit_that_cannot_be_set_is_an_error_and_nothing_runs >&2",
             &capture,
         );
-        launch
-            .args
-            .push(std::env::current_exe().unwrap().into_os_string());
+        launch.args.push(std::env::current_exe().unwrap().into());
         launch.env.push((NESTED.into(), "1".into()));
         launch.limits.file_size = Some(KIB << 20);
         let exit = supervisor().spawn(launch).unwrap().wait(LONG).unwrap();

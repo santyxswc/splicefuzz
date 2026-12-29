@@ -12,7 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::io;
-use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use splicefuzz_engine::Symbolizer;
 use splicefuzz_os::file::{ReadError, open_regular};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::sandbox::Sandbox;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Word};
 use splicefuzz_triage::{Limits, Symbol, SymbolsError, parse_symbols};
 use thiserror::Error;
 
@@ -32,6 +32,9 @@ const ANSWER: u64 = 64 << 20;
 /// @brief Most bytes that are kept of what the symbolizer complains about.
 /// Nobody reads them, and it has to be able to write them.
 const COMPLAINTS: u64 = 1 << 16;
+
+/// @brief The option that names the module, before its path.
+const OBJECT: &str = "--obj=";
 
 /// @brief Why a module has no names.
 ///
@@ -118,24 +121,28 @@ impl LlvmSymbolizer {
     ///
     /// @param module The module.
     ///
-    /// @return The path for the symbolizer, and the descriptor that it needs for it.
+    /// @return The option for the symbolizer, and the descriptor that it needs for it.
     ///
     /// @retval `Err(_)` It cannot be opened.
-    fn way_to(&self, module: &Path) -> Result<(PathBuf, Option<OwnedFd>), SymbolizerError> {
+    fn way_to(&self, module: &Path) -> Result<(Word, Option<OwnedFd>), SymbolizerError> {
+        let direct = || {
+            let mut object = OsString::from(OBJECT);
+            object.push(module);
+            Ok((object.into(), None))
+        };
         let Some(sandbox) = self.supervisor.sandbox() else {
-            return Ok((module.to_owned(), None));
+            return direct();
         };
         let resolved = module.canonicalize()?;
         if !sandbox.hides(&resolved) {
-            return Ok((module.to_owned(), None));
+            return direct();
         }
         let file = open_regular(&resolved).map_err(|error| match error {
             ReadError::System(source) => SymbolizerError::System(source),
             _ => SymbolizerError::Module,
         })?;
         let file = OwnedFd::from(file);
-        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
-        Ok((path.into(), Some(file)))
+        Ok((Word::PathOf(OBJECT, 0), Some(file)))
     }
 
     /// @brief Runs the symbolizer once.
@@ -152,9 +159,7 @@ impl LlvmSymbolizer {
         let answer = CappedCapture::new(ANSWER)?;
         let complaints = CappedCapture::new(COMPLAINTS)?;
         // One argument, so no path can be taken for an option.
-        let mut object = OsString::from("--obj=");
-        let (path, file) = self.way_to(module)?;
-        object.push(path);
+        let (object, file) = self.way_to(module)?;
         let launch = Launch {
             program: self.program.clone(),
             args: vec![object, "--print-address".into()],

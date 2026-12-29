@@ -14,7 +14,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::mem;
-use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use splicefuzz_engine::{ComparisonLog, Execution, Executor};
 use splicefuzz_os::memfd::{CappedCapture, SealedInput};
 use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_os::shared::SharedRegion;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, SpawnError, Supervisor, Sweep};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Plan, SpawnError, Supervisor, Sweep, Word};
 use splicefuzz_proto::layout::{
     LOG_VARIABLE, MAP_HEADER_LEN, MAP_VARIABLE, TABLE_VARIABLE, VARIABLES, table_len,
 };
@@ -61,27 +61,76 @@ pub struct TargetCommand {
 }
 
 impl TargetCommand {
-    /// @brief Decides how the input reaches the target.
+    /// @brief Describes a start of the target, without its descriptors.
+    ///
+    /// @param env Its environment, without the variables of the protocol.
+    ///
+    /// @param shared The variables of the protocol, each with the number of a
+    /// descriptor.
+    ///
+    /// @param core_dumps Whether it may leave a core dump.
+    ///
+    /// @param limits How much it may use.
+    ///
+    /// @return The description. It is the same for each input.
+    pub(crate) fn plan(
+        &self,
+        env: &[(OsString, OsString)],
+        shared: &[&'static str],
+        core_dumps: CoreDumps,
+        limits: &ResourceLimits,
+    ) -> Plan {
+        // The input is the first of them, or the standard input.
+        let by_path = self.args.contains(&Arg::InputPath);
+        let first = usize::from(by_path);
+        let args = self.args.iter().map(|arg| match arg {
+            Arg::Literal(text) => text.into(),
+            Arg::InputPath => Word::PathOf("", 0),
+        });
+        let given = env.iter().map(|(name, value)| (name.clone(), value.into()));
+        let regions = (first..)
+            .zip(shared)
+            .map(|(place, name)| ((*name).into(), Word::NumberOf(place)));
+        Plan {
+            program: self.program.clone(),
+            args: args.collect(),
+            env: given.chain(regions).collect(),
+            stdin: !by_path,
+            stdout: false,
+            inherit: first.saturating_add(shared.len()),
+            core_dumps,
+            limits: limits.of_process(),
+        }
+    }
+
+    /// @brief Adds the descriptors to a description.
+    ///
+    /// @param plan What [`TargetCommand::plan`] gave.
     ///
     /// @param reader The file with the input.
     ///
-    /// @return The arguments, the standard input, and the descriptors that the
-    /// target has to inherit.
+    /// @param stderr The standard error.
+    ///
+    /// @param shared The descriptors of the variables, in the same order.
+    ///
+    /// @return What to start.
     pub(crate) fn connect(
-        &self,
+        plan: Plan,
         reader: OwnedFd,
-    ) -> (Vec<OsString>, Option<OwnedFd>, Vec<OwnedFd>) {
-        let path = OsString::from(format!("/proc/self/fd/{}", reader.as_raw_fd()));
-        let args = self.args.iter().map(|arg| match arg {
-            Arg::Literal(text) => text.clone(),
-            Arg::InputPath => path.clone(),
-        });
-        let args = args.collect();
-        if self.args.contains(&Arg::InputPath) {
-            (args, None, vec![reader])
+        stderr: OwnedFd,
+        shared: impl IntoIterator<Item = OwnedFd>,
+    ) -> Launch {
+        let (stdin, input) = if plan.stdin {
+            (Some(reader), None)
         } else {
-            (args, Some(reader), Vec::new())
-        }
+            (None, Some(reader))
+        };
+        Launch::of(
+            plan,
+            stdin,
+            stderr,
+            input.into_iter().chain(shared).collect(),
+        )
     }
 }
 
@@ -480,6 +529,29 @@ impl ForkExec {
         Ok(executor)
     }
 
+    /// @brief Describes every start that an executor with these settings can ask for,
+    /// for a process that has to know them before.
+    ///
+    /// @param command The target.
+    ///
+    /// @param settings How to run it.
+    ///
+    /// @return The starts: the greeting and an input, with and without the comparison
+    /// log. What [`ForkExec::addresses`] needs is not there.
+    ///
+    /// @retval `Err(_)` The environment is wrong, as in [`ForkExec::new`].
+    pub fn plans(command: &TargetCommand, settings: &Settings) -> Result<Vec<Plan>, ExecError> {
+        let env = environment(settings.env.clone(), &settings.sanitizers, &settings.limits)?;
+        let shared: &[&[&'static str]] = match settings.coverage {
+            CoverageMode::Off => &[&[]],
+            CoverageMode::Guards { .. } => &[&[MAP_VARIABLE], &[MAP_VARIABLE, LOG_VARIABLE]],
+        };
+        let plan = |shared: &&[&'static str]| {
+            command.plan(&env, shared, settings.core_dumps, &settings.limits)
+        };
+        Ok(shared.iter().map(plan).collect())
+    }
+
     /// @brief Tells what is known about the guards of the target.
     ///
     /// @return The number that it announced, and what the executions until now
@@ -487,13 +559,6 @@ impl ForkExec {
     #[must_use]
     pub fn guards(&self) -> Option<TargetGuards> {
         self.map.as_ref().map(CoverageMap::guards)
-    }
-
-    /// @brief Changes where the target runs, from the next execution on.
-    ///
-    /// @param sandbox The sandbox. `None` is where this process runs.
-    pub fn set_sandbox(&mut self, sandbox: Option<Sandbox>) {
-        self.supervisor = self.supervisor.clone().within(sandbox);
     }
 
     /// @brief Asks the target where its guards are, in another greeting.
@@ -601,23 +666,11 @@ impl ForkExec {
         shared: Vec<(&'static str, OwnedFd)>,
     ) -> Result<Launch, ExecError> {
         let reader = input.reader().map_err(during(Step::Input))?;
-        let (args, stdin, mut inherit) = self.command.connect(reader);
-        let mut env = self.env.clone();
-        for (variable, region) in shared {
-            env.push((variable.into(), region.as_raw_fd().to_string().into()));
-            inherit.push(region);
-        }
-        Ok(Launch {
-            program: self.command.program.clone(),
-            args,
-            env,
-            stdin,
-            stdout: None,
-            stderr: capture.writer().map_err(during(Step::Capture))?,
-            inherit,
-            core_dumps: self.core_dumps,
-            limits: self.limits.of_process(),
-        })
+        let (variables, regions): (Vec<_>, Vec<_>) = shared.into_iter().unzip();
+        let (env, core_dumps) = (&self.env, self.core_dumps);
+        let plan = self.command.plan(env, &variables, core_dumps, &self.limits);
+        let stderr = capture.writer().map_err(during(Step::Capture))?;
+        Ok(TargetCommand::connect(plan, reader, stderr, regions))
     }
 
     /// @brief Forgets what the last execution left to be asked for.

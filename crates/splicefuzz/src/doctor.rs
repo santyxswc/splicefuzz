@@ -151,6 +151,7 @@ pub fn doctor(launcher: Option<&Path>) -> DoctorReport {
         None => Err("this program named no launcher".to_owned()),
     };
     checks.extend(layers(&trial));
+    checks.push(engine(&trial));
     checks.push(memory_cgroup(probe::memory_control()));
     checks.extend(clang::checks());
     checks.push(symbolizer(find_program("llvm-symbolizer".as_ref())));
@@ -444,6 +445,29 @@ fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
             },
         }
     })
+}
+
+/// @brief Describes whether the fuzzer could confine itself. It needs what the layer of
+/// Landlock needs, and that one was used in a process of its own: this one stays as it is.
+///
+/// @param trial What became of the layers, or why nothing did.
+///
+/// @return The check.
+fn engine(trial: &Result<Trial, String>) -> Check {
+    let name = "engine_confinement";
+    let note = "The fuzzer writes only in its output, reads only its inputs and its output, and \
+                executes nothing, while another process starts the target. `showmap` does \
+                without it, and so does every command with `--sandbox off`.";
+    match trial {
+        Err(reason) => Check::new(name, Status::Unknown, reason, note),
+        Ok(trial) => match trial.trouble(Layer::Landlock) {
+            None => Check::new(name, Status::Ok, "possible", note),
+            Some(trouble) => {
+                let value = format!("not possible: {}", trouble.error());
+                Check::new(name, Status::Missing, value, note)
+            }
+        },
+    }
 }
 
 /// @brief Describes whether memory can be limited with a control group.

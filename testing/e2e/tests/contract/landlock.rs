@@ -24,7 +24,7 @@ use crate::namespaces::{
 ///
 /// @return The sandbox. Its launcher is the program `runner`. `None` where this kernel
 /// has no Landlock.
-fn sandbox() -> Option<Sandbox> {
+pub fn sandbox() -> Option<Sandbox> {
     landlock()?;
     let layers = Layers::default().with(Layer::Landlock);
     let launcher = env!("CARGO_BIN_EXE_runner").into();

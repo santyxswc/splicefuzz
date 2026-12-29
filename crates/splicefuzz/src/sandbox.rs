@@ -9,9 +9,11 @@
 
 //! @brief Where a target runs, as the options say it and as it is.
 //!
-//! A target gets namespaces of its own, and is denied files by Landlock, from a launcher, which is a program that calls
-//! [`enter`] first in its `main`. The command line is one. A program that uses this
-//! library can be one too, or name the command line in [`SandboxOptions::launcher`].
+//! A target gets namespaces of its own, and is denied files by Landlock, from a launcher,
+//! which is a program that calls [`enter`] first in its `main`. The command line is one. A
+//! program that uses this library can be one too, or name the command line in
+//! [`SandboxOptions::launcher`]. With [`SandboxOptions::confine_engine`] the process that
+//! uses the library gives up its own rights as well.
 
 use std::fmt::Write as _;
 use std::io;
@@ -30,6 +32,12 @@ use crate::limits::size;
 use crate::repro::Symbolizer;
 use crate::target::escaped_path;
 use crate::triaging::command::quoted;
+use engine::EngineInPlace;
+
+mod engine;
+
+pub use engine::EngineReport;
+pub(crate) use engine::{Needs, keep};
 
 /// @brief Most bytes in the temporary directories of a target, by default: 64 MiB.
 pub const TEMPORARY_SIZE: u64 = 64 << 20;
@@ -101,6 +109,14 @@ pub struct SandboxOptions {
     /// @brief Most processes and threads of the target at the same time.
     /// [`PROCESSES`] by default, and `None` for no limit.
     pub processes: Option<u64>,
+    /// @brief Whether a command confines this process too, before the target runs for the
+    /// first time. By default `false`. It needs Landlock, and changes nothing in
+    /// [`showmap`](crate::showmap()).
+    ///
+    /// @warning It lasts until the process ends. After the command, this process can start
+    /// nothing, and open files only in the output of that command. It has to have one
+    /// thread, or the command is an error.
+    pub confine_engine: bool,
 }
 
 impl Default for SandboxOptions {
@@ -116,6 +132,7 @@ impl Default for SandboxOptions {
             write: Vec::new(),
             temporary_size: TEMPORARY_SIZE,
             processes: Some(PROCESSES),
+            confine_engine: false,
         }
     }
 }
@@ -210,6 +227,7 @@ impl SandboxOptions {
             writable: Vec::new(),
             working_directory_hidden: false,
             symbolizer_hidden: None,
+            engine: EngineReport::not_confined(LayerState::Off),
         };
         let missing = states_of(&report.layers, |state| {
             matches!(state, LayerState::Missing(_))
@@ -226,6 +244,7 @@ impl SandboxOptions {
             sandbox: None,
             report,
         };
+        confined.plan_engine();
         if let Some(launcher) = self.launcher.clone().filter(|_| !layers.is_empty()) {
             let sandbox = Sandbox::new(launcher, layers, self.temporary_size, self.processes);
             confined.report.landlock = sandbox.landlock();
@@ -269,6 +288,29 @@ pub enum LayerState {
     Missing(String),
     /// @brief Nobody wants it.
     Off,
+}
+
+impl LayerState {
+    /// @brief Gives its name in the JSON of a report.
+    ///
+    /// @return The name.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::InPlace => "in_place",
+            Self::Missing(_) => "missing",
+            Self::Off => "off",
+        }
+    }
+
+    /// @brief Gives the reason.
+    ///
+    /// @return Why it is missing, if it is.
+    fn reason(&self) -> Option<String> {
+        match self {
+            Self::Missing(reason) => Some(reason.clone()),
+            Self::InPlace | Self::Off => None,
+        }
+    }
 }
 
 /// @brief Gives the name of a layer in the texts and in the JSON of a report.
@@ -391,6 +433,8 @@ pub struct SandboxReport {
     pub working_directory_hidden: bool,
     /// @brief The symbolizer that a sanitizer in the target cannot find.
     pub symbolizer_hidden: Option<PathBuf>,
+    /// @brief What this process could still do.
+    pub engine: EngineReport,
 }
 
 impl SandboxReport {
@@ -455,6 +499,9 @@ impl SandboxReport {
             Some(Hiding::Mounts) => text.push_str("; files hidden by mounts"),
             Some(Hiding::Landlock) => text.push_str("; files hidden by Landlock"),
             None => {}
+        }
+        if let Some(engine) = self.engine.summary() {
+            let _ = write!(text, "; {engine}");
         }
         text
     }
@@ -607,6 +654,8 @@ pub(crate) struct InPlace {
     tmp_size: Option<u64>,
     /// @brief Most processes, if they are limited.
     process_limit: Option<u64>,
+    /// @brief What the engine could do.
+    engine: EngineInPlace,
 }
 
 /// @brief What Landlock denied, in the JSON of a report.
@@ -619,6 +668,21 @@ struct LandlockInPlace {
     /// @brief The names of what a newer kernel would have denied, and this one left
     /// open.
     not_denied: Vec<&'static str>,
+}
+
+impl From<Landlock> for LandlockInPlace {
+    /// @brief Describes it.
+    ///
+    /// @param landlock What the kernel has.
+    ///
+    /// @return Its serialized form.
+    fn from(landlock: Landlock) -> Self {
+        Self {
+            abi: landlock.version(),
+            denied: landlock.denials().map(Denial::name).collect(),
+            not_denied: landlock.lacks().map(Denial::name).collect(),
+        }
+    }
 }
 
 /// @brief A layer, in the JSON of a report.
@@ -641,25 +705,14 @@ impl From<&SandboxReport> for InPlace {
     fn from(report: &SandboxReport) -> Self {
         let layers = report.layers.iter().map(|(layer, state)| LayerInPlace {
             name: layer_name(*layer),
-            state: match state {
-                LayerState::InPlace => "in_place",
-                LayerState::Missing(_) => "missing",
-                LayerState::Off => "off",
-            },
-            reason: match state {
-                LayerState::Missing(reason) => Some(reason.clone()),
-                _ => None,
-            },
+            state: state.name(),
+            reason: state.reason(),
         });
         let escaped = |paths: &[PathBuf]| paths.iter().map(|path| escaped_path(path)).collect();
         Self {
             mode: report.options.mode.name(),
             layers: layers.collect(),
-            landlock: report.landlock.map(|landlock| LandlockInPlace {
-                abi: landlock.version(),
-                denied: landlock.denials().map(Denial::name).collect(),
-                not_denied: landlock.lacks().map(Denial::name).collect(),
-            }),
+            landlock: report.landlock.map(LandlockInPlace::from),
             hidden_by: report.hiding.map(hiding_name),
             hidden: escaped(&report.hidden),
             writable: escaped(&report.writable),
@@ -670,6 +723,7 @@ impl From<&SandboxReport> for InPlace {
                 .options
                 .processes
                 .filter(|_| report.has(Layer::Processes)),
+            engine: EngineInPlace::from(&report.engine),
         }
     }
 }

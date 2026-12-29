@@ -18,7 +18,8 @@
 //! and keeps no more descriptors or memory open for a deeper tree.
 //!
 //! It is removed when no process of the target can be left, which is after the sweep
-//! that follows its end. If the fuzzer is killed, the directory stays.
+//! that follows its end. If the process that started the target is killed, the directory
+//! stays. An auxiliary process outlives the fuzzer for long enough to remove it.
 
 use std::ffi::{CString, OsStr};
 use std::io;
@@ -61,13 +62,15 @@ struct Created {
 }
 
 impl Scratch {
-    /// @brief Creates a directory in the one of the system for temporary files.
+    /// @brief Creates a directory.
+    ///
+    /// @param parent Where. It is the one of the system for temporary files.
     ///
     /// @return The directory. Only this user can enter it.
     ///
     /// @retval `Err(_)` It cannot be created.
-    pub(crate) fn create() -> io::Result<Self> {
-        Created::below(&std::env::temp_dir()).map(|created| Self(Some(created)))
+    pub(crate) fn create(parent: &Path) -> io::Result<Self> {
+        Created::below(parent).map(|created| Self(Some(created)))
     }
 
     /// @brief Gives its path.
@@ -414,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_directory_that_was_not_used_goes_at_once() {
-        let scratch = Scratch::create().unwrap();
+        let scratch = Scratch::create(&std::env::temp_dir()).unwrap();
         let path = scratch.path().to_owned();
         assert!(path.exists());
         scratch.remove();
@@ -423,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_directory_goes_with_the_sweep_after_its_target() {
-        let scratch = Scratch::create().unwrap();
+        let scratch = Scratch::create(&std::env::temp_dir()).unwrap();
         let path = scratch.path().to_owned();
         fs::write(path.join("file"), "").unwrap();
         Abandoned::take().remove();

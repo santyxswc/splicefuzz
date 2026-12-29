@@ -9,7 +9,11 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
+# `splicefuzz` and `rustix` are for the program `escaping-engine`. It is a fuzzer with an
+# error in it, and exists only here: this package is never published.
 [dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "net", "process"] }
+splicefuzz = { path = "../../crates/splicefuzz" }
 splicefuzz-core = { path = "../../crates/splicefuzz-core" }
 splicefuzz-engine = { path = "../../crates/splicefuzz-engine" }
 splicefuzz-exec = { path = "../../crates/splicefuzz-exec" }
@@ -21,7 +25,6 @@ splicefuzz = { path = "../../crates/splicefuzz" }
 splicefuzz-proto = { path = "../../crates/splicefuzz-proto" }
 
 [dev-dependencies]
-splicefuzz = { path = "../../crates/splicefuzz" }
 splicefuzz-contract = { path = "../contract" }
 splicefuzz-proto = { path = "../../crates/splicefuzz-proto" }
 

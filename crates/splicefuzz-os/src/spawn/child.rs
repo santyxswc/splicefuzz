@@ -15,8 +15,8 @@
 //! in [`Child::new`], before the fork, and [`Child::enter`] only makes system
 //! calls.
 
-use std::ffi::{CString, NulError, OsStr, c_char};
-use std::os::fd::OwnedFd;
+use std::ffi::{CString, NulError, c_char};
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::sync::atomic::AtomicPtr;
 use std::{fmt, io, ptr};
@@ -24,7 +24,7 @@ use std::{fmt, io, ptr};
 use rustix::io::FdFlags;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 
-use super::{CoreDumps, Launch, Limits};
+use super::{CoreDumps, Launch, Limits, SpawnError, Word};
 use crate::sandbox::landlock::Rules;
 
 /// @brief The only core size limit that stops a dump to a program.
@@ -89,7 +89,7 @@ impl fmt::Display for Protection {
 
 /// @brief A step that failed in the new process.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     /// @brief A protection could not be applied.
     Protect(Protection, io::Error),
     /// @brief The rules of Landlock could not be applied.
@@ -106,7 +106,7 @@ impl Failure {
     /// not have to guess it from the error number.
     ///
     /// @return The packed error. Nothing is allocated.
-    fn encode(&self) -> io::Error {
+    pub(crate) fn encode(&self) -> io::Error {
         let (step, error) = match self {
             Self::Protect(protection, error) => (*protection as i32 + 1, error),
             Self::Restrict(error) => (0x7e, error),
@@ -121,7 +121,7 @@ impl Failure {
     /// @param error Error of the standard library.
     ///
     /// @return `None` if it does not come from the new process.
-    pub(super) fn decode(error: &io::Error) -> Option<Self> {
+    pub(crate) fn decode(error: &io::Error) -> Option<Self> {
         let code = error.raw_os_error()?;
         let source = io::Error::from_raw_os_error(code & ((1 << STEP_SHIFT) - 1));
         match code >> STEP_SHIFT {
@@ -177,8 +177,8 @@ impl Strings {
 /// @brief Everything that the new process needs, prepared before the fork.
 #[derive(Debug)]
 pub(super) struct Child {
-    /// @brief The process that starts it.
-    parent: Pid,
+    /// @brief The process that starts it, and with which it ends. `None` if it goes on.
+    parent: Option<Pid>,
     /// @brief Limit of the core size, or `None` to keep the current one.
     core_limit: Option<Rlimit>,
     /// @brief The limits that were asked for: the largest file and the most
@@ -203,26 +203,32 @@ impl Child {
     ///
     /// @return What the new process needs.
     ///
-    /// @retval `Err(_)` A string has a zero byte.
-    pub(super) fn new(launch: &Launch, parent: Pid) -> Result<Self, NulError> {
-        let text = |string: &OsStr| CString::new(string.as_bytes());
-        let program = text(launch.program.as_os_str())?;
+    /// @retval `Err(SpawnError::ZeroByte)` A string has a zero byte.
+    ///
+    /// @retval `Err(SpawnError::Process(_))` A word names a descriptor that is not
+    /// there.
+    pub(super) fn new(launch: &Launch, parent: Pid) -> Result<Self, SpawnError> {
+        let text = |bytes: &[u8]| CString::new(bytes).map_err(|_| SpawnError::ZeroByte);
+        let number = |place: usize| Some(launch.inherit.get(place)?.as_raw_fd());
+        let written = |word: &Word| {
+            let missing = || SpawnError::Process(io::ErrorKind::InvalidInput.into());
+            word.written(number).ok_or_else(missing)
+        };
+        let program = text(launch.program.as_os_str().as_bytes())?;
         let mut arguments = vec![program.clone()];
         for argument in &launch.args {
-            arguments.push(text(argument)?);
+            arguments.push(text(written(argument)?.as_bytes())?);
         }
         let mut environment = Vec::new();
         for (name, value) in &launch.env {
-            let mut variable = name.as_bytes().to_vec();
-            variable.push(b'=');
-            variable.extend_from_slice(value.as_bytes());
-            environment.push(CString::new(variable)?);
+            let value = written(value)?;
+            environment.push(text(&[name.as_bytes(), b"=", value.as_bytes()].concat())?);
         }
         // A hard limit of 0 cannot be raised, and lowering is not needed.
         let suppress =
             launch.core_dumps == CoreDumps::Suppress && !crate::probe::core_limit_is_zero();
         Ok(Self {
-            parent,
+            parent: Some(parent),
             core_limit: suppress.then_some(NO_CORE_DUMP),
             limits: launch.limits,
             rules: None,
@@ -230,6 +236,14 @@ impl Child {
             arguments: Strings::new(arguments),
             environment: Strings::new(environment),
         })
+    }
+
+    /// @brief Lets the program go on when the process that starts it ends.
+    ///
+    /// @return The same child.
+    pub(super) fn apart(mut self) -> Self {
+        self.parent = None;
+        self
     }
 
     /// @brief Executes another path than the one that the program is told.
@@ -279,13 +293,15 @@ impl Child {
     fn protect(&self, inherit: &[OwnedFd]) -> Result<(), Failure> {
         let failed = |protection| move |error: io::Error| Failure::Protect(protection, error);
 
-        rustix::process::set_parent_process_death_signal(Some(Signal::KILL))
-            .map_err(|error| failed(Protection::ParentDeath)(error.into()))?;
-        // If the parent ended before the line above, its death was not
-        // announced and never will be.
-        if rustix::process::getppid() != Some(self.parent) {
-            let error = io::Error::from_raw_os_error(libc::ESRCH);
-            return Err(failed(Protection::ParentDeath)(error));
+        if self.parent.is_some() {
+            rustix::process::set_parent_process_death_signal(Some(Signal::KILL))
+                .map_err(|error| failed(Protection::ParentDeath)(error.into()))?;
+            // If the parent ended before the line above, its death was not
+            // announced and never will be.
+            if rustix::process::getppid() != self.parent {
+                let error = io::Error::from_raw_os_error(libc::ESRCH);
+                return Err(failed(Protection::ParentDeath)(error));
+            }
         }
 
         rustix::thread::set_no_new_privs(true)

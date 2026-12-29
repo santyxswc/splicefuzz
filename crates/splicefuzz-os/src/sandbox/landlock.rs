@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 
+use super::launcher::alone;
 use super::mounts::Change;
 use super::order::Order;
 use super::{Confinement, Layer, Sandbox, Trouble, about, failed, mounts};
@@ -508,6 +509,55 @@ pub(super) fn withdraw(landlock: Landlock) -> Result<(), Trouble> {
         allow(directory, READS | WRITABLE).map_err(failed(Confinement::Allow))?;
     }
     rules.apply().map_err(failed(Confinement::Restrict))
+}
+
+/// @brief What a confined fuzzer can do where it can write. It creates files and
+/// directories and removes files, and nothing that is executed, or that is a link, a fifo
+/// or a socket.
+const OF_AN_OUTPUT: u64 = READ_FILE | READ_DIR | WRITE_FILE | REMOVE_FILE | MAKE_REG | MAKE_DIR;
+
+/// @brief Takes from the fuzzer all that it does not need any more, for ever.
+///
+/// After this it executes nothing, reaches no port of the network, and opens files only
+/// where it is told here. It sends no signal to a process outside and connects to no
+/// abstract socket of one, if the kernel can deny that. It cannot trace a process outside
+/// or read its memory either. What is open stays open.
+///
+/// @param reads What it can read, with all that is below it.
+///
+/// @param writes What it can read and write, with all that is below it.
+///
+/// @return What the kernel denies.
+///
+/// @retval `Err(_)` A step failed. If it is not [`Confinement::Restrict`], nothing has
+/// changed but that this process cannot gain privileges.
+///
+/// @pre This process has one thread, which is checked: the others would keep their
+/// rights.
+pub fn confine_engine(reads: &[&Path], writes: &[&Path]) -> Result<Landlock, Trouble> {
+    alone()?;
+    let landlock = found()?;
+    let rules = Rules::new(landlock.rights(true)).map_err(failed(Confinement::Rules))?;
+    let allow = |path: &Path, rights| {
+        let place = mounts::open(&path.canonicalize()?)?;
+        rules.allow(&place, rights)
+    };
+    for path in reads {
+        allow(path, READ_FILE | READ_DIR).map_err(failed(Confinement::Allow))?;
+    }
+    for path in writes {
+        allow(path, OF_AN_OUTPUT).map_err(failed(Confinement::Allow))?;
+    }
+    #[cfg(coverage)]
+    if let Some(counters) = std::env::var_os("LLVM_PROFILE_FILE")
+        && let Some(directory) = Path::new(&counters).parent()
+    {
+        // The counters of this process are written when it ends.
+        allow(directory, READS | WRITABLE).map_err(failed(Confinement::Allow))?;
+    }
+    rustix::thread::set_no_new_privs(true).map_err(failed(Confinement::Restrict))?;
+    rules.apply().map_err(failed(Confinement::Restrict))?;
+    Ok(landlock)
 }
 
 /// @brief Builds the rules for a target.

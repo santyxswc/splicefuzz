@@ -20,7 +20,7 @@ use serde_json::Value;
 use splicefuzz_contract::marked;
 
 use crate::campaign::{Place, all_rebuild, finish, list, on, start};
-use crate::support::{complaint, input, parse, splicefuzz, stdout};
+use crate::support::{complaint, input, parse, splicefuzz, starter, stdout};
 
 /// @brief Seeds that keep the planted programs from ending with a signal.
 const SEEDS: [(&str, &[u8]); 2] = [("a", b"key=value"), ("b", b"AAAAAAAA")];
@@ -446,10 +446,10 @@ fn parent(pid: u32) -> Option<u32> {
 ///
 /// @param mark The mark in the arguments of its target.
 ///
-/// @return Their PIDs. Each one is a child of the campaign, or of the two processes
-/// of the launcher that are between them in a sandbox.
+/// @return Their PIDs. Each one is a child of the process that starts the targets, or of
+/// the two processes of the launcher that are between them in a sandbox.
 fn servers(campaign: &Child, mark: &str) -> Vec<u32> {
-    let own = campaign.id();
+    let own = starter(campaign.id());
     let is_server = |pid: &u32| {
         // A process that has not executed the target yet has the arguments of the
         // campaign, and is not the target.

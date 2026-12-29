@@ -27,7 +27,7 @@ use std::fmt;
 use std::io;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
 use splicefuzz_core::coverage::{Raw, Trace};
@@ -36,7 +36,7 @@ use splicefuzz_os::channel::{Channel, Received};
 use splicefuzz_os::memfd::{CappedCapture, InputFile};
 use splicefuzz_os::sandbox::Sandbox;
 use splicefuzz_os::shared::InputRegion;
-use splicefuzz_os::spawn::{CoreDumps, Exit, Launch, Running, Supervisor, Sweep};
+use splicefuzz_os::spawn::{CoreDumps, Exit, Plan, Running, Supervisor, Sweep};
 use splicefuzz_proto::channel::{Command, Dialogue, End, Event, Misuse, Mode, Report, Violation};
 use splicefuzz_proto::layout::{
     CONTROL_VARIABLE, INPUT_VARIABLE, LOG_VARIABLE, MAP_VARIABLE, MESSAGE_LEN, STATUS_VARIABLE,
@@ -87,6 +87,25 @@ pub struct SessionSettings {
     /// new temporary files. `None` is never. It changes nothing without a PID
     /// namespace of its own if nothing is hidden either.
     pub restart: Option<NonZeroU32>,
+}
+
+/// @brief The variables of the memory and the pipes that every session shares with its
+/// target.
+const SHARED: [&str; 4] = [
+    MAP_VARIABLE,
+    CONTROL_VARIABLE,
+    STATUS_VARIABLE,
+    INPUT_VARIABLE,
+];
+
+/// @brief Lists the variables of the protocol for a start.
+///
+/// @param has_log Whether the target gets the comparison log.
+///
+/// @return Their names, in the order of the descriptors.
+fn variables(has_log: bool) -> Vec<&'static str> {
+    let log = has_log.then_some(LOG_VARIABLE);
+    SHARED.into_iter().chain(log).collect()
 }
 
 impl Default for SessionSettings {
@@ -734,44 +753,24 @@ impl Launched {
         let writer = capture.writer().map_err(failed(Step::Capture))?;
 
         let reader = file.reader().map_err(failed(Step::Input))?;
-        let (args, stdin, mut inherit) = command.connect(reader);
         let [control, status] = channel.for_target().map_err(failed(Step::Talk))?;
-        let shared = [
-            (
-                MAP_VARIABLE,
-                descriptor(map.prepare().map_err(failed(Step::Share))?)?,
-            ),
-            (CONTROL_VARIABLE, control),
-            (STATUS_VARIABLE, status),
-            (
-                INPUT_VARIABLE,
-                region.descriptor().map_err(failed(Step::Input))?,
-            ),
+        // In the order of [`SHARED`].
+        let mut shared = vec![
+            descriptor(map.prepare().map_err(failed(Step::Share))?)?,
+            control,
+            status,
+            region.descriptor().map_err(failed(Step::Input))?,
         ];
-        let log_region = match &mut log {
-            Some(log) => {
-                let region = log.prepare(false).map_err(failed(Step::Share))?;
-                Some((LOG_VARIABLE, descriptor(region)?))
-            }
-            None => None,
-        };
-        let mut variables = env;
-        for (variable, descriptor) in shared.into_iter().chain(log_region) {
-            variables.push((variable.into(), descriptor.as_raw_fd().to_string().into()));
-            inherit.push(descriptor);
+        if let Some(log) = &mut log {
+            shared.push(descriptor(
+                log.prepare(false).map_err(failed(Step::Share))?,
+            )?);
         }
+        let stderr = writer.try_clone().map_err(failed(Step::Capture))?;
+        let variables = variables(settings.has_log);
+        let plan = command.plan(&env, &variables, settings.core_dumps, &settings.limits);
         let running = supervisor
-            .spawn(Launch {
-                program: command.program.clone(),
-                args,
-                env: variables,
-                stdin,
-                stdout: None,
-                stderr: writer.try_clone().map_err(failed(Step::Capture))?,
-                inherit,
-                core_dumps: settings.core_dumps,
-                limits: settings.limits.of_process(),
-            })
+            .spawn(TargetCommand::connect(plan, reader, stderr, shared))
             .map_err(|source| ExecError::Start {
                 program: command.program.clone(),
                 source,
@@ -798,6 +797,29 @@ impl Launched {
                 capacity: settings.input_capacity,
             },
         })
+    }
+
+    /// @brief Describes the starts of a target with these settings, for a process that
+    /// has to know them before.
+    ///
+    /// @param command The target.
+    ///
+    /// @param settings How to start it. Whether it has the comparison log does not
+    /// matter: the target says so later.
+    ///
+    /// @return The starts, with and without the log.
+    ///
+    /// @retval `Err(_)` The environment is wrong, as in [`Launched::start`].
+    pub fn plans(
+        command: &TargetCommand,
+        settings: &SessionSettings,
+    ) -> Result<Vec<Plan>, ExecError> {
+        let env = environment(settings.env.clone(), &settings.sanitizers, &settings.limits)?;
+        let plan = |has_log| {
+            let variables = variables(has_log);
+            command.plan(&env, &variables, settings.core_dumps, &settings.limits)
+        };
+        Ok([false, true].map(plan).into())
     }
 
     /// @brief Waits for the hello.

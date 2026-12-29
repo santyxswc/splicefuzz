@@ -14,7 +14,7 @@ use std::time::Duration;
 use splicefuzz::doctor::Check;
 use splicefuzz::repro::Symbolizer;
 use splicefuzz::triage::{Limits, diagnose};
-use splicefuzz::{Layer, LayerState, Reproduction, SandboxOptions, Signal};
+use splicefuzz::{EngineReport, Layer, LayerState, Reproduction, SandboxOptions, Signal};
 
 use super::*;
 
@@ -62,6 +62,12 @@ pub(super) fn no_sandbox() -> SandboxReport {
         writable: Vec::new(),
         working_directory_hidden: false,
         symbolizer_hidden: None,
+        engine: EngineReport {
+            state: LayerState::Off,
+            landlock: None,
+            readable: Vec::new(),
+            writable: Vec::new(),
+        },
     }
 }
 

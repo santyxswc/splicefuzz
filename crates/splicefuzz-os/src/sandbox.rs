@@ -29,12 +29,21 @@
 //! its temporary directories and in what the user names. Where nothing can be mounted
 //! it hides files too, and C gets one temporary directory of its own.
 //!
+//! The fuzzer itself is confined too, if it asks for it: [`confine_engine`] takes from it
+//! what it does not need, and an [`Auxiliary`] process, which it creates before, starts
+//! the launchers then.
+//!
 //! What a layer does not do is in `docs/threat-model.md`.
 //!
 //! [`Supervisor::within`]: crate::spawn::Supervisor::within
+//! [`Auxiliary`]: crate::auxiliary::Auxiliary
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
+
+use crate::auxiliary::Auxiliary;
+use crate::spawn::Word;
 
 pub(crate) mod landlock;
 mod launcher;
@@ -42,12 +51,14 @@ mod link;
 mod mounts;
 mod order;
 pub(crate) mod scratch;
+pub(crate) mod template;
 mod trial;
 
-pub use landlock::{Denial, Landlock};
+pub use landlock::{Denial, Landlock, confine_engine};
+pub(crate) use launcher::descriptors;
 pub use launcher::enter;
 pub(crate) use link::{Ending, Link, Message};
-pub(crate) use order::Order;
+pub(crate) use order::{FIRST_INHERITED, Order};
 pub use trial::{Trial, probe};
 
 /// @brief First argument of the launcher. It is private: only this crate starts a
@@ -58,7 +69,7 @@ pub(crate) const ENTRY: &str = "__splicefuzz-launcher";
 ///
 /// @return Nothing. The launcher reads no variable.
 #[cfg(not(coverage))]
-pub(crate) const fn environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) const fn environment() -> Vec<(OsString, Word)> {
     Vec::new()
 }
 
@@ -70,7 +81,7 @@ pub(crate) const fn environment() -> Vec<(std::ffi::OsString, std::ffi::OsString
 /// process in the name, each would leave a file, and writing them takes longer than the
 /// deadlines of some tests. Without it they add to the same few.
 #[cfg(coverage)]
-pub(crate) fn environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn environment() -> Vec<(OsString, Word)> {
     let name = "LLVM_PROFILE_FILE";
     let file = std::env::var(name).ok();
     let shared = file.map(|file| (name.into(), file.replace("%p", "launcher").into()));
@@ -238,6 +249,8 @@ pub struct Sandbox {
     landlock: Option<Landlock>,
     /// @brief Most processes and threads of the target at the same time.
     processes: Option<u64>,
+    /// @brief The process that starts the targets, if it is not the one that has this.
+    auxiliary: Option<Auxiliary>,
 }
 
 impl Sandbox {
@@ -282,6 +295,39 @@ impl Sandbox {
                 .filter(|layer| layers.has(*layer))
                 .and_then(|_| Landlock::of_this_kernel()),
             processes,
+            auxiliary: None,
+        }
+    }
+
+    /// @brief Leaves the start of the targets to an auxiliary process.
+    ///
+    /// @param auxiliary The process. It knows this sandbox as it was when the process
+    /// was created, so what is hidden, shown or written cannot change after this.
+    ///
+    /// @return The sandbox.
+    #[must_use]
+    pub fn started_by(mut self, auxiliary: Auxiliary) -> Self {
+        self.auxiliary = Some(auxiliary);
+        self
+    }
+
+    /// @brief Gives the process that starts the targets.
+    ///
+    /// @return `None` if it is the one that has this.
+    #[must_use]
+    pub const fn auxiliary(&self) -> Option<&Auxiliary> {
+        self.auxiliary.as_ref()
+    }
+
+    /// @brief Refuses a change that nobody would notice.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` An auxiliary process starts the targets.
+    fn can_change(&self) -> io::Result<()> {
+        match self.auxiliary {
+            Some(_) => Err(io::ErrorKind::InvalidInput.into()),
+            None => Ok(()),
         }
     }
 
@@ -295,6 +341,7 @@ impl Sandbox {
     /// [`io::ErrorKind::InvalidInput`] it is the root or in `/proc`, which cannot be
     /// hidden, or in something that can be written.
     pub fn hide(&mut self, path: &Path) -> io::Result<()> {
+        self.can_change()?;
         let path = path.canonicalize()?;
         if is_special(&path) || self.is_writable(&path) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -316,6 +363,7 @@ impl Sandbox {
     /// @retval `Err(_)` It does not exist, or with the kind
     /// [`io::ErrorKind::InvalidInput`] it is in something that can be written.
     pub fn show(&mut self, path: &Path) -> io::Result<()> {
+        self.can_change()?;
         let path = path.canonicalize()?;
         if self.is_writable(&path) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -342,6 +390,7 @@ impl Sandbox {
     /// @note Without [`Layer::Landlock`] the target can write in everything that is
     /// not hidden, and this only puts it back.
     pub fn allow_writing(&mut self, path: &Path) -> io::Result<()> {
+        self.can_change()?;
         let path = path.canonicalize()?;
         let shown = self.shown.iter().map(PathBuf::as_path);
         let holds_another = self

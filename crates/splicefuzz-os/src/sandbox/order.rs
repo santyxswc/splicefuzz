@@ -13,6 +13,9 @@
 //! of the machine can read and which have a limit on their size. The launcher does
 //! not trust it: every length is checked, and an order with one byte too many or too
 //! few is refused as a whole.
+//!
+//! An order is the same for each start of the same target. What is new each time are the
+//! descriptors and the temporary directory of the host, and these are in the arguments.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -25,12 +28,17 @@ use crate::spawn::{CoreDumps, Limits};
 /// fuzzer, so the version has to be the same.
 const START: &[u8] = concat!("splicefuzz launcher ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
 
+/// @brief The number of the first descriptor that a target inherits in a sandbox. The
+/// others follow it, so that what a target is told is the same each time.
+pub(crate) const FIRST_INHERITED: i32 = 3;
+
 /// @brief Everything that the launcher has to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Order {
     /// @brief The sandbox. The path of the launcher is not part of the order.
     pub(crate) sandbox: Sandbox,
-    /// @brief The only temporary directory of the target, if nothing is mounted.
+    /// @brief The only temporary directory of the target, if nothing is mounted. It is
+    /// not part of the order: the launcher puts it here.
     pub(crate) scratch: Option<PathBuf>,
     /// @brief The working directory of the target, if it has a path.
     pub(crate) directory: Option<PathBuf>,
@@ -42,8 +50,9 @@ pub(crate) struct Order {
     pub(crate) args: Vec<OsString>,
     /// @brief The environment.
     pub(crate) env: Vec<(OsString, OsString)>,
-    /// @brief Numbers of the descriptors that the target inherits.
-    pub(crate) inherit: Vec<u32>,
+    /// @brief How many descriptors the target inherits. Their numbers are the ones from
+    /// [`FIRST_INHERITED`] on.
+    pub(crate) inherit: usize,
     /// @brief Whether the target may leave a core dump.
     pub(crate) core_dumps: CoreDumps,
     /// @brief What the target may use. The launcher itself has no such limits.
@@ -69,18 +78,13 @@ impl Order {
         ] {
             writer.list(paths.iter().map(|path| path.as_os_str()));
         }
-        for path in [&self.scratch, &self.directory] {
-            writer.list(path.as_ref().map(|path| path.as_os_str()));
-        }
+        writer.list(self.directory.as_ref().map(|path| path.as_os_str()));
         writer.text(self.program.as_os_str());
         writer.text(self.resolved.as_os_str());
         writer.list(self.args.iter().map(OsString::as_os_str));
         writer.list(self.env.iter().map(|(name, _)| name.as_os_str()));
         writer.list(self.env.iter().map(|(_, value)| value.as_os_str()));
-        writer.number(self.inherit.len() as u64);
-        for number in &self.inherit {
-            writer.number(u64::from(*number));
-        }
+        writer.number(self.inherit as u64);
         writer.0.push(u8::from(self.core_dumps == CoreDumps::Allow));
         writer.optional(self.limits.file_size);
         writer.optional(self.limits.address_space);
@@ -115,24 +119,19 @@ impl Order {
             writable: paths()?,
             landlock,
             processes,
+            auxiliary: None,
         };
-        let mut path = || -> Option<Option<PathBuf>> {
-            let mut list = paths()?;
-            (list.len() < 2).then(|| list.pop())
-        };
-        let scratch = path()?;
-        let directory = path()?;
+        let mut directory = paths()?;
+        if directory.len() > 1 {
+            return None;
+        }
+        let directory = directory.pop();
         let program = PathBuf::from(reader.text()?);
         let resolved = PathBuf::from(reader.text()?);
         let args = reader.list()?;
         let names = reader.list()?;
         let values = reader.list()?;
-        let count = reader.number()?;
-        let mut inherit = Vec::new();
-        for _ in 0..count {
-            // It ends with the bytes, however large the count is.
-            inherit.push(u32::try_from(reader.number()?).ok()?);
-        }
+        let inherit = usize::try_from(reader.number()?).ok()?;
         let core_dumps = match reader.byte()? {
             0 => CoreDumps::Suppress,
             1 => CoreDumps::Allow,
@@ -145,7 +144,7 @@ impl Order {
         let valid = reader.0.is_empty() && names.len() == values.len() && resolved.is_absolute();
         valid.then(|| Self {
             sandbox,
-            scratch,
+            scratch: None,
             directory,
             program,
             resolved,
@@ -275,14 +274,15 @@ mod tests {
                 writable: vec!["/b/w".into(), "/w".into()],
                 landlock: Landlock::new(8),
                 processes: Some(256),
+                auxiliary: None,
             },
-            scratch: Some("/tmp/scratch".into()),
+            scratch: None,
             directory: Some("/work".into()),
             program: "./program".into(),
             resolved: "/work/program".into(),
             args: vec!["".into(), "two words".into(), OsString::from_vec(vec![255])],
             env: vec![("A".into(), "b=c".into()), ("B".into(), "".into())],
-            inherit: vec![3, 9],
+            inherit: 2,
             core_dumps: CoreDumps::Allow,
             limits: Limits {
                 file_size: Some(u64::MAX),
@@ -296,7 +296,6 @@ mod tests {
         let mut order = order();
         assert_eq!(Order::decode(&order.encode()), Some(order.clone()));
         order.directory = None;
-        order.scratch = None;
         order.sandbox.landlock = None;
         order.core_dumps = CoreDumps::Suppress;
         order.env.clear();
@@ -336,7 +335,6 @@ mod tests {
             change(|order| order.sandbox.writable.push("x".into())),
             None
         );
-        assert_eq!(change(|order| order.scratch = Some("x".into())), None);
         assert_eq!(change(|order| order.resolved = "program".into()), None);
         assert_eq!(change(|order| order.directory = Some("x".into())), None);
         assert_eq!(change(|order| order.args.push("a\0b".into())), None);
