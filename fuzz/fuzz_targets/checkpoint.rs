@@ -158,14 +158,14 @@ impl Whole {
             (0..entries).map(|entry| self.ports.corpus.bytes(EntryId::new(entry))),
         );
         let map_len = ports.executor.map_len();
-        let parts = Parts {
+        let restored_into = Parts {
             corpus: &mut ports.corpus,
             feedback: &mut ports.feedback,
             scheduler: &mut ports.scheduler,
             stages: &mut ports.stages,
         };
         let found = self.findings(memento);
-        let Ok(restored) = Restored::new(memento, &config, map_len, parts, found) else {
+        let Ok(restored) = Restored::new(memento, &config, map_len, restored_into, found) else {
             return false;
         };
         let taken_back = TakenBack::default();
@@ -187,9 +187,9 @@ impl Whole {
 /// @return They.
 fn parts_of(bytes: &[u8]) -> [Vec<u8>; PARTS] {
     let (lengths, mut rest) = bytes[MAGIC..].split_at(8 * PARTS);
-    let mut lengths = lengths.chunks_exact(8);
+    let mut lengths = lengths.as_chunks::<8>().0.iter();
     std::array::from_fn(|_| {
-        let length = u64::from_le_bytes(lengths.next().unwrap().try_into().unwrap());
+        let length = u64::from_le_bytes(*lengths.next().unwrap());
         let (part, after) = rest.split_at(usize::try_from(length).unwrap());
         rest = after;
         part.to_vec()
@@ -259,10 +259,8 @@ fuzz_target!(|data: &[u8]| {
             let which = usize::from(u16::from_le_bytes(*which)) % whole.checkpoints.len();
             let original = &whole.checkpoints[which];
             let mut parts = parts_of(original);
-            for step in changes.chunks_exact(4) {
-                let [what, low, high, byte] = *step else {
-                    return;
-                };
+            for step in changes.as_chunks::<4>().0 {
+                let [what, low, high, byte] = *step;
                 let at = usize::from(u16::from_le_bytes([low, high]));
                 change(&mut parts[usize::from(what >> 2) % PARTS], what, at, byte);
             }
