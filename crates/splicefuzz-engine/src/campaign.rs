@@ -13,6 +13,7 @@ mod calibration;
 mod config;
 mod entering;
 mod error;
+mod resuming;
 
 use alloc::vec::Vec;
 use core::mem;
@@ -27,9 +28,9 @@ use splicefuzz_core::rng::{Rng, Streams};
 
 use crate::policy::FindingPolicy;
 use crate::{
-    Clock, ComparisonLog, Corpus, Ending, Event, EventSink, Evidence, Execution, Executor,
-    Feedback, Finding, FindingKind, FindingSink, Material, Origin, PositionCounts, Scheduler,
-    Stage, Standing, StopSignal, Turn, Unreadable,
+    CheckpointSink, Clock, ComparisonLog, Corpus, Ending, Event, EventSink, Evidence, Execution,
+    Executor, Feedback, Finding, FindingKind, FindingSink, Material, Origin, PositionCounts,
+    Resumable, Scheduler, Stage, Standing, StopSignal, Turn, Unreadable,
 };
 
 pub use config::{
@@ -37,6 +38,9 @@ pub use config::{
     ProgressInterval, QueueWork, Reproducibility, Schedule, StopReason, Summary, Trimmed,
 };
 pub use error::CampaignError;
+pub use resuming::{Checkpoints, Parts, RestoreError, Restored, TakenBack};
+
+use resuming::{Keeping, MaybeKeeping, Place};
 
 /// @brief Everything that a campaign works through.
 ///
@@ -174,10 +178,137 @@ where
     K: Clock,
     T: StopSignal,
 {
+    begin(ports, config, |_| Ok(None))
+}
+
+/// @brief Fuzzes a target as [`campaign`], and writes down where it is now and then, so that
+/// [`resume`] can go on from there.
+///
+/// The campaign is the same: what is executed and what is saved do not depend on whether,
+/// or how often, it is written down.
+///
+/// @param ports What the campaign works through. Its sink takes the mementos.
+///
+/// @param config What it has to do.
+///
+/// @param checkpoints When it is written down, and what is said about it then.
+///
+/// @return What it did.
+///
+/// @retval `Err(CampaignError::Checkpoint { .. })` A memento could not be stored.
+///
+/// @retval `Err(_)` The errors of [`campaign`].
+pub fn resumable<X, C, F, B, S, G, V, K, T>(
+    ports: &mut Ports<X, C, F, B, S, G, V, K, T>,
+    config: &CampaignConfig,
+    checkpoints: &Checkpoints,
+) -> Result<Summary, PortsError<X, C, F>>
+where
+    X: Executor,
+    C: Corpus,
+    F: CheckpointSink,
+    B: Feedback + Resumable,
+    S: Scheduler + Resumable,
+    G: Stage + Resumable,
+    V: EventSink,
+    K: Clock,
+    T: StopSignal,
+{
+    begin(ports, config, |corpus| Keeping::begin(checkpoints, corpus))
+}
+
+/// @brief Goes on with a campaign from a memento.
+///
+/// It does what the campaign would have done after the memento. With
+/// [`CampaignConfig::is_deterministic`] and a target that depends only on its input, it
+/// therefore saves the same entries and findings that the campaign saves if nothing cuts it,
+/// under the same numbers.
+///
+/// The budget counts from the start of the campaign: so many executions, or so much time,
+/// with those before the memento. The clock of the ports starts at zero again.
+///
+/// @param ports What the campaign works through: the ports that [`Restored::new`] was
+/// given, and the others. In the sinks nothing is newer than the memento.
+///
+/// @param config The one that [`Restored::new`] was given.
+///
+/// @param checkpoints When it is written down from now on. It is at once, unless it never
+/// is.
+///
+/// @param restored The campaign.
+///
+/// @param taken_back What was newer and is gone, for the event.
+///
+/// @return What the whole campaign did, also before the memento.
+///
+/// @retval `Err(_)` The errors of [`resumable`].
+pub fn resume<X, C, F, B, S, G, V, K, T>(
+    ports: &mut Ports<X, C, F, B, S, G, V, K, T>,
+    config: &CampaignConfig,
+    checkpoints: &Checkpoints,
+    restored: Restored,
+    taken_back: TakenBack,
+) -> Result<Summary, PortsError<X, C, F>>
+where
+    X: Executor,
+    C: Corpus,
+    F: CheckpointSink,
+    B: Feedback + Resumable,
+    S: Scheduler + Resumable,
+    G: Stage + Resumable,
+    V: EventSink,
+    K: Clock,
+    T: StopSignal,
+{
+    ports.events.emit(&Event::Resumed {
+        config: *config,
+        times: restored.head.resumes.saturating_add(1),
+        executions: restored.head.executions,
+        entries: restored.head.entries,
+        map_len: restored.head.map_len,
+        taken_back,
+    });
+    let keeping = Keeping::go_on(checkpoints, &restored);
+    let mut run = Run::new(ports, config, restored.head.map_len, keeping);
+    let place = run.take(restored);
+    // It counts as resumed from here on, also if it is cut before the next execution.
+    run.checkpoint(&place)?;
+    let stop = run.fuzz(place)?;
+    Ok(run.end(stop))
+}
+
+/// @brief Starts a campaign.
+///
+/// @param ports What it works through.
+///
+/// @param config What it has to do.
+///
+/// @param keeping Prepares what it needs to be written down. It gets the queue.
+///
+/// @return What it did.
+///
+/// @retval `Err(_)` The errors of [`campaign`] and of the function.
+fn begin<X, C, F, B, S, G, V, K, T>(
+    ports: &mut Ports<X, C, F, B, S, G, V, K, T>,
+    config: &CampaignConfig,
+    keeping: impl FnOnce(&mut C) -> Result<MaybeKeeping<X, C, F, B, S, G, V, K, T>, PortsError<X, C, F>>,
+) -> Result<Summary, PortsError<X, C, F>>
+where
+    X: Executor,
+    C: Corpus,
+    F: FindingSink,
+    B: Feedback,
+    S: Scheduler,
+    G: Stage,
+    V: EventSink,
+    K: Clock,
+    T: StopSignal,
+{
     let entries = ports.corpus.entry_count();
     if entries == 0 {
         return Err(CampaignError::NoSeeds);
     }
+    let keeping = keeping(&mut ports.corpus)?;
     let map_len = ports.executor.map_len();
     ports.events.emit(&Event::Started {
         config: *config,
@@ -185,58 +316,38 @@ where
         map_len,
     });
     ports.scheduler.begin(map_len);
-    let mut run = Run {
-        ports,
-        config,
-        policy: FindingPolicy::new(config.max_findings_per_kind),
-        executions: 0,
-        slow: 0,
-        limited: 0,
-        slowest: None,
-        reproducibility: Reproducibility::Kept,
-        last_progress: Duration::ZERO,
-        parents: Vec::new(),
-        lives: Vec::new(),
-        cycle: 0,
-        cycle_parents: 0,
-        stale: false,
-        trimmed: Trimmed::default(),
-        base: Vec::new(),
-        input: Vec::new(),
-        parent: EntryId::new(0),
-        ops: Vec::new(),
-        kept: Vec::new(),
-        took: Duration::ZERO,
-        quickest: Duration::ZERO,
-        map_len,
-        raw: Trace::new(),
-        last: no_trace(),
-        first: no_trace(),
-        changed: Positions::new(map_len),
-        unstable: Positions::new(map_len),
-    };
-    let stop = run.fuzz(entries)?;
-    let summary = Summary {
-        executions: run.executions,
-        findings: run.policy.counts(),
-        slow: run.slow,
-        limited: run.limited,
-        stop,
-        reproducibility: run.reproducibility,
-        coverage: run.coverage(),
-        queue: run.queue_work(),
-        elapsed: ports.clock.elapsed(),
-    };
-    ports.events.emit(&Event::Finished(summary.clone()));
-    Ok(summary)
+    let mut run = Run::new(ports, config, map_len, keeping);
+    run.seeds = entries;
+    let stop = run.fuzz(Place::Seed { next: 0 })?;
+    Ok(run.end(stop))
 }
 
 /// @brief The state of a campaign.
-struct Run<'a, X, C, F, B, S, G, V, K, T> {
+struct Run<'a, X, C, F, B, S, G, V, K, T>
+where
+    X: Executor,
+    C: Corpus,
+    F: FindingSink,
+{
     /// @brief What it works through.
     ports: &'a mut Ports<X, C, F, B, S, G, V, K, T>,
     /// @brief What it has to do.
     config: &'a CampaignConfig,
+    /// @brief What it needs to be written down, if it is.
+    keeping: MaybeKeeping<X, C, F, B, S, G, V, K, T>,
+    /// @brief How long it took before it was resumed.
+    earlier: Duration,
+    /// @brief Entries that it started with.
+    seeds: u32,
+    /// @brief The generator of the scheduler.
+    selection: Rng,
+    /// @brief The generator of the stages.
+    mutation: Rng,
+    /// @brief The turn that was begun last, with the depth of what is made in it. There is
+    /// none while the seeds are run and between two turns.
+    turn: Option<(Turn, u32)>,
+    /// @brief The deadline that the seeds gave.
+    deadline: Option<Duration>,
     /// @brief Decides which findings are saved.
     policy: FindingPolicy,
     /// @brief Executions that took place.
@@ -325,7 +436,7 @@ fn no_trace() -> Trace<Classified> {
     Trace::new().classify(&splicefuzz_core::coverage::Buckets::Classic)
 }
 
-impl<X, C, F, B, S, G, V, K, T> Run<'_, X, C, F, B, S, G, V, K, T>
+impl<'a, X, C, F, B, S, G, V, K, T> Run<'a, X, C, F, B, S, G, V, K, T>
 where
     X: Executor,
     C: Corpus,
@@ -337,19 +448,124 @@ where
     K: Clock,
     T: StopSignal,
 {
-    /// @brief Runs the seeds and then their mutations.
+    /// @brief Prepares a campaign that has done nothing.
     ///
-    /// @param entries How many entries the corpus has.
+    /// @param ports What it works through.
+    ///
+    /// @param config What it has to do.
+    ///
+    /// @param map_len Positions that the executor announced.
+    ///
+    /// @param keeping What it needs to be written down.
+    ///
+    /// @return The campaign. It has no seeds yet.
+    fn new(
+        ports: &'a mut Ports<X, C, F, B, S, G, V, K, T>,
+        config: &'a CampaignConfig,
+        map_len: usize,
+        keeping: MaybeKeeping<X, C, F, B, S, G, V, K, T>,
+    ) -> Self {
+        let Streams {
+            selection,
+            mutation,
+            ..
+        } = Streams::from_seed(config.seed);
+        Self {
+            ports,
+            config,
+            keeping,
+            earlier: Duration::ZERO,
+            seeds: 0,
+            selection,
+            mutation,
+            turn: None,
+            deadline: None,
+            policy: FindingPolicy::new(config.max_findings_per_kind),
+            executions: 0,
+            slow: 0,
+            limited: 0,
+            slowest: None,
+            reproducibility: Reproducibility::Kept,
+            last_progress: Duration::ZERO,
+            parents: Vec::new(),
+            lives: Vec::new(),
+            cycle: 0,
+            cycle_parents: 0,
+            stale: false,
+            trimmed: Trimmed::default(),
+            base: Vec::new(),
+            input: Vec::new(),
+            parent: EntryId::new(0),
+            ops: Vec::new(),
+            kept: Vec::new(),
+            took: Duration::ZERO,
+            quickest: Duration::ZERO,
+            map_len,
+            raw: Trace::new(),
+            last: no_trace(),
+            first: no_trace(),
+            changed: Positions::new(map_len),
+            unstable: Positions::new(map_len),
+        }
+    }
+
+    /// @brief Goes on from a place until the campaign ends.
+    ///
+    /// @param from The place. For a new campaign it is the first seed.
     ///
     /// @return Why it ended.
     ///
     /// @retval `Err(_)` The errors of [`campaign`], except for
     /// [`CampaignError::NoSeeds`].
-    fn fuzz(&mut self, entries: u32) -> Result<StopReason, PortsError<X, C, F>> {
-        for entry in (0..entries).map(EntryId::new) {
-            if let Some(reason) = self.stop_reason() {
+    fn fuzz(&mut self, from: Place) -> Result<StopReason, PortsError<X, C, F>> {
+        let (next_seed, stop) = match from {
+            Place::Seed { next } => (Some(next), None),
+            Place::Between => (None, None),
+            Place::Turn => (None, self.go_on_with_turn()?),
+            Place::Calibrating { newcomer, .. } | Place::Trimming { newcomer, .. } => {
+                let stop = self.enter_from(newcomer, Some(from))?;
+                match newcomer.seed {
+                    Some(seed) => (Some(seed.number().saturating_add(1)), stop),
+                    None if stop.is_some() => (None, stop),
+                    None => (None, self.go_on_with_turn()?),
+                }
+            }
+        };
+        if let Some(reason) = stop {
+            return Ok(reason);
+        }
+        if let Some(next) = next_seed
+            && let Some(reason) = self.run_seeds(next)?
+        {
+            return Ok(reason);
+        }
+        loop {
+            if let Some(reason) = self.pause(&Place::Between)? {
                 return Ok(reason);
             }
+            self.next_turn()?;
+            if let Some(reason) = self.take_turn()? {
+                return Ok(reason);
+            }
+        }
+    }
+
+    /// @brief Runs the seeds, and draws the conclusions from them.
+    ///
+    /// @param next The number of the first one that was not run yet.
+    ///
+    /// @return Why the campaign ends, if it ends before the last one was run.
+    ///
+    /// @retval `Err(CampaignError::NoUsableSeed { .. })` None of them can be mutated.
+    ///
+    /// @retval `Err(_)` The errors of an entry, an execution or a finding.
+    fn run_seeds(&mut self, next: u32) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        for next in next..self.seeds {
+            let stop = self.pause(&Place::Seed { next })?;
+            if stop.is_some() {
+                return Ok(stop);
+            }
+            let entry = EntryId::new(next);
             self.load(entry)?;
             // Not `Lineage::Seed`, which only an entry has: a finding is another
             // input, equal to the entry.
@@ -367,43 +583,31 @@ where
             // A seed is an entry whether or not it reaches something new, so
             // the answer does not matter.
             self.judge(Ending::Completed)?;
-            if let Some(reason) = self.enter(self.newcomer(Some(entry), 0, Novelty::Nothing))? {
-                return Ok(reason);
+            let stop = self.enter(self.newcomer(Some(entry), 0, Novelty::Nothing))?;
+            if stop.is_some() {
+                return Ok(stop);
             }
         }
         if self.parents.is_empty() {
-            return Err(CampaignError::NoUsableSeed { seeds: entries });
+            return Err(CampaignError::NoUsableSeed { seeds: self.seeds });
         }
         self.choose_deadline();
-
-        let Streams {
-            mut selection,
-            mut mutation,
-            ..
-        } = Streams::from_seed(self.config.seed);
-        loop {
-            if let Some(reason) = self.stop_reason() {
-                return Ok(reason);
-            }
-            let (turn, depth) = self.next_turn(&mut selection)?;
-            if let Some(reason) = self.take_turn(&turn, depth, &mut mutation)? {
-                return Ok(reason);
-            }
-        }
+        // The seeds are the only part of a campaign that is never the same again if
+        // their time decides something.
+        self.make_due();
+        Ok(None)
     }
 
     /// @brief Asks the scheduler which entry has its turn.
     ///
-    /// @param rng The generator of the scheduler.
-    ///
-    /// @return The turn, and the depth of what is made in it.
+    /// @return Nothing.
     ///
     /// @retval `Err(CampaignError::Scheduler { .. })` There is no such entry.
-    fn next_turn(&mut self, rng: &mut Rng) -> Result<(Turn, u32), PortsError<X, C, F>> {
+    fn next_turn(&mut self) -> Result<(), PortsError<X, C, F>> {
         let parents = self.parents.len();
         // There is a parent, or the campaign had ended after the seeds.
         let count = NonZeroUsize::new(parents).unwrap_or(NonZeroUsize::MIN);
-        let choice = self.ports.scheduler.choose(count, rng);
+        let choice = self.ports.scheduler.choose(count, &mut self.selection);
         let chosen = choice.position;
         let (Some(entry), Some(life)) = (self.parents.get(chosen), self.lives.get_mut(chosen))
         else {
@@ -434,39 +638,62 @@ where
             energy: choice.energy,
             stale: self.stale,
         };
-        Ok((turn, depth))
+        self.turn = Some((turn, depth));
+        Ok(())
     }
 
-    /// @brief Runs what the stages make from an entry.
-    ///
-    /// @param turn The turn of the entry.
-    ///
-    /// @param depth How many entries there are between a seed and what is made.
-    ///
-    /// @param rng The generator of the stages.
+    /// @brief Begins the turn that the scheduler gave, and runs what the stages make in it.
     ///
     /// @return Why the campaign ends, if it ends before the turn does.
     ///
     /// @retval `Err(_)` The errors of an entry, an execution or a finding.
-    fn take_turn(
-        &mut self,
-        turn: &Turn,
-        depth: u32,
-        rng: &mut Rng,
-    ) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+    fn take_turn(&mut self) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        let Some((turn, _)) = self.turn else {
+            return Ok(None);
+        };
         self.load(turn.entry)?;
-        self.ports.stages.begin(turn, &self.base);
+        self.ports.stages.begin(&turn, &self.base);
         if self.ports.stages.wants_comparisons()
             && *self.ports.executor.comparisons() != ComparisonLog::Unsupported
         {
             self.compare(turn.entry)?;
-            let stop = self.stop_reason();
+            let stop = self.pause(&Place::Turn)?;
             if stop.is_some() {
                 return Ok(stop);
             }
         }
+        self.finish_turn()
+    }
+
+    /// @brief Goes on with a turn that began before the campaign was cut.
+    ///
+    /// @return As [`Run::finish_turn`].
+    ///
+    /// @retval `Err(_)` The errors of [`Run::take_turn`].
+    fn go_on_with_turn(&mut self) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        // The campaign may have been written down because it ended here.
+        let stop = self.pause(&Place::Turn)?;
+        if stop.is_some() {
+            return Ok(stop);
+        }
+        if let Some((turn, _)) = self.turn {
+            self.load(turn.entry)?;
+        }
+        self.finish_turn()
+    }
+
+    /// @brief Runs what the stages still make in the turn.
+    ///
+    /// @return Why the campaign ends, if it ends before the turn does.
+    ///
+    /// @retval `Err(_)` The errors of [`Run::take_turn`].
+    fn finish_turn(&mut self) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        let Some((turn, depth)) = self.turn else {
+            return Ok(None);
+        };
         loop {
             self.start_from(turn.entry);
+            let rng = &mut self.mutation;
             let mut material = Material::new(&mut self.ports.corpus, &self.parents, rng);
             let made = self
                 .ports
@@ -474,6 +701,7 @@ where
                 .next(&mut material, &mut self.input, &mut self.ops)
                 .map_err(|Unreadable { entry, source }| CampaignError::Corpus { entry, source })?;
             if !made {
+                self.turn = None;
                 return Ok(None);
             }
             let execution = self.execute()?;
@@ -492,7 +720,9 @@ where
             } else {
                 self.report_progress();
             }
-            let stop = stop.or_else(|| self.stop_reason());
+            if stop.is_none() {
+                stop = self.pause(&Place::Turn)?;
+            }
             if stop.is_some() {
                 return Ok(stop);
             }
@@ -579,10 +809,57 @@ where
             return;
         };
         let timeout = rule.deadline(slowest);
+        self.deadline = Some(timeout);
         self.ports.executor.set_timeout(timeout);
         self.ports
             .events
             .emit(&Event::DeadlineChosen { slowest, timeout });
+    }
+
+    /// @brief Tells how long the campaign has been running, with the time before it was
+    /// resumed.
+    ///
+    /// @return The time.
+    fn elapsed(&self) -> Duration {
+        self.earlier.saturating_add(self.ports.clock.elapsed())
+    }
+
+    /// @brief Looks at everything that can happen between two executions: the campaign
+    /// ends, or it is written down, or both.
+    ///
+    /// @param place Where the campaign is. Nothing was done yet that is only done because
+    /// it ends.
+    ///
+    /// @return Why it ends, or `None` to go on.
+    ///
+    /// @retval `Err(CampaignError::Checkpoint { .. })` It could not be written down.
+    fn pause(&mut self, place: &Place) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        let stop = self.stop_reason();
+        if stop.is_some() || self.is_due() {
+            self.checkpoint(place)?;
+        }
+        Ok(stop)
+    }
+
+    /// @brief Says what the campaign did, also as its last event.
+    ///
+    /// @param stop Why it ended.
+    ///
+    /// @return The summary.
+    fn end(self, stop: StopReason) -> Summary {
+        let summary = Summary {
+            executions: self.executions,
+            findings: self.policy.counts(),
+            slow: self.slow,
+            limited: self.limited,
+            stop,
+            reproducibility: self.reproducibility,
+            coverage: self.coverage(),
+            queue: self.queue_work(),
+            elapsed: self.elapsed(),
+        };
+        self.ports.events.emit(&Event::Finished(summary.clone()));
+        summary
     }
 
     /// @brief Tells whether the campaign ends before the next execution.
@@ -591,7 +868,7 @@ where
     fn stop_reason(&self) -> Option<StopReason> {
         let spent = match self.config.budget {
             Budget::Executions(limit) => self.executions >= limit,
-            Budget::Duration(limit) => self.ports.clock.elapsed() >= limit,
+            Budget::Duration(limit) => self.elapsed() >= limit,
         };
         if spent {
             Some(StopReason::BudgetSpent)
@@ -796,6 +1073,7 @@ where
                 earlier,
             })
             .map_err(|source| CampaignError::Findings { execution, source })?;
+        self.note_finding(kind);
         self.ports.events.emit(&Event::FindingRecorded {
             kind,
             execution,
@@ -811,10 +1089,10 @@ where
                 if !self.executions.is_multiple_of(interval.get()) {
                     return;
                 }
-                self.ports.clock.elapsed()
+                self.elapsed()
             }
             ProgressInterval::Duration(interval) => {
-                let elapsed = self.ports.clock.elapsed();
+                let elapsed = self.elapsed();
                 if elapsed.saturating_sub(self.last_progress) < interval {
                     return;
                 }

@@ -184,6 +184,39 @@ jobs:
           --package splicefuzz-cli --run-ignored only --success-output final
           -E 'test(/^roadblocks::/)'
 
+  # Campaigns that are killed and go on (docs/adr/0018), a hundred times and more. They
+  # need minutes, and most of them is waiting for processes, so they are not in the job
+  # of the tests. They run in the profile for development: only that one can end the
+  # program between two steps of a write.
+  chaos:
+    name: Chaos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      - name: Cut campaigns where namespaces are denied
+        run: >-
+          ./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied SPLICEFUZZ_TEST_LANDLOCK=available
+          cargo nextest run --locked --profile ci --package splicefuzz-cli
+          --run-ignored all --success-output final -E 'binary(chaos) & !test(namespaces)'
+      # The reason is in the job of the tests.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Cut campaigns where they are allowed
+        run: >-
+          ./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available SPLICEFUZZ_TEST_LANDLOCK=available
+          cargo nextest run --locked --profile ci --package splicefuzz-cli
+          --run-ignored all --success-output final -E 'binary(chaos) & test(namespaces)'
+
   # The other jobs use the clang of the development image, which is the newest
   # supported one. This is the oldest one (docs/adr/0004 and 0006), from the
   # archive of the distribution.

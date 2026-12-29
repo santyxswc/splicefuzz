@@ -15,8 +15,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use splicefuzz_core::lineage::{self, EntryId, Lineage};
-use splicefuzz_engine::{Corpus, Finding, FindingKind, FindingSink};
-use splicefuzz_os::directory::{Directory, DirectoryError, FileName};
+use splicefuzz_engine::{CheckpointSink, Corpus, Finding, FindingKind, FindingSink};
+use splicefuzz_os::directory::{Directory, DirectoryError, FileName, Lock};
 
 use crate::error::StoreError;
 use crate::layout::{FOLDERS, FORMAT, MAX_EARLIER, SavedInput, StoredFile};
@@ -35,9 +35,9 @@ use crate::seeds::Seed;
 #[derive(Debug, Clone)]
 pub struct Queue {
     /// @brief The bytes of each entry. There are at most `u32::MAX`.
-    entries: Arc<Mutex<Vec<Vec<u8>>>>,
+    pub(crate) entries: Arc<Mutex<Vec<Vec<u8>>>>,
     /// @brief Where the entries are written.
-    files: Arc<Files>,
+    pub(crate) files: Arc<Files>,
 }
 
 impl Queue {
@@ -70,13 +70,7 @@ impl Corpus for Queue {
     ///
     /// @retval `Err(StoreError::UnknownEntry { .. })` There is no such entry.
     fn read(&mut self, entry: EntryId, input: &mut Vec<u8>) -> Result<(), StoreError> {
-        let entries = self.entries();
-        let bytes = usize::try_from(entry.number())
-            .ok()
-            .and_then(|index| entries.get(index))
-            .ok_or(StoreError::UnknownEntry { entry })?;
-        input.extend_from_slice(bytes);
-        Ok(())
+        copy(&self.entries(), entry, input)
     }
 
     /// @brief Stores an input as an entry.
@@ -123,12 +117,36 @@ impl Corpus for Queue {
     }
 }
 
+/// @brief Copies an entry.
+///
+/// @param entries All of them.
+///
+/// @param entry The entry.
+///
+/// @param\[out\] input Receives its bytes, after what it already has.
+///
+/// @return Nothing.
+///
+/// @retval `Err(StoreError::UnknownEntry { .. })` There is no such entry.
+pub(crate) fn copy(
+    entries: &[Vec<u8>],
+    entry: EntryId,
+    input: &mut Vec<u8>,
+) -> Result<(), StoreError> {
+    let bytes = usize::try_from(entry.number())
+        .ok()
+        .and_then(|index| entries.get(index))
+        .ok_or(StoreError::UnknownEntry { entry })?;
+    input.extend_from_slice(bytes);
+    Ok(())
+}
+
 /// @brief Counts entries.
 ///
 /// @param entries The entries.
 ///
 /// @return How many there are. [`next_entry`] sees to it that they fit.
-fn count(entries: &[Vec<u8>]) -> u32 {
+pub(crate) fn count(entries: &[Vec<u8>]) -> u32 {
     u32::try_from(entries.len()).unwrap_or(u32::MAX)
 }
 
@@ -150,11 +168,42 @@ fn next_entry(entries: usize) -> Result<EntryId, StoreError> {
 /// @brief The open directories of a campaign, in which its [`Queue`] and its
 /// [`Campaign`] write.
 #[derive(Debug)]
-struct Files {
+pub(crate) struct Files {
     /// @brief The same directory, for reading.
-    output: OutputDirectory,
+    pub(crate) output: OutputDirectory,
     /// @brief The directories of the layout, with their paths.
-    folders: Vec<(&'static str, Directory)>,
+    pub(crate) folders: Folders,
+    /// @brief Keeps every other campaign out for as long as somebody can write here.
+    pub(crate) _lock: Lock,
+}
+
+/// @brief The open directories of the layout, with their paths.
+type Folders = Vec<(&'static str, Directory)>;
+
+/// @brief The numbers that the next findings get.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Next {
+    /// @brief The number of the next crash.
+    pub(crate) crash: u32,
+    /// @brief The number of the next hang.
+    pub(crate) hang: u32,
+    /// @brief The number of the next crash that was not reproduced.
+    pub(crate) not_reproduced: u32,
+}
+
+impl Next {
+    /// @brief Gives the number for a kind.
+    ///
+    /// @param kind The kind. All the signals share the numbers.
+    ///
+    /// @return Where it is.
+    pub(crate) const fn of(&mut self, kind: FindingKind) -> &mut u32 {
+        match kind {
+            FindingKind::Crashed { .. } => &mut self.crash,
+            FindingKind::TimedOut => &mut self.hang,
+            FindingKind::NotReproduced { .. } => &mut self.not_reproduced,
+        }
+    }
 }
 
 impl Files {
@@ -236,19 +285,43 @@ impl Files {
         contents: &[u8],
         create: fn(&Directory, &FileName, &[u8]) -> Result<(), DirectoryError>,
     ) -> Result<(), StoreError> {
-        let folder = file.folder();
-        // Writing through the handle alone would be safe, but after a change of
-        // the path the findings would go where nobody looks for them.
-        let found = self.output.folder(&folder)?;
-        let ours = self
-            .folders
-            .iter()
-            .any(|(path, held)| *path == folder && held.is_same(&found));
-        if !ours {
-            return Err(StoreError::Replaced { folder });
-        }
-        create(&found, &file.name(), contents).map_err(|source| StoreError::Write { file, source })
+        write_in(&self.output, &self.folders, file, contents, create)
     }
+}
+
+/// @brief Creates a file of an output directory.
+///
+/// @param output The directory.
+///
+/// @param folders The directories of the layout.
+///
+/// @param file The file.
+///
+/// @param contents Its contents.
+///
+/// @param create Creates it in its directory.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The same as [`Files::write_with`].
+fn write_in(
+    output: &OutputDirectory,
+    folders: &Folders,
+    file: StoredFile,
+    contents: &[u8],
+    create: fn(&Directory, &FileName, &[u8]) -> Result<(), DirectoryError>,
+) -> Result<(), StoreError> {
+    let folder = file.folder();
+    // Writing through the handle alone would be safe, but after a change of
+    // the path the findings would go where nobody looks for them.
+    let found = output.folder(&folder)?;
+    let ours = folders
+        .iter()
+        .any(|(path, held)| *path == folder && held.is_same(&found));
+    if !ours {
+        return Err(StoreError::Replaced { folder });
+    }
+    create(&found, &file.name(), contents).map_err(|source| StoreError::Write { file, source })
 }
 
 /// @brief The output directory of a campaign that is running.
@@ -260,15 +333,11 @@ impl Files {
 #[derive(Debug)]
 pub struct Campaign {
     /// @brief Where everything is written.
-    files: Arc<Files>,
+    pub(crate) files: Arc<Files>,
     /// @brief The queue, whose entries can be parents.
-    queue: Queue,
-    /// @brief The number of the next crash.
-    next_crash: u32,
-    /// @brief The number of the next hang.
-    next_hang: u32,
-    /// @brief The number of the next crash that was not reproduced.
-    next_not_reproduced: u32,
+    pub(crate) queue: Queue,
+    /// @brief The numbers of the next findings.
+    pub(crate) next: Next,
 }
 
 impl Campaign {
@@ -304,6 +373,9 @@ impl Campaign {
     /// Nothing was created.
     ///
     /// @retval `Err(StoreError::Sync { .. })` The files may not be on the disk.
+    ///
+    /// @retval `Err(StoreError::InUse { .. })` Another process took the directory as soon as
+    /// it was one.
     ///
     /// @retval `Err(_)` A directory or a file cannot be created, as in
     /// [`Campaign::save`].
@@ -370,33 +442,40 @@ impl Campaign {
             .into_iter()
             .map(|seed| (seed.name, seed.bytes))
             .unzip();
-        let files = Files { output, folders };
-        let unsynced = Directory::create_file_unsynced;
+        let write = |file, contents: &[u8]| {
+            let unsynced = Directory::create_file_unsynced;
+            write_in(&output, &folders, file, contents, unsynced)
+        };
         let record = lineage::encode(&Lineage::Seed);
         let mut names = String::new();
         let seeds = seed_names.iter().zip(&bytes);
         for (input, (name, bytes)) in entries().zip(seeds) {
-            files.write_with(StoredFile::Lineage(input), record.as_bytes(), unsynced)?;
-            files.write_with(StoredFile::Input(input), bytes, unsynced)?;
+            write(StoredFile::Lineage(input), record.as_bytes())?;
+            write(StoredFile::Input(input), bytes)?;
             // Writing to a string does not fail.
             let _ = writeln!(names, "{:06} {} {name}", input.number(), bytes.len());
         }
-        files.write_with(StoredFile::Seeds, names.as_bytes(), unsynced)?;
+        write(StoredFile::Seeds, names.as_bytes())?;
         if let Some(parameters) = parameters {
-            files.write_with(StoredFile::Parameters, parameters.as_bytes(), unsynced)?;
+            write(StoredFile::Parameters, parameters.as_bytes())?;
         }
-        files.output.sync()?;
-        files.write(StoredFile::Format, FORMAT.as_bytes())?;
-        let files = Arc::new(files);
+        output.sync()?;
+        let format = FORMAT.as_bytes();
+        let durable = Directory::create_file;
+        write_in(&output, &folders, StoredFile::Format, format, durable)?;
+        let lock = output.lock(path)?;
+        let files = Arc::new(Files {
+            output,
+            folders,
+            _lock: lock,
+        });
         Ok(Self {
             queue: Queue {
                 entries: Arc::new(Mutex::new(bytes)),
                 files: Arc::clone(&files),
             },
             files,
-            next_crash: 0,
-            next_hang: 0,
-            next_not_reproduced: 0,
+            next: Next::default(),
         })
     }
 
@@ -490,22 +569,12 @@ impl Campaign {
     /// finding does not meet what this one left. After the other errors nothing
     /// was written and the number is free.
     pub fn save(&mut self, finding: &Finding<'_>) -> Result<SavedInput, StoreError> {
-        let (input, next) = match finding.kind {
-            FindingKind::Crashed { signal } => (
-                SavedInput::Crash {
-                    number: self.next_crash,
-                    signal,
-                },
-                &mut self.next_crash,
-            ),
-            FindingKind::TimedOut => (SavedInput::Hang(self.next_hang), &mut self.next_hang),
-            FindingKind::NotReproduced { signal } => (
-                SavedInput::NotReproduced {
-                    number: self.next_not_reproduced,
-                    signal,
-                },
-                &mut self.next_not_reproduced,
-            ),
+        let next = self.next.of(finding.kind);
+        let number = *next;
+        let input = match finding.kind {
+            FindingKind::Crashed { signal } => SavedInput::Crash { number, signal },
+            FindingKind::TimedOut => SavedInput::Hang(number),
+            FindingKind::NotReproduced { signal } => SavedInput::NotReproduced { number, signal },
         };
         let entries = self.queue.entry_count();
         let record = self
@@ -548,6 +617,24 @@ impl FindingSink for Campaign {
     /// failed.
     fn record(&mut self, finding: &Finding<'_>) -> Result<(), StoreError> {
         self.save(finding).map(drop)
+    }
+}
+
+impl CheckpointSink for Campaign {
+    /// @brief Stores where the campaign is, in `splicefuzz/checkpoint`.
+    ///
+    /// The new file takes the place of the old one when it is whole and on the disk, so
+    /// there is always one of the two.
+    ///
+    /// @param memento The bytes.
+    ///
+    /// @return Nothing. It is on the disk.
+    ///
+    /// @retval `Err(_)` It cannot be written, as in [`Campaign::save`].
+    fn checkpoint(&mut self, memento: &[u8]) -> Result<(), StoreError> {
+        let replace = Directory::replace_file;
+        self.files
+            .write_with(StoredFile::Checkpoint, memento, replace)
     }
 }
 
@@ -594,7 +681,7 @@ mod tests {
         };
         let path = std::env::temp_dir().join(format!("store-full-{}", std::process::id()));
         let mut campaign = Campaign::create(&path, vec![seed], StoreLimits::default()).unwrap();
-        campaign.next_hang = u32::MAX;
+        campaign.next.hang = u32::MAX;
         let error = campaign
             .save(&Finding {
                 kind: FindingKind::TimedOut,

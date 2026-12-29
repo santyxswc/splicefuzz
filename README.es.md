@@ -14,6 +14,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 - `splicefuzz cc` y `splicefuzz c++` compilan un programa, o un harness de libFuzzer, con el clang de serie para que informe de a cuáles de sus aristas llega una entrada. AddressSanitizer y UndefinedBehaviorSanitizer son opciones.
 - `splicefuzz fuzz` ejecuta ese programa con cambios al azar de unas semillas, sigue a partir de las entradas que llegan a algo nuevo y guarda las que lo hacen fallar o colgarse. Recorre su cola por ciclos y cambia más veces las entradas más prometedoras. Con `--trim`, además, acorta cada una de las nuevas. Con `--deterministic`, con la misma semilla de azar y el mismo número de ejecuciones guarda las mismas entradas, byte a byte, si el programa solo depende de su entrada y nada agota el tiempo ([`docs/reproducibility.md`](docs/reproducibility.md), en inglés). Con `--blind` acepta cualquier programa y no mira la cobertura.
+- Una campaña a la que mataron sigue con `fuzz --resume` desde el último punto de control que escribió. Con `--deterministic` deja los mismos archivos que una que nunca se cortó, por muchas veces que ocurra, si el programa no guarda nada de una entrada a la siguiente ([`docs/cli.md`](docs/cli.md#going-on-with-a-campaign), en inglés).
 - Con `splicefuzz cc --cmp`, el target puede decir además qué compara: números, los casos de un `switch` y lo que pasa a `memcmp`, `strcmp` y otras cuatro funciones. `fuzz --cmp` busca en la entrada un lado de cada comparación y escribe ahí el otro, y `fuzz --auto-dictionary` aprende las palabras del programa. Con ellas, una campaña pasa un número o una palabra que se compara de una sola vez, sin diccionario. Ninguna de las dos está activada por defecto, porque cada una fue un poco peor en una biblioteca de [la ablación](docs/ablation.md#comparisons) (en inglés). `showmap --cmp` lista las comparaciones de una entrada.
 - El target se ejecuta de una de tres maneras. Un programa con su propio `main` arranca una vez y hace una copia de sí mismo por cada entrada (un *forkserver*). Un harness de libFuzzer procesa muchas entradas en un solo proceso (modo *persistente*). Con `--executor forkexec`, cada entrada tiene un proceso nuevo.
 - Lo que un target que sigue vivo dice de sí mismo no basta para dar algo por hallazgo: cada fallo y cada tiempo agotado se repite en un proceso nuevo, que tiene la última palabra. Un fallo que ahí no se repite se guarda aparte, con las entradas que lo precedieron.
@@ -160,11 +161,11 @@ output     target/blind
 
 En [`docs/roadblocks.md`](docs/roadblocks.md) hay cincuenta campañas de cada tipo sobre este programa, con un presupuesto mayor: todas las que usan cobertura encuentran el error, y ninguna de las ciegas lo hace.
 
-Una campaña que se repite en otro directorio deja los mismos archivos. De la comparación solo quedan fuera el registro, que tiene tiempos, y lo que escribió el target, que puede tener direcciones de memoria. Primero sale el resumen, y después `diff` no encuentra diferencias:
+Una campaña que se repite en otro directorio deja los mismos archivos. De la comparación solo quedan fuera el registro y el punto de control, que tienen tiempos, y lo que escribió el target, que puede tener direcciones de memoria. Primero sale el resumen, y después `diff` no encuentra diferencias:
 
 ```sh
 ./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 9 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
-./dev.sh diff -r -x events.jsonl -x diagnostics target/guided target/again && echo equal
+./dev.sh diff -r -x events.jsonl -x diagnostics -x checkpoint target/guided target/again && echo equal
 ```
 
 ```text
@@ -359,7 +360,7 @@ sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: can
 output     target/reduced
 ```
 
-El directorio de salida de una campaña no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` y `target/reduced` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
+El directorio de salida de una campaña nueva no puede existir, salvo que esté vacío: para repetir la prueba, borra `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` y `target/reduced` con `./dev.sh rm -r`. Los valores que se dan al target con `--env` quedan escritos en `splicefuzz/parameters`, dentro de ese directorio, así que míralo antes de compartir uno.
 
 En [`docs/cli.md`](docs/cli.md) (en inglés) están todas las opciones y los códigos de salida, con un ejemplo de cada salida.
 

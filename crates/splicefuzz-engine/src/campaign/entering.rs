@@ -19,18 +19,13 @@ use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::mutation::apply;
 
+use super::resuming::{Place, TrimProgress};
 use super::{CampaignError, Cost, Life, Looked, PortsError, Run, StopReason};
-use crate::blocks::Blocks;
+use crate::blocks::{Blocks, SMALLEST_BLOCK};
 use crate::{
-    CalibrationOutcome, Candidate, Clock, Corpus, Event, EventSink, Executor, Feedback,
-    FindingKind, FindingSink, Scheduler, Stage, Standing, StopSignal, Trimming,
+    Calibration, CalibrationOutcome, Candidate, Clock, Corpus, Event, EventSink, Executor,
+    Feedback, FindingKind, FindingSink, Scheduler, Stage, Standing, StopSignal, Trimming,
 };
-
-/// @brief The smallest block that trimming removes, in bytes.
-///
-/// `afl-fuzz` has the same limit. Going down to single bytes costs one execution
-/// for each byte that stays, and leaves nothing for the mutator to overwrite.
-const SMALLEST_BLOCK: u32 = 4;
 
 /// @brief What trimming did, if it ran anything, and why the campaign ends, if it
 /// does.
@@ -41,15 +36,15 @@ type TrimmedOr<E> = Result<(Option<Trimming>, Option<StopReason>), E>;
 pub(super) struct Newcomer {
     /// @brief The entry that it is, if it is a seed. The corpus does not have the
     /// others yet.
-    seed: Option<EntryId>,
+    pub(super) seed: Option<EntryId>,
     /// @brief How many entries there are between it and a seed.
-    depth: u32,
+    pub(super) depth: u32,
     /// @brief The number of its first execution.
-    execution: u64,
+    pub(super) execution: u64,
     /// @brief How new what it reached is.
-    novelty: Novelty,
+    pub(super) novelty: Novelty,
     /// @brief Positions that were reached up to then.
-    positions: usize,
+    pub(super) positions: usize,
 }
 
 /// @brief What an execution without a block showed.
@@ -111,16 +106,38 @@ where
         &mut self,
         newcomer: Newcomer,
     ) -> Result<Option<StopReason>, PortsError<X, C, F>> {
+        self.enter_from(newcomer, None)
+    }
+
+    /// @brief Does the same with an input that may have entered in part before the campaign
+    /// was cut.
+    ///
+    /// @param newcomer What is known about the input.
+    ///
+    /// @param from How far it was: [`Place::Calibrating`] or [`Place::Trimming`]. With
+    /// `None` it starts.
+    ///
+    /// @return Why the campaign ends, if it ends in the middle.
+    ///
+    /// @retval `Err(_)` The errors of [`Run::enter`].
+    pub(super) fn enter_from(
+        &mut self,
+        newcomer: Newcomer,
+        from: Option<Place>,
+    ) -> Result<Option<StopReason>, PortsError<X, C, F>> {
         if let Some(limit) = self.config.trim.filter(|_| self.map_len != 0) {
-            return self.enter_trimmed(newcomer, limit);
+            return self.enter_trimmed(newcomer, limit, from);
         }
+        let earlier = earlier_runs(from);
         let entry = match newcomer.seed {
             Some(seed) => seed,
+            // It was added before its calibration, and comes from itself since then.
+            None if earlier.is_some() => self.parent,
             None => self.add(&newcomer)?,
         };
         let mut stop = None;
         if self.map_len != 0 {
-            let (calibration, reason) = self.calibrate(entry)?;
+            let (calibration, reason) = self.calibrate(entry, newcomer, earlier)?;
             self.ports.events.emit(&Event::Calibrated(calibration));
             stop = reason;
         }
@@ -135,6 +152,8 @@ where
     ///
     /// @param limit Most executions of the trimming.
     ///
+    /// @param from How far it was, as in [`Run::enter_from`].
+    ///
     /// @return Why the campaign ends, if it ends in the middle.
     ///
     /// @retval `Err(_)` The errors of [`Run::enter`].
@@ -142,19 +161,36 @@ where
         &mut self,
         newcomer: Newcomer,
         limit: NonZeroU32,
+        from: Option<Place>,
     ) -> Result<Option<StopReason>, PortsError<X, C, F>> {
         // The number that it will have. Nothing else is added before.
         let next = EntryId::new(self.ports.corpus.entry_count());
-        self.kept.clone_from(&self.input);
-        let calibrated = self.calibrate(newcomer.seed.unwrap_or(next));
+        let mut progress = None;
+        let calibrated = if let Some(Place::Trimming {
+            calibration,
+            progress: reached,
+            ..
+        }) = from
+        {
+            progress = Some(reached);
+            Ok((calibration, None))
+        } else {
+            self.kept.clone_from(&self.input);
+            let entry = newcomer.seed.unwrap_or(next);
+            self.calibrate(entry, newcomer, earlier_runs(from))
+        };
         let mut trimmed = Ok((None, None));
         if let Ok((calibration, stop)) = &calibrated {
-            if newcomer.seed.is_some() {
-                self.ports.events.emit(&Event::Calibrated(*calibration));
+            if progress.is_none() {
+                if newcomer.seed.is_some() {
+                    self.ports.events.emit(&Event::Calibrated(*calibration));
+                }
+                self.report_progress();
             }
-            self.report_progress();
             trimmed = match calibration.outcome {
-                CalibrationOutcome::Stable | CalibrationOutcome::Unstable => self.trim(limit),
+                CalibrationOutcome::Stable | CalibrationOutcome::Unstable => {
+                    self.trim(limit, newcomer, *calibration, progress)
+                }
                 // It crashes, is late or uses too much now and then, or there is no time left.
                 CalibrationOutcome::Finding(_)
                 | CalibrationOutcome::Slow
@@ -204,6 +240,7 @@ where
             .corpus
             .add(&self.input, &self.lineage())
             .map_err(|source| CampaignError::Entry { execution, source })?;
+        self.note_entry();
         self.ports.events.emit(&Event::EntryAdded {
             entry,
             parent: self.parent,
@@ -263,6 +300,12 @@ where
     ///
     /// @param limit Most executions.
     ///
+    /// @param newcomer What is known about the entry.
+    ///
+    /// @param calibration What its calibration found.
+    ///
+    /// @param from How far it was before the campaign was cut, if it had begun.
+    ///
     /// @return What it did, for the entry 0, or `None` if nothing was run, and why
     /// the campaign ends, if it does.
     ///
@@ -270,15 +313,37 @@ where
     ///
     /// @post `kept` has the shortest form that was found, also after an error, and
     /// `ops` has the removals that lead to it.
-    fn trim(&mut self, limit: NonZeroU32) -> TrimmedOr<PortsError<X, C, F>> {
-        let before = self.kept.len();
-        let mut blocks = Blocks::new(before, SMALLEST_BLOCK);
-        let mut executions: u32 = 0;
+    fn trim(
+        &mut self,
+        limit: NonZeroU32,
+        newcomer: Newcomer,
+        calibration: Calibration,
+        from: Option<TrimProgress>,
+    ) -> TrimmedOr<PortsError<X, C, F>> {
+        let TrimProgress {
+            mut blocks,
+            mut executions,
+            before,
+        } = from.unwrap_or_else(|| TrimProgress {
+            blocks: Blocks::new(self.kept.len(), SMALLEST_BLOCK),
+            executions: 0,
+            before: self.kept.len(),
+        });
         let mut stop = None;
-        while executions < limit.get()
-            && let Some(op) = blocks.next()
-        {
-            stop = self.stop_reason();
+        while executions < limit.get() {
+            let progress = TrimProgress {
+                blocks,
+                executions,
+                before,
+            };
+            let Some(op) = blocks.next() else {
+                break;
+            };
+            stop = self.pause(&Place::Trimming {
+                newcomer,
+                calibration,
+                progress,
+            })?;
             if stop.is_some() {
                 break;
             }
@@ -345,5 +410,17 @@ where
                 }
             }
         })
+    }
+}
+
+/// @brief Says how often an input was run before the campaign was cut.
+///
+/// @param from How far it was.
+///
+/// @return The number, or `None` if its calibration did not begin.
+const fn earlier_runs(from: Option<Place>) -> Option<u32> {
+    match from {
+        Some(Place::Calibrating { runs, .. }) => Some(runs),
+        _ => None,
     }
 }

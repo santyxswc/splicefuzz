@@ -14,6 +14,10 @@ use alloc::vec::Vec;
 
 use splicefuzz_core::coverage::PathId;
 
+use crate::memento::{
+    Expected, MementoError, Reader, Resumable, Writer, read_sparse, write_sparse,
+};
+
 /// @brief Bits of the number of a counter.
 const BITS: u32 = 18;
 
@@ -60,6 +64,27 @@ impl PathCounts {
     #[must_use]
     pub fn count(&self, path: PathId) -> u32 {
         self.counts.get(slot(path)).copied().unwrap_or(0)
+    }
+}
+
+impl Resumable for PathCounts {
+    /// @brief Writes the counters that are not zero.
+    ///
+    /// @param to Where they go.
+    fn save(&self, to: &mut Writer) {
+        write_sparse(to, &self.counts);
+    }
+
+    /// @brief Takes the counters.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param _known Not needed: the table has a fixed size.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, _known: &Expected) -> Result<(), MementoError> {
+        *self = Self::new();
+        read_sparse(from, &mut self.counts)
     }
 }
 

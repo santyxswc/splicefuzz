@@ -17,8 +17,8 @@ use std::time::Duration;
 use splicefuzz::sandbox::RESTART;
 use splicefuzz::{
     BlockSizes, ComparisonReport, Cost, Coverage, ExecutorKind, FindingCounts, FindingKind,
-    FuzzReport, LimitOptions, LineageReport, QueueWork, Reproducibility, Schedule, Signal,
-    StopReason, Summary, signal_name,
+    FuzzReport, LimitOptions, LineageReport, QueueWork, Reproducibility, Resumption, Schedule,
+    Signal, StopReason, Summary, signal_name,
 };
 
 use super::{bytes, limits, path, sandbox, tenths};
@@ -48,6 +48,55 @@ pub fn started(seed: u64, entries: u32, map_len: usize, executor: Option<Executo
     };
     let executor = executor.map_or_else(String::new, |kind| format!(", {} executor", kind.name()));
     format!("started    --seed {seed}, {seeds} in the queue{map}{executor}\n")
+}
+
+/// @brief Writes the line for a campaign that goes on.
+///
+/// @param seed The seed of the random decisions.
+///
+/// @param entries How many entries the queue has.
+///
+/// @param from From where it goes on.
+///
+/// @param executor How the inputs are run, if it is known.
+///
+/// @return The line, with its line feed.
+pub fn resumed(
+    seed: u64,
+    entries: u32,
+    from: &Resumption,
+    executor: Option<ExecutorKind>,
+) -> String {
+    let entries = if entries == 1 {
+        "1 entry".to_owned()
+    } else {
+        format!("{entries} entries")
+    };
+    let executor = executor.map_or_else(String::new, |kind| format!(", {} executor", kind.name()));
+    format!(
+        "resumed    --seed {seed}, {}, {entries} in the queue{executor}\n",
+        whence(from)
+    )
+}
+
+/// @brief Says from where a campaign went on.
+///
+/// @param from What is known.
+///
+/// @return The words.
+fn whence(from: &Resumption) -> String {
+    let removed = match (from.taken_back.entries, from.taken_back.findings) {
+        (0, 0) => String::new(),
+        (entries, findings) => format!(
+            ", without {} that came after it",
+            plural(entries.saturating_add(findings), "input")
+        ),
+    };
+    format!(
+        "from execution {}{removed}, {} so far",
+        from.executions,
+        plural(from.times.into(), "resume")
+    )
 }
 
 /// @brief Writes a line that says how a campaign is going.
@@ -122,15 +171,18 @@ pub fn fuzz(report: &FuzzReport, style: Style) -> String {
     } else {
         Tone::Good
     };
-    let mut lines = vec![
-        format!("seed       {}", report.seed),
+    let mut lines = vec![format!("seed       {}", report.seed)];
+    if let Some(from) = &report.resumed {
+        lines.push(format!("resumed    {}", whence(from)));
+    }
+    lines.extend([
         format!("ended      {stop}"),
         format!("ran        {}", pace(summary.executions, summary.elapsed)),
         format!(
             "findings   {}",
             style.paint(tone, totals(&summary.findings))
         ),
-    ];
+    ]);
     for (kind, counts) in &summary.findings {
         let known = if summary.coverage.is_some() {
             format!(", {} with nothing new", counts.known_trace)

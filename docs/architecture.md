@@ -7,19 +7,20 @@ This document describes the code that exists and the rules it is checked against
 | Crate | Layer | Contents |
 | --- | --- | --- |
 | [`splicefuzz-core`](../crates/splicefuzz-core) | `pure` | `Verdict`, `Signal` and `Resource`: what one execution of the target ended as. `Escaped`: bytes that the target controls, made safe to print. `coverage`: what an execution reached, and whether it is new, described [below](#how-coverage-is-judged). `comparison`: two operands that a target compared, and where. `dictionary`: the parser of dictionaries in the format of AFL. `rng`: the random generator, with a stream for each consumer. `mutation`: changes to an input as data, and `apply`, which performs them. `lineage`: where an input comes from, and the text record that says it |
-| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `triage`: runs the findings of a campaign and puts them in groups. `tmin`: makes an input smaller while an `Oracle` says that it does the same. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `cmin`: runs every input of a corpus and [chooses a few](#how-a-corpus-is-reduced). `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. `comparisons`: does the same with [what the target compared](#how-a-target-reports-its-comparisons). The ports it needs are described [below](#how-a-campaign-runs) |
+| [`splicefuzz-engine`](../crates/splicefuzz-engine) | `pure` | `Executor`: the port through which a target is run. `repro`: runs it once and reads its report. `triage`: runs the findings of a campaign and puts them in groups. `tmin`: makes an input smaller while an `Oracle` says that it does the same. `campaign`: the loop of the fuzzer, which decides what is a finding, which ones are saved and which inputs are kept. It uses coverage if the executor reports it. `Memento`: a campaign as bytes, [to go on from there](#how-a-campaign-goes-on). `cmin`: runs every input of a corpus and [chooses a few](#how-a-corpus-is-reduced). `showmap`: runs the target once and says which positions it reached and where they are, through the port `Symbolizer`. `comparisons`: does the same with [what the target compared](#how-a-target-reports-its-comparisons). The ports it needs are described [below](#how-a-campaign-runs) |
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations, with the words of a dictionary if it has one. `splice`: the start of one input and the end of another. `walk`: every small change of an input, in order. `InputToState`: [what the target compares its input with](#input-to-state), written over it. `stages`: the four as [the stages of a campaign](#what-a-turn-does), by its configuration |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan` and `parse_ubsan`: the parsers of the reports of AddressSanitizer and UndefinedBehaviorSanitizer, which are text that the target writes. `diagnose`: [what happened](#what-is-said-about-a-crash), from the verdict and that text. `SignaturePolicy`: which crashes are the same bug. `assess`: how bad a kind of error usually is, and its CWE. `TriageReport` and `markdown`: the findings in groups, and their page. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, `decode_log`, which reads [its comparisons](#how-a-target-reports-its-comparisons), the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
 | [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host. `sandbox`, `auxiliary` and `reserved`: [the confinement](#the-sandbox) of the target and of the fuzzer |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | Three executors: `ForkExec` starts a new process for each input, `Forkserver` has a child of a target that stays alive for each one, and `Persistent` runs many in one child. `Retrying` and `Confirming` go around the last two in a [campaign](#the-executors-of-a-campaign). `Session`: the [target that stays alive](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
-| [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it, and `load_dictionary` a dictionary. `CorpusDirectory`: writes a directory that has only inputs. `ReportDirectory`: writes the one of a triage. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), lists its findings, and rebuilds a saved input from its seed |
+| [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it, and `load_dictionary` a dictionary. `CorpusDirectory`: writes a directory that has only inputs. `ReportDirectory`: writes the one of a triage. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `Existing`: a campaign that goes on, and what is taken back from its directory. `OutputDirectory`: reads the [output directory](output-directory.md), lists its findings, and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common. `triage` and `sarif`: a `TriageReport` as JSON and as SARIF 2.1.0 |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `cmin`, `lineage`, `repro`, `triage`, `tmin` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
 | [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries. `escaping-engine`: a fuzzer that attacks its machine, for the tests of [its confinement](#the-engine-and-the-auxiliary-process) |
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. The table can have coverage: a word that is compared byte by byte, loops, and positions that change between runs. Its own tests are those of `campaign` |
+| [`splicefuzz-chaos`](../testing/chaos) | `tool` | What the chaos suite needs: a campaign that is started, killed at a moment that a seed chooses, and resumed; the processes that are left; and two output directories compared file by file. The tests are in [`crates/splicefuzz-cli/tests/chaos`](../crates/splicefuzz-cli/tests/chaos) |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
 The tests of the program itself are in [`crates/splicefuzz-cli/tests`](../crates/splicefuzz-cli/tests) and not in `testing/e2e`: cargo tells only the tests of the same package where a binary is. They take the compiled programs from `splicefuzz-e2e`. They are also apart because they start processes with the standard library, which the sweep of an executor in the same process would kill. The tests of the executor with the memory that a target shares are in `testing/e2e` too. Those of the runtime alone, and those of `Session`, are in [`crates/splicefuzz/tests`](../crates/splicefuzz/tests), because they start targets with the `system` crate, which a `tool` crate may not use.
@@ -316,7 +317,7 @@ The target counts how many times it passed through each of its edges, one byte f
 | `Feedback` | How new what an execution reached is. It is not asked if the executor reports no coverage |
 | `Scheduler` | Which entry has the next turn, and how many inputs are made in it: its *energy*. It is told about each entry that can be mutated, and what each input reached |
 | `Stage` | To make the inputs of a turn, one after another |
-| `FindingSink` | To save a finding with its lineage |
+| `FindingSink` | To save a finding with its lineage. `CheckpointSink`, for a campaign that can go on, also stores a checkpoint |
 | `EventSink` | Nothing: it is told what happens |
 | `Clock` | How long the campaign has been running |
 | `StopSignal` | Whether somebody wants it to end |
@@ -464,6 +465,45 @@ A calibration run that crashes or times out is a finding of that entry, with no 
 **A path is resolved once.** The output directory is opened once, and everything else is relative to that descriptor, one name at a time and without following links. A link that somebody plants during the campaign is refused.
 
 **What is read back is hostile again.** `rebuild` follows the lineage of an input to its seed, which can be many entries away, performs the operations with `apply`, and compares each step with the stored file.
+
+## How a campaign goes on
+
+`resumable` is `campaign`, and writes down now and then where it is. `resume` goes on from there. The reasons for the design are in [ADR 0018](adr/0018-checkpoint-as-a-memento.md).
+
+**The campaign can be cut in two between any two executions.** It asks in one place whether it has to end, before each execution, and there it is also written down. The place can be in the middle of the seeds, of a turn, of a calibration or of a trimming, and a memento says which. After a resume it goes on at that place. So nothing in the engine depends on whether it was cut.
+
+### What a checkpoint has
+
+Each port that remembers something implements `Resumable`: it writes its state, and takes it back. The five parts:
+
+| Part | What it has | Why |
+| --- | --- | --- |
+| Head | The size and the hash of the target, and a hash of the parameters | It is the same campaign |
+| | The budget, the executions and the time so far, how many times it was resumed | The budget is for all of it, and the summary too |
+| | Positions of the map, seeds, entries, the counts of each kind of finding, bytes of the log | What the directory has to have, what is newer, and the limits and numbers of the next findings |
+| Campaign | Both random streams | Every decision comes from them |
+| | The entries that can be mutated, with their depth and turns, the cycle, and the turn that is running | What is chosen next |
+| | The positions that ever changed between runs | They are not judged |
+| | The place. For an input that enters: its bytes, its lineage, what its first run reached, what changed since then, and how far the trimming is | It goes on in the middle |
+| | A hash of the queue, and one of the findings | The files are the ones that the rest is about |
+| | The deadline, and the counters of the summary | The deadline came from runs that are over |
+| Feedback | What completed runs, crashes and timeouts reached so far | What is new |
+| Scheduler | For each entry its cost, its path and when it had its last turn; the best entry of each position; how often each path was taken | The energy and the order |
+| Stages | What is left of the stage that runs, the words that were learned, and the replacements that are planned | The next input of the turn |
+
+A map is written as runs of zeros and other bytes, and numbers with 7 bits in each byte.
+
+What is not in it: the bytes of the queue, which are in the directory; what a harness keeps in its memory; and which inputs its process ran before.
+
+### What happens on a resume
+
+1. The lock is taken, and the parameters and the target are read and compared with the options.
+2. The auxiliary process is started, with every start of the target that will be needed, and the engine confines itself. This is as in a new campaign, but nothing is created.
+3. The checkpoint is read, then the entries and the findings that it speaks of. The target is asked for the length of its map. All of it is compared, and each port takes its state.
+4. What is newer is removed, and the log gets its end back. Only from here on something in the directory changes.
+5. The event `resumed` is written, a checkpoint is made, and the campaign goes on.
+
+`Directory` in `splicefuzz-os` does the steps on the disk: a file is written and synced under another name, renamed, and its directory is synced. In a build with debug assertions, the variable `SPLICEFUZZ_TEST_DIE_AT_STEP` makes the program kill itself before the step with that number. The chaos suite uses it to cut between any two of them. A release does not have it.
 
 ## How a corpus is reduced
 

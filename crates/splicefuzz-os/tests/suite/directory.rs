@@ -404,3 +404,106 @@ fn a_log_is_new_and_grows_at_its_end() {
     assert_eq!(error.to_string(), "the system could not create the file");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_file_is_replaced_whole_and_a_link_is_not_followed() {
+    let path = directory("replace-file");
+    let handle = Directory::open(&path).unwrap();
+    handle.replace_file(&name("state"), b"first").unwrap();
+    assert_eq!(fs::read(path.join("state")).unwrap(), b"first");
+    assert_eq!(mode(&path.join("state")), 0o600);
+    handle.replace_file(&name("state"), b"2").unwrap();
+    assert_eq!(fs::read(path.join("state")).unwrap(), b"2");
+
+    fs::write(path.join("other"), "untouched").unwrap();
+    symlink("other", path.join("link")).unwrap();
+    handle.replace_file(&name("link"), b"new").unwrap();
+    assert_eq!(fs::read(path.join("other")).unwrap(), b"untouched");
+    assert_eq!(fs::read(path.join("link")).unwrap(), b"new");
+    assert!(!path.join("link").is_symlink());
+
+    fs::create_dir(path.join("folder")).unwrap();
+    let error = handle.replace_file(&name("folder"), b"x").unwrap_err();
+    let renaming = Operation::Rename;
+    assert!(
+        matches!(error, DirectoryError::System { operation, .. } if operation == renaming),
+        "{error:?}"
+    );
+    // Nothing is left of the attempt.
+    assert_eq!(handle.names(10).unwrap().len(), 4);
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_log_goes_on_after_its_first_bytes() {
+    use std::io::Write as _;
+
+    let path = directory("continue");
+    let handle = Directory::open(&path).unwrap();
+    let log = name("log");
+    fs::write(path.join("log"), "one\ntwo\nthr").unwrap();
+    let (mut file, more) = handle.continue_log(&log, 8).unwrap();
+    assert_eq!(more, 3);
+    file.write_all(b"new\n").unwrap();
+    assert_eq!(fs::read(path.join("log")).unwrap(), b"one\ntwo\nnew\n");
+    let (_, more) = handle.continue_log(&log, 12).unwrap();
+    assert_eq!(more, 0);
+
+    let error = handle.continue_log(&log, 13).unwrap_err();
+    assert!(matches!(error, DirectoryError::Shorter { expected: 13 }));
+    assert_eq!(error.to_string(), "it has less than 13 bytes");
+    assert!(error.source().is_none());
+    assert_eq!(fs::read(path.join("log")).unwrap(), b"one\ntwo\nnew\n");
+
+    symlink("log", path.join("link")).unwrap();
+    let error = handle.continue_log(&name("link"), 0).unwrap_err();
+    assert!(matches!(error, DirectoryError::Link), "{error:?}");
+    for (other, kind) in [
+        ("missing", ErrorKind::NotFound),
+        ("dir", ErrorKind::InvalidInput),
+    ] {
+        fs::create_dir_all(path.join("dir")).unwrap();
+        let error = handle.continue_log(&name(other), 0).unwrap_err();
+        let DirectoryError::System { source, .. } = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(source.kind(), kind);
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_file_is_removed_and_nothing_that_a_link_leads_to() {
+    let path = directory("remove");
+    let handle = Directory::open(&path).unwrap();
+    fs::write(path.join("file"), "x").unwrap();
+    symlink("file", path.join("link")).unwrap();
+    fs::create_dir(path.join("folder")).unwrap();
+    assert!(handle.remove_file(&name("link")).unwrap());
+    assert!(path.join("file").exists());
+    assert!(handle.remove_file(&name("file")).unwrap());
+    assert!(!handle.remove_file(&name("file")).unwrap());
+    let error = handle.remove_file(&name("folder")).unwrap_err();
+    assert_eq!(error.to_string(), "the system could not remove the file");
+    assert!(path.join("folder").exists());
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn only_one_has_the_lock() {
+    let path = directory("lock");
+    let handle = Directory::open(&path).unwrap();
+    fs::write(path.join("file"), "x").unwrap();
+    symlink("file", path.join("link")).unwrap();
+    let lock = handle.lock(&name("file")).unwrap();
+    let error = handle.lock(&name("file")).unwrap_err();
+    assert!(matches!(error, DirectoryError::Locked), "{error:?}");
+    assert_eq!(error.to_string(), "another process has its lock");
+    drop(lock);
+    drop(handle.lock(&name("file")).unwrap());
+    let error = handle.lock(&name("link")).unwrap_err();
+    assert!(matches!(error, DirectoryError::Link), "{error:?}");
+    let error = handle.lock(&name("missing")).unwrap_err();
+    assert_eq!(error.to_string(), "the system could not lock the file");
+    fs::remove_dir_all(path).unwrap();
+}

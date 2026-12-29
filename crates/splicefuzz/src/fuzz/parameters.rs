@@ -57,14 +57,13 @@ pub fn describe(
     limits: &ResourceLimits,
     sandbox: &SandboxReport,
 ) -> String {
-    let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
     let executions = match config.budget {
         Budget::Executions(u64::MAX) | Budget::Duration(_) => "none".to_owned(),
         Budget::Executions(executions) => executions.to_string(),
     };
-    let (coverage, max_edges) = match options.coverage {
-        CoverageMode::Off => ("blind", "none".to_owned()),
-        CoverageMode::Guards { maximum } => ("edges", maximum.to_string()),
+    let max_edges = match options.coverage {
+        CoverageMode::Off => "none".to_owned(),
+        CoverageMode::Guards { maximum } => maximum.to_string(),
     };
     let scheduling = Scheduling::from(config);
     let mutating = Mutating::from(config);
@@ -77,11 +76,12 @@ pub fn describe(
     };
     line("version", env!("CARGO_PKG_VERSION").to_owned());
     line("seed", config.seed.to_string());
+    line("deterministic", switch(options.deterministic));
     line("max-len", havoc.max_len.to_string());
     line("max-block", havoc.max_block.to_string());
     line("max-stack", havoc.max_stack.to_string());
     line("max-findings", config.max_findings_per_kind.to_string());
-    line("coverage", coverage.to_owned());
+    line("coverage", coverage(options.coverage).to_owned());
     line("max-edges", max_edges);
     line("buckets", json::buckets(config.buckets).to_owned());
     line("calibration-runs", config.calibration_runs.to_string());
@@ -124,17 +124,42 @@ pub fn describe(
     for (name, value) in confinement(options, sandbox) {
         line(name, value);
     }
-    line("target", escaped(&options.target));
-    for argument in &options.args {
-        line("argument", escaped(argument));
-    }
-    for (name, value) in &options.env {
-        line("env", format!("{}={}", escaped(name), escaped(value)));
-    }
+    target(options, &mut text);
     for word in words.tokens() {
-        line("token", quoted(word));
+        // Writing to a string does not fail.
+        let _ = writeln!(text, "token {}", quoted(word));
     }
     text
+}
+
+/// @brief Names what is looked at.
+///
+/// @param mode The coverage.
+///
+/// @return `blind` or `edges`.
+pub const fn coverage(mode: CoverageMode) -> &'static str {
+    match mode {
+        CoverageMode::Off => "blind",
+        CoverageMode::Guards { .. } => "edges",
+    }
+}
+
+/// @brief Writes down what is run.
+///
+/// @param options The options.
+///
+/// @param\[in,out\] text Receives a line for the program, for each argument and for each
+/// variable.
+pub fn target(options: &FuzzOptions, text: &mut String) {
+    let escaped = |text: &OsStr| Escaped::new(text.as_bytes()).to_string();
+    // Writing to a string does not fail.
+    let _ = writeln!(text, "target {}", escaped(&options.target));
+    for argument in &options.args {
+        let _ = writeln!(text, "argument {}", escaped(argument));
+    }
+    for (name, value) in &options.env {
+        let _ = writeln!(text, "env {}={}", escaped(name), escaped(value));
+    }
 }
 
 /// @brief Writes down where the target runs.
@@ -263,7 +288,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "splicefuzz-parameters 1\nversion {version}\nseed 7\nmax-len 64\nmax-block 4096\n\
+                "splicefuzz-parameters 1\nversion {version}\nseed 7\ndeterministic off\nmax-len 64\nmax-block 4096\n\
                  max-stack 64\nmax-findings 8\n\
                  coverage edges\nmax-edges 1048576\nbuckets v5\ncalibration-runs 5\n\
                  schedule explore\nfavored on\ncost time\ntrim-executions none\n\

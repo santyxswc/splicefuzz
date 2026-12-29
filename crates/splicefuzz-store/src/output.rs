@@ -16,11 +16,14 @@ use std::path::{Path, PathBuf};
 
 use splicefuzz_core::lineage::{self, EntryId, Lineage};
 use splicefuzz_core::mutation::{MutationOp, apply_all};
-use splicefuzz_os::directory::{Directory, DirectoryError, Operation};
+use splicefuzz_os::directory::{Directory, DirectoryError, Lock, Operation};
 use splicefuzz_os::reserved::Reserved;
 
 use crate::error::StoreError;
 use crate::layout::{FORMAT, FORMAT_START, MAX_EARLIER, SavedInput, StoredFile, own_name};
+
+/// @brief Most names directly in an output directory that is resumed.
+const MAX_ROOT: usize = 1 << 16;
 
 /// @brief How large the files of an output directory can be.
 ///
@@ -376,6 +379,13 @@ impl OutputDirectory {
         &self.limits
     }
 
+    /// @brief Changes the limits.
+    ///
+    /// @param limits The new ones.
+    pub(crate) fn set_limits(&mut self, limits: StoreLimits) {
+        self.limits = limits;
+    }
+
     /// @brief Opens a directory of the layout, without following a link at any
     /// level.
     ///
@@ -429,6 +439,67 @@ impl OutputDirectory {
             .map_err(|source| StoreError::Write { file, source })
     }
 
+    /// @brief Takes the lock of the directory, which is the one of the file with the
+    /// version: it is never replaced.
+    ///
+    /// @param path The directory, for the error.
+    ///
+    /// @return The lock.
+    ///
+    /// @retval `Err(StoreError::InUse { .. })` Another process has it.
+    ///
+    /// @retval `Err(StoreError::Folder { .. })` The system refused.
+    pub(crate) fn lock(&self, path: &Path) -> Result<Lock, StoreError> {
+        let file = StoredFile::Format;
+        let folder = file.folder();
+        self.folder(&folder)?
+            .lock(&file.name())
+            .map_err(|source| match source {
+                DirectoryError::Locked => StoreError::InUse {
+                    path: path.to_owned(),
+                },
+                source => StoreError::Folder { folder, source },
+            })
+    }
+
+    /// @brief Checks that the log has what it had. Nothing changes.
+    ///
+    /// @param len How many bytes that is.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(StoreError::Log { .. })` It has fewer, or cannot be read.
+    pub(crate) fn check_log(&self, len: u64) -> Result<(), StoreError> {
+        let file = StoredFile::Events;
+        match self.root.file_size(&file.name()) {
+            Ok(found) if found < len => Err(StoreError::Log {
+                source: DirectoryError::Shorter { expected: len },
+            }),
+            Ok(_) => Ok(()),
+            Err(source) => Err(StoreError::Read { file, source }),
+        }
+    }
+
+    /// @brief Goes on with the log after its first bytes.
+    ///
+    /// @param len How many stay.
+    ///
+    /// @return The log, open for writing at its end, and how many bytes went.
+    ///
+    /// @retval `Err(StoreError::Log { .. })` It cannot be read or written.
+    pub(crate) fn continue_log(&self, len: u64) -> Result<(File, u64), StoreError> {
+        // What was being written when a process was killed, also this same copy.
+        let clean = || {
+            for name in self.root.names(MAX_ROOT)? {
+                if name.is_temporary() {
+                    self.root.remove_file(&name)?;
+                }
+            }
+            self.root.continue_log(&StoredFile::Events.name(), len)
+        };
+        clean().map_err(|source| StoreError::Log { source })
+    }
+
     /// @brief Reads a file.
     ///
     /// @param file The file.
@@ -440,7 +511,7 @@ impl OutputDirectory {
     /// @return Nothing.
     ///
     /// @retval `Err(_)` The same as [`OutputDirectory::input`].
-    fn read(
+    pub(crate) fn read(
         &self,
         file: StoredFile,
         maximum: u64,

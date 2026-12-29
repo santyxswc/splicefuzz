@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use alloc::{borrow::ToOwned as _, format};
 use core::fmt;
 
-use splicefuzz_core::Escaped;
+use splicefuzz_core::{Escaped, Fnv};
 
 use crate::{AccessKind, Cause, ErrorKind, Frame, Stack, UbsanKind};
 
@@ -232,7 +232,7 @@ impl SignaturePolicy {
             hash.write(b"\n");
         }
         Signature {
-            hash: hash.0,
+            hash: hash.number(),
             kind: shorten(kind),
             frames: frames.into_iter().map(shorten).collect(),
         }
@@ -391,28 +391,4 @@ fn shorten(mut part: String) -> String {
         part.push_str(" bytes omitted]");
     }
     part
-}
-
-/// @brief The hash FNV-1a of 64 bits (G. Fowler, L. C. Noll and K.-P. Vo).
-///
-/// It is not made to resist somebody who looks for collisions. Nothing here needs that:
-/// a target that wants two crashes to look the same writes the same report twice.
-struct Fnv(u64);
-
-impl Fnv {
-    /// @brief Starts a hash.
-    ///
-    /// @return The hash of no bytes.
-    const fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-
-    /// @brief Adds bytes.
-    ///
-    /// @param bytes The bytes.
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
 }

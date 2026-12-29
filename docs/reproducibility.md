@@ -8,7 +8,7 @@ It holds with `--blind`, and with coverage if the campaign has `--deterministic`
 
 The **reproducible part** of the output directory: `queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds`, `splicefuzz/parameters` and, if the target gave words, `splicefuzz/auto-dictionary`. The files have the same names and the same bytes. What each one contains is specified in [`output-directory.md`](output-directory.md#the-part-that-repeats).
 
-Two things are left out because they change in each run: `events.jsonl` and `splicefuzz/diagnostics/`. [The last section](#what-does-not-repeat) says why.
+Three things are left out because they change in each run: `events.jsonl`, `splicefuzz/checkpoint` and `splicefuzz/diagnostics/`. [The last section](#what-does-not-repeat) says why.
 
 ## Check it by hand
 
@@ -22,7 +22,7 @@ The target is [`magic-bytes.c`](../targets/roadblocks/magic-bytes.c), the one of
 ./dev.sh sh -c 'mkdir -p target/letters && printf AAAAAAAA > target/letters/a'
 ./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/first --seed 7 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
 ./dev.sh target/release/splicefuzz fuzz -i target/letters -o target/second --seed 7 --max-len 48 --budget 20000x --deterministic -- target/magic-bytes
-./dev.sh diff -r -x events.jsonl -x diagnostics target/first target/second && echo equal
+./dev.sh diff -r -x events.jsonl -x diagnostics -x checkpoint target/first target/second && echo equal
 ```
 
 `diff` finds nothing to say, so the last command prints one word:
@@ -65,6 +65,30 @@ Two tests do the same comparison in every change: `the_same_seed_leaves_the_same
 - **With coverage, how it was compiled.** The compiler, its version, its options and the sanitizers decide which edges there are and which number each one has. So the same source gives another campaign when it is built in another way, also if the program does the same. A library that it loads counts too, if it is instrumented. To repeat a campaign on another machine, take the compiled program and not only the source.
 
 `--deterministic` refuses a budget in time and makes the progress depend on the number of executions, so that the log has the same events too. An entry then costs what its trace says and not the time that it takes, so with coverage it makes other inputs than a campaign without it. It also keeps the deadline at 1 s if there is no `--timeout`. Without `--deterministic` the deadline comes from how long the seeds took, so another run has another one. That changes nothing in the inputs as long as no execution reaches it.
+
+### A campaign that is cut and goes on
+
+**A campaign with `--deterministic` that is cut at any moment and resumed, any number of times, leaves the same files as one that was never cut.** What is equal is the reproducible part, as above. How to do it is in [`cli.md`](cli.md#going-on-with-a-campaign), and how it works in [ADR 0018](adr/0018-checkpoint-as-a-memento.md). This is a campaign that is killed after a second and a half, and the same one without that:
+
+```sh
+./dev.sh sh -c 'timeout -s KILL 1.5 target/release/splicefuzz fuzz -i target/letters -o target/cut --seed 7 --max-len 48 --budget 20000x --deterministic --checkpoint-every 1000 -- target/magic-bytes'
+./dev.sh target/release/splicefuzz fuzz --resume -o target/cut -- target/magic-bytes
+./dev.sh diff -r -x events.jsonl -x diagnostics -x checkpoint target/first target/cut && echo equal
+```
+
+The tests are the ones of the chaos suite ([`main.rs`](../crates/splicefuzz-cli/tests/chaos/main.rs)). `a_hundred_cuts_change_nothing` kills campaigns a hundred times over the three executors, at moments that a fixed seed chooses, and compares every file with the ones of a campaign that ran in one go. `a_campaign_goes_on_from_every_place_as_if_it_had_not_been_cut`, in [`resuming.rs`](../testing/synthetic/tests/suite/resuming.rs), does it in the engine, and compares the events too.
+
+It holds under the conditions of this whole document, and these can break it in particular:
+
+- **A harness that keeps something from one input to the next**, with `persistent`. The process of the target is a new one after a resume, and has forgotten it. The borders between processes move too. The same is true of `forkserver` if the target reads the clock or random numbers before its `main`.
+- **An execution that reaches its deadline**, as in any campaign.
+- **Another limit or another sandbox than before.** They can change on a resume, and the target can then end in another way. splicefuzz warns if they did.
+- **The earlier inputs of a crash that was not reproduced**, the files `before:`. They are what the same process had run, and after a resume that is less. Such a crash is a sign of the first point.
+- **A library that the target loads.** Only the program itself is compared with the one of the start.
+
+Without `--deterministic` a campaign goes on too, from the same state. It does not repeat, cut or not, if the time of an entry decides something.
+
+With a budget that is a time, the time before the checkpoint counts, and the time while nothing ran does not.
 
 ### The time of an entry
 
@@ -130,7 +154,7 @@ What can make the comparisons of an input change:
 ```sh
 splicefuzz fuzz -i seeds -o many --seed 3 --budget 10000x --deterministic -- ./harness
 splicefuzz fuzz -i seeds -o one --seed 3 --budget 10000x --deterministic --iterations 1 -- ./harness
-diff -r -x events.jsonl -x diagnostics many one
+diff -r -x events.jsonl -x diagnostics -x checkpoint many one
 ```
 
 Without state, only the line `iterations` differs. A stability below 100 % and files in `not-reproduced/` are other signs of it.
@@ -217,7 +241,8 @@ The file, its record or something that it comes from was changed or damaged afte
 ## What does not repeat
 
 - **`splicefuzz/diagnostics/`** has what the target wrote on its standard error. A report of AddressSanitizer has the number of the process and addresses, and both change in each execution.
-- **`events.jsonl`** has times. In a campaign with `--deterministic` the rest of it repeats: the same events in the same order.
+- **`events.jsonl`** has times. In a campaign with `--deterministic` the rest of it repeats: the same events in the same order. One that was resumed also has the events `resumed`.
+- **`splicefuzz/checkpoint`** has times too: how long the campaign took so far, and how long its quickest and slowest runs.
 - **The number of executions per second**, and so where a campaign with a budget in time ends.
 
 They are kept apart so that the rest can be compared without a filter that understands it.

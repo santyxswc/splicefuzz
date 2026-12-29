@@ -165,6 +165,35 @@ pub enum StoreError {
         /// @brief The input.
         input: SavedInput,
     },
+    /// @brief Another process works in the directory.
+    #[error("{} is in use by another process", Escaped::truncated(path.as_os_str().as_bytes(), SHOWN))]
+    InUse {
+        /// @brief The directory.
+        path: PathBuf,
+    },
+    /// @brief The campaign was never written down, so it cannot go on.
+    #[error("the campaign has no checkpoint")]
+    NoCheckpoint,
+    /// @brief A file that is a text has other bytes.
+    #[error("{file} is not a text")]
+    NotText {
+        /// @brief The file.
+        file: StoredFile,
+    },
+    /// @brief The log of the campaign cannot be gone on with.
+    #[error("cannot go on with the log {}", StoredFile::Events)]
+    Log {
+        /// @brief The reason.
+        source: DirectoryError,
+    },
+    /// @brief What is newer than the checkpoint was not removed.
+    #[error("cannot take back what {folder} has after the checkpoint")]
+    TakeBack {
+        /// @brief The directory, inside the output directory.
+        folder: String,
+        /// @brief The reason.
+        source: DirectoryError,
+    },
     /// @brief The system could not say that the files of a new campaign are on
     /// the disk.
     #[error("cannot make the new campaign durable")]

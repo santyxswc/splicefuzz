@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "testing/contract", "testing/e2e", "testing/synthetic", "xtask"]
+members = ["crates/*", "testing/chaos", "testing/contract", "testing/e2e", "testing/synthetic", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -93,6 +93,11 @@ external = ["serde", "thiserror"]
 layer = "app"
 depends-on = ["splicefuzz"]
 external = ["clap", "serde_json"]
+
+[workspace.metadata.layers.splicefuzz-chaos]
+layer = "tool"
+depends-on = ["splicefuzz-contract", "splicefuzz-core"]
+external = ["serde_json"]
 
 [workspace.metadata.layers.splicefuzz-contract]
 layer = "tool"

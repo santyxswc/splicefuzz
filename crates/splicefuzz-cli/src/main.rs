@@ -49,7 +49,6 @@ mod value;
 
 use std::process::ExitCode;
 
-use clap::Parser;
 use clap::error::ErrorKind;
 use splicefuzz::{Escaped, Language};
 
@@ -71,11 +70,11 @@ fn main() -> ExitCode {
     if let Some(language) = words.next().as_deref().and_then(cc::language) {
         return cc::run_as_compiler(language, words.collect());
     }
-    let exit = match Arguments::try_parse() {
-        Ok(arguments) => match arguments.command {
+    let exit = match Arguments::read() {
+        Ok((arguments, given)) => match arguments.command {
             Command::Cc(options) => return cc::run(Language::C, options),
             Command::Cxx(options) => return cc::run(Language::Cxx, options),
-            Command::Fuzz(options) => fuzz::run(options),
+            Command::Fuzz(options) => fuzz::run(options, &given),
             Command::Lineage(options) => lineage::run(&options),
             Command::Repro(options) => repro::run(options),
             Command::Showmap(options) => showmap::run(options),

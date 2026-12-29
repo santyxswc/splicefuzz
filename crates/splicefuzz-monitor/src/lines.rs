@@ -15,7 +15,8 @@ use std::num::NonZeroU32;
 
 use serde::Serialize;
 use splicefuzz_engine::{
-    Calibration, CalibrationOutcome, Event, EventSink, Origin, Summary, Trimming,
+    Calibration, CalibrationOutcome, CampaignConfig, Event, EventSink, FindingKind, Origin,
+    Summary, TakenBack, Trimming,
 };
 
 use crate::json::{
@@ -59,6 +60,19 @@ enum Body {
         /// @brief The coverage. Left out if the executor reports none.
         #[serde(skip_serializing_if = "Option::is_none")]
         coverage: Option<Announced>,
+    },
+    /// @brief A campaign goes on.
+    Resumed {
+        /// @brief How many times it did, with this one.
+        times: u32,
+        /// @brief Executions before it.
+        executions: u64,
+        /// @brief Entries of the queue.
+        entries: u32,
+        /// @brief When it ends by itself.
+        budget: Option<Amount>,
+        /// @brief What was newer than the checkpoint, and was removed.
+        taken_back: Removed,
     },
     /// @brief How the inputs are run.
     ExecutorChosen {
@@ -226,6 +240,32 @@ struct Announced {
     scheduling: Scheduling,
 }
 
+/// @brief What was removed before a campaign went on.
+#[derive(Serialize)]
+struct Removed {
+    /// @brief Entries of the queue.
+    entries: u64,
+    /// @brief Findings.
+    findings: u64,
+    /// @brief Bytes of the log.
+    log_bytes: u64,
+}
+
+impl From<TakenBack> for Removed {
+    /// @brief Takes the numbers.
+    ///
+    /// @param taken_back What was removed.
+    ///
+    /// @return Its serialized form.
+    fn from(taken_back: TakenBack) -> Self {
+        Self {
+            entries: taken_back.entries,
+            findings: taken_back.findings,
+            log_bytes: taken_back.log_bytes,
+        }
+    }
+}
+
 impl From<&Calibration> for Body {
     /// @brief Describes a calibration.
     ///
@@ -292,6 +332,55 @@ impl From<&Summary> for Body {
     }
 }
 
+/// @brief Describes the start of a campaign.
+///
+/// @param config Its configuration.
+///
+/// @param entries How many seeds it has.
+///
+/// @param map_len Positions of the map. 0 without coverage.
+///
+/// @return What its line says.
+fn started(config: &CampaignConfig, entries: u32, map_len: usize) -> Body {
+    Body::Started {
+        seed: config.seed.to_string(),
+        entries,
+        budget: Amount::of_budget(config.budget),
+        progress: config.progress.into(),
+        max_findings: config.max_findings_per_kind.get(),
+        deterministic: config.is_deterministic(),
+        mutations: config.into(),
+        coverage: (map_len > 0).then(|| Announced {
+            map_len,
+            buckets: json::buckets(config.buckets),
+            calibration_runs: config.calibration_runs.get(),
+            scheduling: config.into(),
+        }),
+    }
+}
+
+/// @brief Describes a finding.
+///
+/// @param kind Its kind.
+///
+/// @param execution The execution that made it.
+///
+/// @param origin Where its input comes from.
+///
+/// @return What its line says.
+fn finding(kind: FindingKind, execution: u64, origin: Origin) -> Body {
+    let (parent, operations) = match origin {
+        Origin::Seed { entry } => (entry, 0),
+        Origin::Derived { parent, operations } => (parent, operations),
+    };
+    Body::FindingSaved {
+        verdict: kind.into(),
+        execution,
+        parent: parent.number(),
+        operations,
+    }
+}
+
 impl From<&Event> for Body {
     /// @brief Describes an event.
     ///
@@ -304,20 +393,20 @@ impl From<&Event> for Body {
                 config,
                 entries,
                 map_len,
-            } => Self::Started {
-                seed: config.seed.to_string(),
+            } => started(config, *entries, *map_len),
+            Event::Resumed {
+                config,
+                times,
+                executions,
+                entries,
+                map_len: _,
+                taken_back,
+            } => Self::Resumed {
+                times: *times,
+                executions: *executions,
                 entries: *entries,
                 budget: Amount::of_budget(config.budget),
-                progress: config.progress.into(),
-                max_findings: config.max_findings_per_kind.get(),
-                deterministic: config.is_deterministic(),
-                mutations: config.into(),
-                coverage: (*map_len > 0).then(|| Announced {
-                    map_len: *map_len,
-                    buckets: json::buckets(config.buckets),
-                    calibration_runs: config.calibration_runs.get(),
-                    scheduling: config.into(),
-                }),
+                taken_back: (*taken_back).into(),
             },
             Event::SeedRun {
                 entry,
@@ -339,18 +428,7 @@ impl From<&Event> for Body {
                 kind,
                 execution,
                 origin,
-            } => {
-                let (parent, operations) = match *origin {
-                    Origin::Seed { entry } => (entry, 0),
-                    Origin::Derived { parent, operations } => (parent, operations),
-                };
-                Self::FindingSaved {
-                    verdict: (*kind).into(),
-                    execution: *execution,
-                    parent: parent.number(),
-                    operations,
-                }
-            }
+            } => finding(*kind, *execution, *origin),
             Event::EntryAdded {
                 entry,
                 parent,
@@ -434,6 +512,9 @@ pub struct JsonLines<W> {
     writer: W,
     /// @brief The first error.
     error: Option<io::Error>,
+    /// @brief Bytes of the lines that were written whole, with those of an earlier
+    /// process.
+    len: u64,
 }
 
 impl<W: Write> JsonLines<W> {
@@ -444,10 +525,29 @@ impl<W: Write> JsonLines<W> {
     ///
     /// @return The sink.
     pub const fn new(writer: W) -> Self {
+        Self::after(writer, 0)
+    }
+
+    /// @brief Goes on with the lines of an earlier process.
+    ///
+    /// @param writer Where they go, after what is there.
+    ///
+    /// @param len How many bytes are there.
+    ///
+    /// @return The sink.
+    pub const fn after(writer: W, len: u64) -> Self {
         Self {
             writer,
             error: None,
+            len,
         }
+    }
+
+    /// @brief Gives the writer, for whoever has to wait until the lines are safe.
+    ///
+    /// @return It. Whatever is written to it is not counted.
+    pub const fn writer(&mut self) -> &mut W {
+        &mut self.writer
     }
 
     /// @brief Writes how the inputs are run.
@@ -511,7 +611,11 @@ impl<W: Write> JsonLines<W> {
             .map_err(io::Error::from)
             .and_then(|mut line| {
                 line.push(b'\n');
-                self.writer.write_all(&line)
+                self.writer.write_all(&line)?;
+                self.len = self
+                    .len
+                    .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+                Ok(())
             })
             .err();
     }
@@ -523,5 +627,12 @@ impl<W: Write> EventSink for JsonLines<W> {
     /// @param event The event.
     fn emit(&mut self, event: &Event) {
         self.write(event.into());
+    }
+
+    /// @brief Counts the bytes.
+    ///
+    /// @return Those of every line that was written whole.
+    fn position(&mut self) -> Option<u64> {
+        Some(self.len)
     }
 }

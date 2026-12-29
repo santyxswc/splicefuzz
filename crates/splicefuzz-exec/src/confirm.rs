@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use splicefuzz_core::coverage::{Raw, Trace};
 use splicefuzz_core::{Signal, Verdict};
-use splicefuzz_engine::{ComparisonLog, Evidence, Execution, Executor, Standing};
+use splicefuzz_engine::{ComparisonLog, Doubts, Evidence, Execution, Executor, Standing};
 
 use crate::coverage::TargetGuards;
 use crate::fork_exec::{ExecError, ForkExec};
@@ -609,6 +609,26 @@ where
     fn log_comparisons(&mut self, wanted: bool) {
         self.fast.log_comparisons(wanted);
         self.clean.log_comparisons(wanted);
+    }
+
+    /// @brief Gives the counts that a campaign keeps when it is cut.
+    ///
+    /// @return They.
+    fn doubts(&self) -> Doubts {
+        Doubts {
+            confirmations: self.tally.confirmations,
+            suspicious: self.tally.suspicious,
+            incomplete_sweeps: self.tally.incomplete_sweeps,
+        }
+    }
+
+    /// @brief Goes on with the counts of an executor before this one.
+    ///
+    /// @param doubts What it counted.
+    fn resume_from(&mut self, doubts: Doubts) {
+        self.tally.confirmations = doubts.confirmations;
+        self.tally.suspicious = doubts.suspicious;
+        self.tally.incomplete_sweeps = doubts.incomplete_sweeps;
     }
 
     /// @brief Gives what the target compared.

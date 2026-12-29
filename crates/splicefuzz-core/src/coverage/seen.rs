@@ -95,6 +95,30 @@ impl Positions {
         self.count
     }
 
+    /// @brief Makes a set out of its marks.
+    ///
+    /// @param marks One for each position of the map: 0 if it is not in the set, and
+    /// anything else if it is.
+    ///
+    /// @return The set.
+    #[must_use]
+    pub fn from_marks(mut marks: Vec<u8>) -> Self {
+        let mut count: usize = 0;
+        for mark in marks.iter_mut().filter(|mark| **mark != 0) {
+            *mark = u8::MAX;
+            count = count.saturating_add(1);
+        }
+        Self { marks, count }
+    }
+
+    /// @brief Gives the marks.
+    ///
+    /// @return One for each position: 0xff for those of the set, and 0 for the others.
+    #[must_use]
+    pub fn marks(&self) -> &[u8] {
+        &self.marks
+    }
+
     /// @brief Looks for a position.
     ///
     /// @param position The position.
@@ -223,6 +247,36 @@ impl Seen {
             bits: vec![0; len],
             positions: 0,
         }
+    }
+
+    /// @brief Makes a map out of what was seen.
+    ///
+    /// @param bits The bits of the buckets of each position, as [`Seen::bits`] gives
+    /// them. Any bytes are valid.
+    ///
+    /// @return The map.
+    ///
+    /// @example
+    ///
+    /// ```
+    /// use splicefuzz_core::coverage::Seen;
+    ///
+    /// let seen = Seen::from_bits(vec![0, 3, 128]);
+    /// assert_eq!((seen.map_len(), seen.positions()), (3, 2));
+    /// assert_eq!(seen.bits(), [0, 3, 128]);
+    /// ```
+    #[must_use]
+    pub fn from_bits(bits: Vec<u8>) -> Self {
+        let positions = bits.iter().filter(|bits| **bits != 0).count();
+        Self { bits, positions }
+    }
+
+    /// @brief Gives what was seen.
+    ///
+    /// @return The bits of the buckets of each position.
+    #[must_use]
+    pub fn bits(&self) -> &[u8] {
+        &self.bits
     }
 
     /// @brief Counts the positions of the map.

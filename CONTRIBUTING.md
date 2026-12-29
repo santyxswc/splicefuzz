@@ -106,6 +106,19 @@ The gates of the [roadblocks](docs/roadblocks.md) take minutes, so `cargo test` 
     --run-ignored only --success-output final -E 'test(/^roadblocks::/)'
 ```
 
+The chaos suite kills campaigns, resumes them and compares what is left. A few cuts are part of the tests above. The rest takes some minutes, is ignored by `cargo test` and has a job of its own in CI. Run it after a change in what a campaign remembers, in the store, or in how processes end:
+
+```sh
+./dev.sh env SPLICEFUZZ_TEST_NAMESPACES=denied SPLICEFUZZ_TEST_LANDLOCK=available \
+    cargo nextest run --locked --package splicefuzz-cli --run-ignored all --success-output final \
+    -E 'binary(chaos) & !test(namespaces)'
+./dev.sh userns env SPLICEFUZZ_TEST_NAMESPACES=available SPLICEFUZZ_TEST_LANDLOCK=available \
+    cargo nextest run --locked --package splicefuzz-cli --run-ignored all --success-output final \
+    -E 'binary(chaos) & test(namespaces)'
+```
+
+It needs a build with debug assertions, which is the default. The moments of the cuts come from a fixed number that each test prints, but not what the campaign is doing then: that depends on the machine. If one fails, keep its output. **New state in the engine, in a scheduler or in a stage has to be in its `Resumable`**, or a campaign that goes on is another one. The tests in `testing/synthetic/tests/suite/resuming.rs` find most of that in seconds.
+
 Another job compiles and fuzzes a target with clang 14, the oldest supported one. The development image only has the newest.
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
@@ -142,7 +155,7 @@ The last one is for the fuzz targets, a workspace of their own. It needs `./dev.
 
 ## Fuzzing
 
-The code that reads hostile input, such as what the target writes or a lineage record, is fuzzed with libFuzzer, and so are the mutations. The targets are in `fuzz/fuzz_targets/`, and each one asserts properties of the result, not only that there is no crash. Run them for a number of seconds each:
+The code that reads hostile input, such as what the target writes, a lineage record or a checkpoint, is fuzzed with libFuzzer, and so are the mutations. The targets are in `fuzz/fuzz_targets/`, and each one asserts properties of the result, not only that there is no crash. Run them for a number of seconds each:
 
 ```sh
 ./dev.sh fetch fuzz

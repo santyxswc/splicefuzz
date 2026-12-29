@@ -10,27 +10,32 @@
 //! @brief What the schedules cost, and what they give over many seeds.
 //!
 //! These are measurements and not tests: they print what `docs/roadblocks.md` and
-//! `docs/architecture.md` have. Run them with optimizations:
+//! `docs/architecture.md` and `docs/performance.md` have. Run them with optimizations:
 //! `cargo nextest run --cargo-profile release --package splicefuzz-synthetic
 //! --run-ignored only --success-output final`.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
+use std::convert::Infallible;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::{
     Buckets, Classified, LengthMismatch, PathId, Positions, Raw, Trace,
 };
 use splicefuzz_core::dictionary::Dictionary;
+use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::rng::Rng;
 use splicefuzz_engine::{
-    BlockSizes, Budget, CampaignConfig, Candidate, Choice, Configured, CycleState, Cycles,
-    PathCounts, Ports, Power, Schedule, Scheduler, campaign,
+    BlockSizes, Budget, CampaignConfig, Candidate, Checkpoints, Choice, Configured, CycleState,
+    Cycles, Execution, Executor, Memento, Parts, PathCounts, Ports, Power, Restored, Schedule,
+    Scheduler, Subject, TakenBack, campaign, resumable, resume,
 };
-use splicefuzz_mutators::{Havoc, HavocConfig, stages};
-use splicefuzz_synthetic::{StopFlag, SyntheticTarget, ports};
+use splicefuzz_mutators::{Havoc, HavocConfig, Stages, stages};
+use splicefuzz_synthetic::{
+    MemoryCorpus, StagedPorts, StopFlag, SyntheticTarget, ports, scheduled, with_stages,
+};
 
 use crate::support::After;
 
@@ -422,6 +427,141 @@ fn how_long_the_scheduler_takes() {
         println!(
             "map of {map_len}: {first:?} to add each of the first 100 entries, {last:?} each of \
              the last 100 of {ENTRIES}, {observe:?} to count a path, {choose:?} to choose"
+        );
+    }
+}
+
+/// @brief A target with a large map, in which each seed reaches something of its own.
+#[derive(Debug, Clone, Copy)]
+struct Wide {
+    /// @brief How many seeds there are. No other input reaches anything new.
+    seeds: u32,
+}
+
+impl Wide {
+    /// @brief Positions of the map.
+    const MAP_LEN: usize = 1 << 16;
+}
+
+impl Executor for Wide {
+    type Error = Infallible;
+
+    /// @brief Gives the length of the map.
+    ///
+    /// @return It.
+    fn map_len(&self) -> usize {
+        Self::MAP_LEN
+    }
+
+    /// @brief Reaches the first positions, as every input does, and one that the number at
+    /// the start of the input chooses.
+    ///
+    /// @param input The input.
+    ///
+    /// @param\[out\] trace What it reached.
+    ///
+    /// @return A normal end.
+    ///
+    /// @retval `Err(_)` Never.
+    fn run(&mut self, input: &[u8], trace: &mut Trace<Raw>) -> Result<Execution, Infallible> {
+        trace.reset(Self::MAP_LEN);
+        let (all, own) = trace.counts_mut().split_at_mut(3000);
+        all.fill(1);
+        let number = input
+            .first_chunk()
+            .map_or(0, |bytes| u32::from_le_bytes(*bytes));
+        if let Some(count) = own.get_mut(usize::try_from(number % self.seeds).unwrap()) {
+            *count = 1;
+        }
+        Ok(Execution::firm(
+            Verdict::Completed { exit_code: 0 },
+            Duration::from_micros(50),
+        ))
+    }
+
+    /// @brief Gives nothing.
+    ///
+    /// @return No bytes.
+    fn diagnostics(&self) -> &[u8] {
+        &[]
+    }
+}
+
+/// @brief Makes the ports of a campaign with many seeds.
+///
+/// @param seeds How many.
+///
+/// @param config The configuration.
+///
+/// @return They.
+fn wide(seeds: u32, config: &CampaignConfig) -> StagedPorts<Wide, Stages> {
+    let bounds = HavocConfig::default();
+    let nothing = Dictionary::new(Vec::new());
+    let inputs = (0..seeds).map(|number| {
+        let mut input = number.to_le_bytes().to_vec();
+        input.resize(200, b'x');
+        input
+    });
+    let usual = ports(Wide { seeds }, inputs, Havoc::new(bounds));
+    scheduled(
+        with_stages(usual, stages(&config.mutations, bounds, &nothing)),
+        config,
+    )
+}
+
+#[test]
+#[ignore = "a measurement, which passes whatever it finds"]
+fn how_large_a_checkpoint_is_and_how_long_it_takes() {
+    const MADE: u32 = 50;
+    let checkpoints = |every| Checkpoints {
+        every: NonZeroU64::new(every),
+        subject: Subject::default(),
+    };
+    // Each seed is trimmed, and its short form is another entry.
+    for seeds in [5, 500, 5000] {
+        let config = |executions| CampaignConfig::new(1, Budget::Executions(executions));
+        let first = config(u64::from(seeds) * 20);
+        let mut before = wide(seeds, &first);
+        let done = resumable(&mut before, &first, &checkpoints(u64::MAX)).unwrap();
+        let bytes = before.findings.mementos.last().unwrap();
+
+        let more = config(done.executions + u64::from(MADE));
+        let go_on = |every| {
+            let mut ports = wide(seeds, &more);
+            // What the stop itself added is newer than the checkpoint.
+            let kept = (0..Memento::decode(bytes).unwrap().entries()).map(EntryId::new);
+            ports.corpus = MemoryCorpus::new(kept.map(|entry| before.corpus.bytes(entry)));
+            let start = Instant::now();
+            let memento = Memento::decode(bytes).unwrap();
+            let state = Parts {
+                corpus: &mut ports.corpus,
+                feedback: &mut ports.feedback,
+                scheduler: &mut ports.scheduler,
+                stages: &mut ports.stages,
+            };
+            let found = Vec::new();
+            let restored = Restored::new(&memento, &more, Wide::MAP_LEN, state, found).unwrap();
+            let read = start.elapsed();
+            let start = Instant::now();
+            let taken = TakenBack::default();
+            resume(&mut ports, &more, &checkpoints(every), restored, taken).unwrap();
+            (read, start.elapsed(), ports.findings.mementos.len())
+        };
+        let mut rounds: Vec<_> = (0..9)
+            .map(|_| {
+                let ((read, with, count), (_, without, _)) = (go_on(1), go_on(0));
+                let made = with.saturating_sub(without) / u32::try_from(count).unwrap();
+                (made, read)
+            })
+            .collect();
+        rounds.sort_unstable();
+        let made = rounds[rounds.len() / 2].0;
+        rounds.sort_unstable_by_key(|(_, read)| *read);
+        let read = rounds[rounds.len() / 2].1;
+        println!(
+            "{} entries: {} bytes, made in {made:?}, read and checked in {read:?}",
+            Memento::decode(bytes).unwrap().entries(),
+            bytes.len()
         );
     }
 }

@@ -14,6 +14,10 @@ use alloc::vec::Vec;
 
 use splicefuzz_core::coverage::{Classified, LengthMismatch, Positions, Trace};
 
+use crate::memento::{
+    Expected, MementoError, Reader, Resumable, Writer, read_sparse, write_sparse,
+};
+
 /// @brief One entry of the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Entrant {
@@ -205,6 +209,42 @@ impl Favored {
     #[must_use]
     pub const fn positions(&self) -> usize {
         self.positions
+    }
+}
+
+impl Resumable for Favored {
+    /// @brief Writes the costs, and the best entry of each position. The rest follows from
+    /// them.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        for entry in &self.entries {
+            to.number(entry.cost);
+        }
+        write_sparse(to, &self.best);
+    }
+
+    /// @brief Takes the costs and the best entries.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param expected How many entries there have to be, and the length of the map.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        *self = Self::new(expected.map_len);
+        for _ in 0..expected.parents {
+            let cost = from.number()?;
+            self.entries.push(Entrant { cost, wins: 0 });
+        }
+        read_sparse(from, &mut self.best)?;
+        for mark in self.best.iter().filter(|mark| **mark != 0) {
+            let holder = entrant(&mut self.entries, *mark).ok_or_else(|| from.invalid())?;
+            self.count = self.count.saturating_add(usize::from(holder.wins == 0));
+            holder.wins = holder.wins.saturating_add(1);
+            self.positions = self.positions.saturating_add(1);
+        }
+        Ok(())
     }
 }
 

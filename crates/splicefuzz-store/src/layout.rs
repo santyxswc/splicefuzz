@@ -175,6 +175,8 @@ pub enum StoredFile {
     Parameters,
     /// @brief The log of what happened in the campaign.
     Events,
+    /// @brief Where the campaign was the last time that it was written down.
+    Checkpoint,
     /// @brief The words that the target compared, as a dictionary.
     Dictionary,
     /// @brief The bytes of an input.
@@ -197,7 +199,9 @@ impl StoredFile {
     pub(crate) fn folder(self) -> String {
         match self {
             Self::Events => String::new(),
-            Self::Format | Self::Seeds | Self::Parameters | Self::Dictionary => OWN.to_owned(),
+            Self::Format | Self::Seeds | Self::Parameters | Self::Checkpoint | Self::Dictionary => {
+                OWN.to_owned()
+            }
             Self::Input(input) | Self::Before(input, _) => input.kind().to_owned(),
             Self::Lineage(input) => format!("{OWN}/lineage/{}", input.kind()),
             Self::Diagnostics(input) => format!("{OWN}/diagnostics/{}", input.kind()),
@@ -212,6 +216,7 @@ impl StoredFile {
             Self::Format => "format".to_owned(),
             Self::Seeds => "seeds".to_owned(),
             Self::Parameters => "parameters".to_owned(),
+            Self::Checkpoint => "checkpoint".to_owned(),
             Self::Events => "events.jsonl".to_owned(),
             Self::Dictionary => "auto-dictionary".to_owned(),
             Self::Input(
@@ -307,6 +312,7 @@ mod tests {
             StoredFile::Format,
             StoredFile::Seeds,
             StoredFile::Parameters,
+            StoredFile::Checkpoint,
             StoredFile::Dictionary,
             StoredFile::Input(id),
             StoredFile::Lineage(id),

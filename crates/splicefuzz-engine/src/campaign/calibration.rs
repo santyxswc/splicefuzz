@@ -14,6 +14,8 @@ use core::mem;
 use splicefuzz_core::coverage::LengthMismatch;
 use splicefuzz_core::lineage::EntryId;
 
+use super::entering::Newcomer;
+use super::resuming::Place;
 use super::{CampaignError, Looked, PortsError, Run, StopReason};
 use crate::{
     Calibration, CalibrationOutcome, Clock, Corpus, Ending, EventSink, Executor, Feedback,
@@ -47,6 +49,11 @@ where
     /// @param entry The entry, whose bytes are in the working buffer. It can be one
     /// that the corpus does not have yet.
     ///
+    /// @param newcomer What is known about it.
+    ///
+    /// @param earlier How many times it was run before the campaign was cut, if that was in
+    /// its calibration. Then this goes on with it.
+    ///
     /// @return What it found, which was not announced yet, and why the campaign
     /// ends, if its budget was spent or a stop was requested before the last run.
     ///
@@ -54,17 +61,25 @@ where
     pub(super) fn calibrate(
         &mut self,
         entry: EntryId,
+        newcomer: Newcomer,
+        earlier: Option<u32>,
     ) -> Result<(Calibration, Option<StopReason>), PortsError<X, C, F>> {
-        // The buffer of the run before becomes the one of the next.
-        mem::swap(&mut self.first, &mut self.last);
-        self.changed.clear();
-        self.quickest = self.took;
-        let mut runs: u32 = 1;
+        if earlier.is_none() {
+            // The buffer of the run before becomes the one of the next.
+            mem::swap(&mut self.first, &mut self.last);
+            self.changed.clear();
+            self.quickest = self.took;
+        }
+        let mut runs = earlier.unwrap_or(1);
         let mut looked = Looked::Completed;
         loop {
             let complete =
                 looked != Looked::Completed || runs >= self.config.calibration_runs.get();
-            let stop = if complete { None } else { self.stop_reason() };
+            let stop = if complete {
+                None
+            } else {
+                self.pause(&Place::Calibrating { newcomer, runs })?
+            };
             if complete || stop.is_some() {
                 let found = self.finish_calibration(entry, runs, looked, complete)?;
                 return Ok((found, stop));

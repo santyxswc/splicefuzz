@@ -13,6 +13,12 @@ use core::num::NonZeroU32;
 
 use splicefuzz_core::mutation::MutationOp;
 
+/// @brief The smallest block that the trimming of a campaign removes, in bytes.
+///
+/// `afl-fuzz` has the same limit. Going down to single bytes costs one execution
+/// for each byte that stays, and leaves nothing for the mutator to overwrite.
+pub const SMALLEST_BLOCK: u32 = 4;
+
 /// @brief The blocks to remove from an input, one after the other.
 ///
 /// The trimming of a campaign and [`tmin`](crate::tmin()) use them.
@@ -60,6 +66,32 @@ impl Blocks {
             end: len,
             given: 0,
         }
+    }
+
+    /// @brief Goes on with an input whose blocks were tried in part, down to the smallest
+    /// ones of the trimming.
+    ///
+    /// @param len Its length now.
+    ///
+    /// @param size The first number of [`Blocks::place`].
+    ///
+    /// @param end The second one.
+    ///
+    /// @return The blocks that are left, or `None` if there is no such place.
+    pub fn resumed_at(len: usize, size: u32, end: u32) -> Option<Self> {
+        let whole = Self::new(len, SMALLEST_BLOCK);
+        (end <= whole.len && (size == 0 || size.is_power_of_two())).then_some(Self {
+            size,
+            end,
+            ..whole
+        })
+    }
+
+    /// @brief Says where it is, before the next block is asked for.
+    ///
+    /// @return The size of the blocks of this pass, and where the next one ends.
+    pub const fn place(&self) -> (u32, u32) {
+        (self.size, self.end)
     }
 
     /// @brief Gives the next block to try.

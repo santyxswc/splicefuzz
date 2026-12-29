@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use splicefuzz_core::lineage::{EntryId, Lineage};
 use splicefuzz_engine::{
-    Clock, Corpus, Event, EventSink, Finding, FindingKind, FindingSink, StopSignal, Summary,
+    CheckpointSink, Clock, Corpus, Event, EventSink, Finding, FindingKind, FindingSink, StopSignal,
+    Summary,
 };
 
 use crate::{Calls, Injected};
@@ -159,8 +160,12 @@ pub struct SavedFinding {
 pub struct MemoryFindings {
     /// @brief The findings, in the order in which they were recorded.
     pub saved: Vec<SavedFinding>,
+    /// @brief Every memento that was stored, in order.
+    pub mementos: Vec<Vec<u8>>,
     /// @brief The calls so far.
     calls: Calls,
+    /// @brief The mementos so far.
+    stores: Calls,
 }
 
 impl MemoryFindings {
@@ -173,6 +178,32 @@ impl MemoryFindings {
     pub fn fails_at(mut self, call: u64) -> Self {
         self.calls.failing = Some(call);
         self
+    }
+
+    /// @brief Makes the storing of one memento fail.
+    ///
+    /// @param call Its number, from 1.
+    ///
+    /// @return The sink.
+    #[must_use]
+    pub fn fails_to_store_at(mut self, call: u64) -> Self {
+        self.stores.failing = Some(call);
+        self
+    }
+}
+
+impl CheckpointSink for MemoryFindings {
+    /// @brief Keeps the memento, and those before it too.
+    ///
+    /// @param memento Its bytes.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(Injected)` It is the one that has to fail. Nothing was kept.
+    fn checkpoint(&mut self, memento: &[u8]) -> Result<(), Injected> {
+        self.stores.next()?;
+        self.mementos.push(memento.to_vec());
+        Ok(())
     }
 }
 
@@ -243,6 +274,13 @@ impl EventSink for Recorder {
     fn emit(&mut self, event: &Event) {
         self.events.push(event.clone());
     }
+
+    /// @brief Says how many events there are, as if each one were a byte.
+    ///
+    /// @return The number.
+    fn position(&mut self) -> Option<u64> {
+        u64::try_from(self.events.len()).ok()
+    }
 }
 
 /// @brief Sets every time to zero, to compare the events of two campaigns.
@@ -282,6 +320,7 @@ pub fn without_times(events: &[Event]) -> Vec<Event> {
                 timeout: Duration::ZERO,
             },
             Event::Started { .. }
+            | Event::Resumed { .. }
             | Event::SeedRun { .. }
             | Event::ReproducibilityLost { .. }
             | Event::EntryAdded { .. }

@@ -10,7 +10,7 @@
 //! @brief Tests of the traces, of their buckets and of what is new.
 
 use splicefuzz_core::coverage::{
-    Buckets, Classified, LengthMismatch, Novelty, Positions, Raw, Seen, Trace,
+    Buckets, Classified, LengthMismatch, Novelty, PathId, Positions, Raw, Seen, Trace,
 };
 use splicefuzz_core::rng::Rng;
 
@@ -299,4 +299,26 @@ fn lengths_that_do_not_agree_are_an_error_and_change_nothing() {
         found: 3,
     };
     assert_eq!(error.to_string(), "expected 4 positions of coverage, got 3");
+}
+
+#[test]
+fn what_was_reached_can_be_written_down_and_made_again() {
+    let (first, second) = (classified(&[1, 0, 9, 0, 3]), classified(&[1, 1, 9, 0, 4]));
+    let again = Trace::from_bits(first.bits().to_vec()).unwrap();
+    assert_eq!(again, first);
+    assert_eq!(Trace::from_bits(vec![1, 3]), None, "two buckets");
+
+    let mut set = Positions::new(5);
+    set.add_differences(&first, &second).unwrap();
+    assert_eq!(set.count(), 2);
+    assert_eq!(Positions::from_marks(set.marks().to_vec()), set);
+    // A mark is a mark, whatever its number is.
+    assert_eq!(Positions::from_marks(vec![0, 1, 0, 0, 7]), set);
+
+    let mut seen = Seen::new(5);
+    seen.merge(&first, &Positions::new(5)).unwrap();
+    assert_eq!(Seen::from_bits(seen.bits().to_vec()), seen);
+
+    let path = first.path(&set).unwrap();
+    assert_eq!(PathId::from_number(path.number()), path);
 }

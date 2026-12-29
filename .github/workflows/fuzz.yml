@@ -21,6 +21,7 @@ on:
       - "crates/splicefuzz-os/src/shared.rs"
       - "crates/splicefuzz-os/src/shared/**"
       - "fuzz/**"
+      - "testing/synthetic/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
   pull_request:
@@ -33,6 +34,7 @@ on:
       - "crates/splicefuzz-os/src/shared.rs"
       - "crates/splicefuzz-os/src/shared/**"
       - "fuzz/**"
+      - "testing/synthetic/**"
       - "deny.toml"
       - ".github/workflows/fuzz.yml"
   schedule:

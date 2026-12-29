@@ -68,6 +68,7 @@ fn report() -> FuzzReport {
         comparisons: None,
         seeds_used: 3,
         skipped: Vec::new(),
+        resumed: None,
         incomplete_sweeps: 0,
         cleanup_complete: true,
         limits: ResourceLimits {

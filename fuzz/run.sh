@@ -40,8 +40,8 @@ esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
 [ $# -gt 0 ] ||
-    set -- asan_report channel comparison_log coverage_map crash_signature dictionary \
-        favored_set lineage_record mutation_replay protocol symbols ubsan_report
+    set -- asan_report channel checkpoint comparison_log coverage_map crash_signature \
+        dictionary favored_set lineage_record mutation_replay protocol symbols ubsan_report
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -67,6 +67,18 @@ for target in "$@"; do
             printf '\7\377\0\0\2\10\377\0\12\377\0\2\10\377\0\13\377\0\5' \
                 >"$fuzz/corpus/$target/single"
             max_len=1000
+            ;;
+        checkpoint)
+            # A checkpoint as a small campaign writes it, and one with a byte changed. The
+            # target makes them itself: the first byte asks for that, two choose one of
+            # them, and four are a change.
+            seeds=
+            dictionary=
+            mkdir -p "$fuzz/corpus/$target"
+            printf '\1\0\0' >"$fuzz/corpus/$target/first"
+            printf '\1\200\0' >"$fuzz/corpus/$target/later"
+            printf '\1\200\0\4\3\0\1' >"$fuzz/corpus/$target/changed"
+            max_len=400
             ;;
         comparison_log)
             # Two records behind a right header: the numbers 0x42 and 7, of which

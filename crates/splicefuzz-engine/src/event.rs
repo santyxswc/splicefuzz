@@ -16,12 +16,12 @@ use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::lineage::EntryId;
 
-use crate::{CampaignConfig, Coverage, FindingCounts, FindingKind, QueueWork, Summary};
+use crate::{CampaignConfig, Coverage, FindingCounts, FindingKind, QueueWork, Summary, TakenBack};
 
 /// @brief Something that happened in a campaign.
 ///
-/// The order is fixed. [`Event::Started`] is the first and [`Event::Finished`]
-/// the last. What comes from one execution is announced in the order of the
+/// The order is fixed. [`Event::Started`] or [`Event::Resumed`] is the first and
+/// [`Event::Finished`] the last. What comes from one execution is announced in the order of the
 /// variants below. An entry that is trimmed is added after its calibration and its
 /// trimming, so the three events come together then, and the findings and the
 /// progress of those executions come before them. A campaign that ends with an error emits no
@@ -41,6 +41,23 @@ pub enum Event {
         /// @brief How many positions the executor reports. With zero the campaign
         /// is blind.
         map_len: usize,
+    },
+    /// @brief A campaign that had ended, or was cut, goes on. It comes before everything
+    /// else that the process says about it, and instead of [`Event::Started`].
+    Resumed {
+        /// @brief The configuration. Its budget can be another one than before.
+        config: CampaignConfig,
+        /// @brief How many times it was resumed, with this one.
+        times: u32,
+        /// @brief Executions before it. What came after them in the process before is done
+        /// again.
+        executions: u64,
+        /// @brief Entries of the queue.
+        entries: u32,
+        /// @brief Positions that the executor reports.
+        map_len: usize,
+        /// @brief What was newer and is gone.
+        taken_back: TakenBack,
     },
     /// @brief A seed was run for the first time. There is one for each entry that
     /// the campaign starts with, unless it ends before.
@@ -249,6 +266,15 @@ pub trait EventSink {
     ///
     /// @param event The event.
     fn emit(&mut self, event: &Event);
+
+    /// @brief Says how many bytes were written, if the events are kept somewhere that
+    /// only grows. It is asked before a campaign is written down, and what is before
+    /// this place has to survive as long as the memento.
+    ///
+    /// @return The number, without an event that was written in part. `None` by default.
+    fn position(&mut self) -> Option<u64> {
+        None
+    }
 }
 
 impl EventSink for () {
@@ -265,5 +291,13 @@ impl<A: EventSink, B: EventSink> EventSink for (A, B) {
     fn emit(&mut self, event: &Event) {
         self.0.emit(event);
         self.1.emit(event);
+    }
+
+    /// @brief Asks both.
+    ///
+    /// @return What the first one that knows says.
+    fn position(&mut self) -> Option<u64> {
+        let (first, second) = (self.0.position(), self.1.position());
+        first.or(second)
     }
 }

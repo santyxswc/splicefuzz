@@ -12,6 +12,7 @@
 mod corpus;
 mod create;
 mod dictionary;
+mod existing;
 mod findings;
 mod links;
 mod listing;
