@@ -22,6 +22,8 @@
 //! * [`ResourceLimits`] says how much the target may use, and [`Runtimes`] which
 //!   sanitizers it has, on which the limit on its memory depends.
 //! * [`LlvmSymbolizer`] asks another process for the names of addresses.
+//! * [`ForkExec::plans`] and [`Launched::plans`] say before what they will start, for an
+//!   [`Auxiliary`] process that starts nothing else.
 //! * All of them start what they run in a [`Sandbox`], if they are given one. They
 //!   do not know whether they were.
 
@@ -48,10 +50,11 @@ pub use session::{
     Forking, Greeted, Launched, Outcome, Persisting, Run, SWEEP_INTERVAL, Session, SessionError,
     SessionSettings, Wait,
 };
+pub use splicefuzz_os::auxiliary::{Auxiliary, AuxiliaryLost};
 pub use splicefuzz_os::sandbox::{
     Denial, Hiding, Landlock, Layer, Layers, Sandbox, enter as enter_launcher,
 };
-pub use splicefuzz_os::spawn::{CoreDumps, LauncherLost, Protection, SpawnError, Sweep};
+pub use splicefuzz_os::spawn::{CoreDumps, LauncherLost, Plan, Protection, SpawnError, Sweep};
 pub use splicefuzz_proto::channel::{End, MessageError, Misuse, Refusal, Violation};
 pub use symbolizer::{LlvmSymbolizer, SymbolizerError};
 

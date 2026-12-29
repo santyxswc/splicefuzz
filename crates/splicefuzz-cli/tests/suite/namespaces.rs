@@ -35,7 +35,9 @@ use splicefuzz_e2e::{namespaces_are_promised as promised, program};
 use crate::campaign::{Place, SEEDS, finish, start};
 use crate::landlock;
 use crate::roadblocks::{Kind, Roadblock};
-use crate::support::{complaint, input, parse, repro, splicefuzz, stdout, take_sandbox, vacant};
+use crate::support::{
+    children, complaint, input, parse, repro, splicefuzz, starter, stdout, take_sandbox, vacant,
+};
 
 /// @brief The exit code of `escape` when it got nothing.
 pub const NOTHING: i64 = 7;
@@ -134,19 +136,6 @@ fn target_processes(mark: &str) -> Vec<u32> {
         program.is_ok_and(|path| path != crate::support::binary())
     };
     marked(mark).into_iter().filter(is_target).collect()
-}
-
-/// @brief Lists the processes that have a parent.
-///
-/// @param parent The parent.
-///
-/// @return Their PIDs.
-fn children(parent: u32) -> Vec<u32> {
-    let text = fs::read_to_string(format!("/proc/{parent}/task/{parent}/children"));
-    let text = text.unwrap_or_default();
-    text.split_whitespace()
-        .map(|pid| pid.parse().unwrap())
-        .collect()
 }
 
 /// @brief Sends SIGKILL.
@@ -449,7 +438,7 @@ fn hanging(mark: &str) -> (Child, u32, u32) {
     let arguments = [path.to_str().unwrap(), "hang", mark];
     let child = start(&mut target(mark, "--sandbox require", &arguments));
     wait_until(LONG, || target_processes(mark).len() == 2);
-    let outer = children(child.id());
+    let outer = children(starter(child.id()));
     let inner = children(outer[0]);
     assert_eq!((outer.len(), inner.len()), (1, 1));
     (child, outer[0], inner[0])
@@ -732,7 +721,10 @@ fn every_command_says_what_the_sandbox_is_in_namespaces() {
         let line = format!("\nsandbox    {LAYERS}, landlock; no process outlives it; denied by ");
         let text = run("text");
         assert!(text.contains(&line), "{text}");
-        assert!(text.contains("; files hidden by mounts\n"), "{text}");
+        assert!(
+            text.contains("; files hidden by mounts; the engine "),
+            "{text}"
+        );
         let mut report = parse(&run("json"));
         assert_eq!(report["sandbox"]["mode"], "require");
         report["sandbox"]["mode"] = "auto".into();

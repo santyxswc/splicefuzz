@@ -160,3 +160,19 @@ fn an_input_is_refused_before_the_target_is_looked_for() {
     let error = splicefuzz::repro(ReproOptions::new(path, "no-such-program")).unwrap_err();
     assert_eq!(error.class(), ErrorClass::Environment);
 }
+
+#[test]
+fn an_engine_with_several_threads_is_not_confined_and_that_is_an_error() {
+    if splicefuzz_e2e::landlock().is_none() {
+        return;
+    }
+    // The harness of the tests has a thread of its own, which would keep its rights.
+    let mut options = options(input("engine-threads", b""), "exit-code");
+    options.sandbox.launcher = Some(env!("CARGO_BIN_EXE_runner").into());
+    options.sandbox.confine_engine = true;
+    let error = splicefuzz::repro(options).unwrap_err();
+    assert!(matches!(error, Error::Engine { .. }), "{error:?}");
+    assert_eq!(error.class(), ErrorClass::Infrastructure);
+    // Nothing was confined: this process can still open what it likes.
+    assert!(std::fs::read_dir("/").is_ok());
+}

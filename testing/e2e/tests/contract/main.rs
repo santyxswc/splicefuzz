@@ -12,6 +12,7 @@
 //! The deliberately wrong executor with processes is in `leaky_executor`. It is
 //! another program because the sweep of these executors would kill its processes.
 
+mod auxiliary;
 mod landlock;
 mod namespaces;
 

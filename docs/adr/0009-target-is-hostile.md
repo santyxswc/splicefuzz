@@ -114,3 +114,5 @@ There will be one hostile target for each threat in the [threat model](../threat
 * The engine starts the launcher itself. A launcher is two processes, and the second one is process 1 of the namespace. It dies with the engine, through the first one.
 * `--sandbox off` is told in the line `sandbox` of the output, and is no warning.
 * The home of the user and `/run` are hidden. Landlock denies writing. It does not have a list of what can be read: every file that is not hidden can be.
+
+**Second note after 0.7.0 (2026-12-28).** The auxiliary process and the confinement of the engine exist ([ADR 0017](0017-confined-engine-and-auxiliary-process.md)), so there are the three processes of this record. The engine no longer starts the launcher. `showmap` is the exception, and so is a machine without Landlock.

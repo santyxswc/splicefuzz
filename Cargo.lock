@@ -231,6 +231,7 @@ dependencies = [
 name = "splicefuzz-e2e"
 version = "0.7.0"
 dependencies = [
+ "rustix",
  "splicefuzz",
  "splicefuzz-contract",
  "splicefuzz-core",

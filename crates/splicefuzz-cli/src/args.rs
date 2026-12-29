@@ -922,6 +922,8 @@ impl From<SandboxArguments> for SandboxOptions {
             write: arguments.write,
             temporary_size: arguments.temporary_size,
             processes: arguments.process_limit.0,
+            // This process has one thread, and does nothing after its command.
+            confine_engine: true,
         }
     }
 }

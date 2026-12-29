@@ -43,6 +43,7 @@ fn report(state: impl Fn(Layer) -> LayerState) -> SandboxReport {
         writable: Vec::new(),
         working_directory_hidden: false,
         symbolizer_hidden: None,
+        engine: EngineReport::not_confined(LayerState::Off),
     }
 }
 
@@ -273,4 +274,26 @@ fn what_a_target_will_miss_is_told_before_it_starts() {
     without.sandbox = None;
     let told = without.about(&word("relative"), Some(&symbolizer));
     assert_eq!(told.report.warnings(), [""; 0]);
+}
+
+#[test]
+fn an_engine_that_could_not_be_confined_is_said_or_refused() {
+    let denied = std::io::Error::from_raw_os_error(7);
+    let step = splicefuzz_os::sandbox::Confinement::Restrict;
+    let line = "the engine is not confined: cannot apply the rules of Landlock: Argument list too \
+                long (os error 7)";
+    let mut confined = confined();
+    confined.report.options.confine_engine = true;
+    confined.plan_engine();
+    assert!(confined.encloses());
+    confined.not_enclosed(step, &denied).unwrap();
+    // The run goes on, with the sandbox of the target.
+    assert!(!confined.encloses() && confined.sandbox.is_some());
+    let text = confined.report.summary();
+    assert!(text.contains(line), "{text}");
+
+    confined.report.options.mode = SandboxMode::Require;
+    let error = confined.not_enclosed(step, &denied).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Environment);
+    assert!(error.to_string().contains(line), "{error}");
 }

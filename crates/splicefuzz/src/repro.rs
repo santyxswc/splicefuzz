@@ -23,7 +23,7 @@ use splicefuzz_os::file::{find_program, read_regular};
 use splicefuzz_triage::{Cause, Limits, SANITIZER_SIGNAL};
 
 use crate::limits::{self, LimitOptions};
-use crate::sandbox::{SandboxOptions, SandboxReport};
+use crate::sandbox::{Needs, SandboxOptions, SandboxReport};
 use crate::{Error, target};
 
 mod json;
@@ -327,8 +327,8 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
     let symbolizer = Symbolizer::choose(options.symbolize);
     let limits = options.limits.resolve(&program);
     let confined = options.sandbox.resolve()?;
-    let confined = confined.about(&command.args, Some(&symbolizer));
-    let settings = Settings {
+    let mut confined = confined.about(&command.args, Some(&symbolizer));
+    let mut settings = Settings {
         timeout: options.timeout,
         capture_capacity: options.capture_capacity,
         env: options.env,
@@ -336,8 +336,12 @@ pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
         sanitizers: symbolizer.policy(),
         coverage: CoverageMode::Off,
         limits,
-        sandbox: confined.sandbox,
+        sandbox: None,
     };
+    // It has the input, and writes no file.
+    let plans = ForkExec::plans(&command, &settings)?;
+    confined.enclose(Needs::nothing(&program, plans))?;
+    settings.sandbox = confined.sandbox;
     let mut executor = ForkExec::new(command, settings)?;
     let result = splicefuzz_engine::repro(&mut executor, &input, &Limits::default())?;
     Ok(ReproReport {

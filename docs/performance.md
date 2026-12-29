@@ -167,6 +167,41 @@ One start again costs about 5 ms. **50 000 is the default because that is less t
 
 It was measured on 2026-12-28 on a Ryzen 7 5700G with Linux 7.3.9 (Landlock ABI 11), with the output on a tmpfs except for the last table, one seed of two bytes, a fixed `--seed` and a release build with the C library of Debian. **The machine was not idle**: the load average was between 5 and 8, on 16 threads. The three campaigns of one cell differ by up to 25 %, and one with `persistent` took twice as long as the other two. So the small percentages are not far from the noise.
 
+## What the confinement of the engine costs
+
+Where Landlock works, splicefuzz [confines itself](cli.md#the-fuzzer-confines-itself), and another process starts the target. This is the same sandbox for the target in both columns, without that and with it, and `--sandbox off` next to them. Each cell is the median of three campaigns, in turns with the others.
+
+Where Landlock is the only layer, in the container of `./dev.sh`:
+
+| | `--sandbox off` | Target in the sandbox | Engine confined too | |
+| --- | --- | --- | --- | --- |
+| `harness-nothing`, 1 execution, the whole command | 2.7 ms | 9.2 ms | 10.5 ms | 1.3 ms more |
+| `magic-bytes`, the same | 5.5 ms | 12.3 ms | 13.5 ms | 1.2 ms more |
+| `harness-nothing`, `forkexec`, 2 000 executions | 1 480 per second | 535 | 532 | 0.01 ms more for each |
+| `magic-bytes`, the same | 2 020 per second | 587 | 580 | 0.02 ms more for each |
+| `harness-nothing`, `forkserver`, 30 000 executions | 4 180 per second | 4 150 | 3 900 | 6 % fewer |
+| `magic-bytes`, the same | 5 990 per second | 5 940 | 5 310 | 11 % fewer |
+| `harness-nothing`, `persistent`, 1 000 000 executions | 91 900 per second | 91 200 | 88 700 | 3 % fewer |
+
+Where every layer works, in the container of `./dev.sh userns`:
+
+| | `--sandbox off` | Target in the sandbox | Engine confined too | |
+| --- | --- | --- | --- | --- |
+| `harness-nothing`, 1 execution, the whole command | 2.5 ms | 17.8 ms | 18.5 ms | 0.7 ms more |
+| `magic-bytes`, the same | 5.0 ms | 19.8 ms | 21.2 ms | 1.4 ms more |
+| `harness-nothing`, `forkexec`, 2 000 executions | 1 460 per second | 273 | 272 | 0.01 ms more for each |
+| `magic-bytes`, the same | 1 990 per second | 285 | 284 | 0.02 ms more for each |
+| `harness-nothing`, `forkserver`, 30 000 executions | 4 200 per second | 3 870 | 3 890 | none |
+| `magic-bytes`, the same | 5 980 per second | 5 360 | 5 350 | none |
+| `harness-nothing`, `persistent`, 1 000 000 executions | 91 700 per second | 87 800 | 88 500 | none |
+
+- **The start of a target pays almost nothing for the exchange of messages.** It is lost in the milliseconds that the sandbox takes.
+- **A command takes about 1 ms more to its first execution.** The first row is a campaign with a budget of one execution, from the start of the process to its report, so it also has the end of the campaign.
+- **Without a PID namespace the `forkserver` pays 15 to 20 µs for each input.** After each one somebody has to look for the processes that it left. That is the auxiliary process now, and asking it costs a message and an answer. With the PID namespace the question goes to the launcher, as before.
+- `magic-bytes` is no harness, so it has no row with `persistent`.
+
+It was measured on 2026-12-28 on the same machine, with a small program that calls the library with and without `SandboxOptions::confine_engine`, because the command always has both. The seed is of two bytes, `--seed` is 1, the build is a release with the C library of Debian, and the output is on a tmpfs. The load average was between 2.4 and 4.5, on 16 threads. The three campaigns of a cell differ by less than 3 % except in the rows with one execution, where they differ by up to 25 %.
+
 ## What `--cmp` costs a campaign
 
 A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares, and `fuzz --cmp --auto-dictionary` [asks once for each entry](architecture.md#input-to-state). Each cell is the median of five passes of 30 seconds, in executions per second of whole campaigns, next to AFL++ as [above](#the-goal). libxml2 is the one of the [bug bench](../bench/cves/README.md), with AddressSanitizer:

@@ -40,6 +40,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Supervisor` makes the process adopt the orphans of its descendants, and kills the children that it did not start itself. Do not start other processes from the same one. `Supervisor::within` starts the target in a `Sandbox`: a launcher puts it in user, PID, network, mount and IPC namespaces of its own, and denies it writes, the network and signals with Landlock. A layer that was asked for and does not work is an error, and the target is not started.
+`Supervisor` makes the process adopt the orphans of its descendants, and kills the children that it did not start itself. Do not start other processes from the same one. `Supervisor::within` starts the target in a `Sandbox`: a launcher puts it in user, PID, network, mount and IPC namespaces of its own, and denies it writes, the network and signals with Landlock. A layer that was asked for and does not work is an error, and the target is not started. `Auxiliary` is a process that starts targets that were fixed before, for one that then gives up its own rights with `sandbox::confine_engine`.
 
 This is the only crate of the project where `unsafe` code is allowed. Its interface is safe, and [every unsafe piece is listed](https://github.com/santyxswc/splicefuzz/blob/main/docs/unsafe.md) with the reason why it is correct.

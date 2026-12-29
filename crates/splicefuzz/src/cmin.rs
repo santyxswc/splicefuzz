@@ -20,12 +20,15 @@ use splicefuzz_exec::{
     CoreDumps, CoverageMode, ForkExec, ResourceLimits, SanitizerPolicy, Settings, TargetCommand,
     TargetGuards,
 };
-use splicefuzz_store::{CorpusDirectory, FileName, Seed, SeedLimits, Seeds, Skipped, load_seeds};
+use splicefuzz_os::reserved::Reserved;
+use splicefuzz_store::{
+    CorpusDirectory, FileName, Seed, SeedLimits, Seeds, Skipped, load_seeds, reserve,
+};
 
 use crate::fuzz::{MAX_EDGES, MAX_LEN, report};
 use crate::limits::{self, LimitOptions};
 use crate::repro::LEFT_BEHIND;
-use crate::sandbox::{Confined, SandboxOptions, SandboxReport};
+use crate::sandbox::{Confined, Needs, SandboxOptions, SandboxReport, keep};
 use crate::watched::Watched;
 use crate::{Error, target};
 
@@ -105,12 +108,15 @@ impl CminOptions {
         }
     }
 
-    /// @brief Starts the target once, to ask what it has.
+    /// @brief Creates the output, confines this process to it, and starts the target
+    /// once, to ask what it has.
     ///
-    /// @return The executor, the path of the program, and the sandbox.
+    /// @return The executor, the path of the program, the sandbox, and the output if it
+    /// was not there.
     ///
-    /// @retval `Err(_)` The arguments are not valid, or the target cannot be used.
-    fn executor(&self) -> Result<(Watched, PathBuf, Confined), Error> {
+    /// @retval `Err(_)` The arguments are not valid, or the output or the target cannot be
+    /// used.
+    fn executor(&self) -> Result<(Watched, PathBuf, Confined, Option<Reserved>), Error> {
         self.sandbox.keep_from([&self.output])?;
         let command = TargetCommand {
             args: target::arguments(&self.args)?,
@@ -118,8 +124,10 @@ impl CminOptions {
         };
         let program = command.program.clone();
         let limits = self.limits.resolve(&program);
-        let confined = self.sandbox.resolve()?.about(&command.args, None);
-        let settings = Settings {
+        let mut confined = self.sandbox.resolve()?.about(&command.args, None);
+        let reserved = reserve(&self.output).map_err(Error::Output)?;
+        confined.hide(&self.output)?;
+        let mut settings = Settings {
             timeout: self.timeout,
             env: self.env.clone(),
             // Nobody reads what the target writes, and a corpus can have thousands
@@ -133,8 +141,17 @@ impl CminOptions {
             sandbox: confined.sandbox.clone(),
             ..Settings::default()
         };
+        confined.enclose(Needs {
+            program: &program,
+            plans: ForkExec::plans(&command, &settings)?,
+            // The corpus is in the memory.
+            reads: &[],
+            writes: Some(&self.output),
+            reserved: reserved.as_ref(),
+        })?;
+        settings.sandbox.clone_from(&confined.sandbox);
         let executor = ForkExec::new(command, settings)?;
-        Ok((Watched::new(executor, limits), program, confined))
+        Ok((Watched::new(executor, limits), program, confined, reserved))
     }
 }
 
@@ -333,7 +350,6 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
     if options.max_len > MAX_LEN {
         return Err(Error::MaxLen { maximum: MAX_LEN });
     }
-    let (mut executor, program, mut confined) = options.executor()?;
     let limits = SeedLimits {
         max_input_len: options.max_len,
         ..SeedLimits::default()
@@ -345,9 +361,9 @@ pub fn cmin(options: CminOptions) -> Result<CminReport, Error> {
             skipped,
         });
     }
+    let (mut executor, program, confined, reserved) = options.executor()?;
     let directory = CorpusDirectory::create(&options.output).map_err(Error::Output)?;
-    confined.hide(&options.output)?;
-    executor.executor.set_sandbox(confined.sandbox);
+    keep(reserved.as_ref(), &options.output)?;
 
     let inputs: Vec<&[u8]> = seeds.iter().map(|seed| seed.bytes.as_slice()).collect();
     let config = CminConfig {

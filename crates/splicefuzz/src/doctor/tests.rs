@@ -175,6 +175,13 @@ fn a_limit_is_its_default_or_the_lower_one_of_this_process() {
 }
 
 #[test]
+fn an_engine_without_a_trial_is_unknown() {
+    let check = engine(&Err("no launcher".to_owned()));
+    assert_eq!(check.status, Status::Unknown);
+    assert_eq!(check.value, "no launcher");
+}
+
+#[test]
 fn every_fact_has_its_own_name() {
     let names: Vec<&str> = doctor(None).checks.iter().map(|check| check.name).collect();
     assert_eq!(
@@ -197,6 +204,7 @@ fn every_fact_has_its_own_name() {
             "process_limit",
             "namespace_user_ipc",
             "landlock",
+            "engine_confinement",
             "memory_cgroup",
             "clang",
             "coverage_options",

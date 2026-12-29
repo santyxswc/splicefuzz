@@ -45,7 +45,7 @@ fn every_check_has_a_known_status_and_says_what_it_means() {
     let report = doctor(None);
     assert_eq!(report["schema"], "splicefuzz.doctor/1");
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 23);
+    assert_eq!(checks.len(), 24);
     for check in checks {
         let status = check["status"].as_str().unwrap();
         assert!(["ok", "warning", "missing", "unknown"].contains(&status));
@@ -154,6 +154,19 @@ fn namespaces_are_reported_as_the_environment_promises() {
 }
 
 #[test]
+fn it_says_whether_the_engine_could_confine_itself() {
+    let report = doctor(None);
+    let check = check(&report, "engine_confinement");
+    let value = check["value"].as_str().unwrap();
+    if splicefuzz_e2e::landlock().is_some() {
+        assert_eq!((&check["status"], value), (&"ok".into(), "possible"));
+    } else {
+        assert_eq!(check["status"], "missing");
+        assert!(value.starts_with("not possible: "), "{value}");
+    }
+}
+
+#[test]
 fn landlock_is_tried_and_what_it_denies_is_said() {
     let report = doctor(None);
     let check = check(&report, "landlock");
@@ -186,6 +199,6 @@ fn landlock_is_tried_and_what_it_denies_is_said() {
 fn the_text_has_two_lines_for_each_check() {
     let output = splicefuzz().arg("doctor").output().unwrap();
     let text = stdout(&output, 0);
-    assert_eq!(text.lines().count(), 46, "{text}");
+    assert_eq!(text.lines().count(), 48, "{text}");
     assert!(text.starts_with("ok       kernel: "), "{text}");
 }

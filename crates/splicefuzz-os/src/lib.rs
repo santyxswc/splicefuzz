@@ -20,6 +20,9 @@
 //!   everything that it left behind.
 //! * [`sandbox`]: the namespaces of a target, what it sees in them, and the launcher
 //!   that starts it there.
+//! * [`auxiliary`]: the process that starts the targets when the fuzzer has confined
+//!   itself.
+//! * [`reserved`]: an output that exists before there is anything to write in it.
 //! * [`shared`]: memory that the target writes and the fuzzer copies out of, and
 //!   memory that only the fuzzer writes.
 //! * [`channel`]: messages of a fixed size to a target and back, with a
@@ -40,12 +43,14 @@
 
 #![cfg(target_os = "linux")]
 
+pub mod auxiliary;
 pub mod channel;
 pub mod directory;
 pub mod file;
 pub mod memfd;
 pub mod probe;
 pub mod random;
+pub mod reserved;
 pub mod sandbox;
 pub mod shared;
 pub mod signal;

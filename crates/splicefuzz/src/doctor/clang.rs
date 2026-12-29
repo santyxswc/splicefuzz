@@ -98,7 +98,7 @@ fn ask(program: &Path, arguments: &[&str], deadline: Duration) -> Result<Vec<u8>
             args: arguments.iter().map(Into::into).collect(),
             // A compiler can be a script that looks for the real one.
             env: env::var_os("PATH")
-                .map(|path| ("PATH".into(), path))
+                .map(|path| ("PATH".into(), path.into()))
                 .into_iter()
                 .collect(),
             stdin: None,

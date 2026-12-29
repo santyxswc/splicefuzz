@@ -102,7 +102,7 @@ external = []
 [workspace.metadata.layers.splicefuzz-e2e]
 layer = "tool"
 depends-on = ["splicefuzz", "splicefuzz-core", "splicefuzz-engine", "splicefuzz-exec", "splicefuzz-proto", "splicefuzz-store"]
-external = []
+external = ["rustix"]
 
 [workspace.metadata.layers.splicefuzz-synthetic]
 layer = "tool"

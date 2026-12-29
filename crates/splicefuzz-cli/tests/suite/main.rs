@@ -23,6 +23,7 @@ mod comparisons;
 mod dictionary;
 mod doctor;
 mod endings;
+mod engine;
 mod executors;
 mod executors_hostile;
 mod fuzz;

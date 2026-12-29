@@ -76,3 +76,5 @@ What was rejected:
 * What a target can still do is in the [threat model](../threat-model.md#what-the-sandbox-leaves-open).
 
 **Note after 0.7.0 (2026-12-28).** Landlock exists ([ADR 0016](0016-landlock-for-the-target.md)), and so does one more namespace, for System V objects and message queues. A target is started through the launcher whenever there is any layer, also with Landlock and no namespace.
+
+**Second note after 0.7.0 (2026-12-28).** The launcher is started by an auxiliary process where the engine confines itself ([ADR 0017](0017-confined-engine-and-auxiliary-process.md)), and dies with that one. The descriptors of a target have fixed numbers now, from 3 on.

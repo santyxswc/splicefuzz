@@ -34,7 +34,7 @@ use crate::{
 /// @brief Describes a sandbox with every layer.
 ///
 /// @return The sandbox. Its launcher is the program `runner`.
-fn sandbox() -> Sandbox {
+pub fn sandbox() -> Sandbox {
     let layers = Layer::ALL.into_iter().fold(Layers::default(), Layers::with);
     let launcher = env!("CARGO_BIN_EXE_runner").into();
     Sandbox::new(launcher, layers, 64 << 20, Some(64))
@@ -51,7 +51,7 @@ fn sandbox() -> Sandbox {
 /// @return The executor.
 ///
 /// @retval `Err(_)` It could not be prepared.
-fn covered(
+pub fn covered(
     sandbox: &Sandbox,
     command: TargetCommand,
     timeout: Duration,
@@ -74,7 +74,7 @@ fn covered(
 /// @return The guards and the settings.
 ///
 /// @retval `Err(_)` The target did not answer.
-fn known(
+pub fn known(
     sandbox: &Sandbox,
     command: &TargetCommand,
     restart: Option<NonZeroU32>,
@@ -100,7 +100,7 @@ fn known(
 /// @return The executor.
 ///
 /// @retval `Err(_)` The target did not say how many guards it has.
-fn forkserver(
+pub fn forkserver(
     sandbox: &Sandbox,
     command: TargetCommand,
     timeout: Duration,

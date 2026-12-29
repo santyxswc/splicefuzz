@@ -9,20 +9,22 @@
 
 //! @brief Makes an input smaller and keeps what it shows.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use splicefuzz_core::Verdict;
 use splicefuzz_engine::{
     KeptPositions, Minimized, Oracle, SameEdges, SameSignature, TminConfig, TminEnd, TminError,
 };
 use splicefuzz_exec::{CoreDumps, CoverageMode, ForkExec, SanitizerPolicy, Settings};
-use splicefuzz_os::directory::{Directory, DirectoryError};
+use splicefuzz_os::directory::{Directory, DirectoryError, Operation};
+use splicefuzz_os::reserved::Reserved;
 use splicefuzz_triage::{Signature, SignaturePolicy};
 
 use crate::fuzz::MAX_EDGES;
 use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, Symbolizer, prepare};
-use crate::sandbox::SandboxReport;
+use crate::sandbox::{Needs, SandboxReport};
 use crate::watched::Watched;
 use crate::{Error, ExecError, GreetingError, ResourceLimits, save_new};
 
@@ -237,7 +239,7 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         ),
     };
     let limits = run.limits.resolve(&target);
-    let settings = Settings {
+    let mut settings = Settings {
         timeout: run.timeout,
         capture_capacity: run.capture_capacity,
         env: run.env.clone(),
@@ -245,8 +247,16 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         sanitizers,
         coverage,
         limits,
-        sandbox: confined.sandbox,
+        sandbox: None,
     };
+    let reserved = confined.encloses().then(|| Reserved::file(output));
+    let reserved = reserved.transpose().map_err(not_written(output))?;
+    let plans = ForkExec::plans(&command, &settings)?;
+    confined.enclose(Needs {
+        reserved: reserved.as_ref(),
+        ..Needs::nothing(&target, plans)
+    })?;
+    settings.sandbox = confined.sandbox;
     let mut executor = Watched::new(ForkExec::new(command, settings)?, limits);
     let mut config = TminConfig::default();
     if let Some(budget) = options.budget {
@@ -276,7 +286,10 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
             run: number,
         },
     })?;
-    save_new(output, &result.bytes)?;
+    match &reserved {
+        Some(reserved) => reserved.save(&result.bytes).map_err(not_written(output))?,
+        None => save_new(output, &result.bytes)?,
+    }
     Ok(TminReport {
         input_len: input.len(),
         target,
@@ -292,6 +305,24 @@ pub fn tmin(options: TminOptions) -> Result<TminReport, Error> {
         input: options.run.input,
         output: options.output,
     })
+}
+
+/// @brief Names the result in an error.
+///
+/// @param output The file.
+///
+/// @return A function that describes the failure.
+fn not_written(output: &Path) -> impl Fn(io::Error) -> Error {
+    move |source| Error::NewFile {
+        path: output.to_owned(),
+        source: match source.kind() {
+            io::ErrorKind::AlreadyExists => DirectoryError::Exists,
+            _ => DirectoryError::System {
+                operation: Operation::CreateFile,
+                source,
+            },
+        },
+    }
 }
 
 /// @brief Checks that the directory of a new file is there, before anything is run.

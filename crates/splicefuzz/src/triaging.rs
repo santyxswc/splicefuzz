@@ -12,15 +12,17 @@
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{self, Path, PathBuf};
+use std::slice;
 use std::time::Duration;
 
 use splicefuzz_engine::{Case, Known, Reproduction, Triage, Triaged};
 use splicefuzz_exec::{CoverageMode, ExecError, ForkExec, Settings, SpawnError, TargetCommand};
 use splicefuzz_monitor::{sarif, triage as json};
 use splicefuzz_os::file::check_program;
+use splicefuzz_os::reserved::Reserved;
 use splicefuzz_store::{
     Findings, FindingsFolder, MAX_ENTRIES, OutputDirectory, ReportDirectory, ReportFile,
-    SavedInput, Skipped, StoreError, StoreLimits,
+    SavedInput, Skipped, StoreError, StoreLimits, reserve,
 };
 use splicefuzz_triage::{
     Added, Package, SignaturePolicy, TriageLimits, TriageReport, markdown, package_page,
@@ -29,7 +31,7 @@ use splicefuzz_triage::{
 use crate::fuzz::MAX_LEN;
 use crate::limits;
 use crate::repro::{LEFT_BEHIND, ReproOptions, ReproReport, Symbolizer, is_near_limit};
-use crate::sandbox::SandboxReport;
+use crate::sandbox::{Needs, SandboxReport, keep};
 use crate::{Error, ReadError, ResourceLimits, target};
 
 pub(crate) mod command;
@@ -338,6 +340,26 @@ impl TriagedCampaign {
     }
 }
 
+impl TriagedCampaign {
+    /// @brief Gives the settings of the runs.
+    ///
+    /// @param run The options of a run.
+    ///
+    /// @return The settings, without a sandbox yet.
+    fn settings(&self, run: &ReproOptions) -> Settings {
+        Settings {
+            timeout: run.timeout,
+            capture_capacity: run.capture_capacity,
+            env: run.env.clone(),
+            core_dumps: run.core_dumps,
+            sanitizers: self.symbolizer.policy(),
+            coverage: CoverageMode::Off,
+            limits: self.limits,
+            sandbox: None,
+        }
+    }
+}
+
 /// @brief The three directories of findings.
 struct Listed {
     /// @brief The inputs to run, in order, and what each one is known for.
@@ -435,7 +457,12 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
     let mut confined = run.sandbox.resolve()?;
     // What the target writes there would be read as a finding of the campaign.
     confined.hide(&run.input)?;
-    let confined = confined.about(&command.args, Some(&symbolizer));
+    let mut confined = confined.about(&command.args, Some(&symbolizer));
+    let reserved = options.report.as_deref().map(reserve).transpose();
+    let reserved = reserved.map_err(Error::Output)?.flatten();
+    if let Some(report) = &options.report {
+        confined.hide(report)?;
+    }
     let mut campaign = TriagedCampaign {
         report: TriageReport::new(b"", options.policy, options.limits),
         directory: run.input.clone(),
@@ -447,25 +474,21 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         limits: run.limits.resolve(&command.program),
         sandbox: confined.report.clone(),
     };
-    let settings = Settings {
-        timeout: run.timeout,
-        capture_capacity: run.capture_capacity,
-        env: run.env.clone(),
-        core_dumps: run.core_dumps,
-        sanitizers: campaign.symbolizer.policy(),
-        coverage: CoverageMode::Off,
-        limits: campaign.limits,
-        sandbox: confined.sandbox.clone(),
-    };
+    let mut settings = campaign.settings(run);
+    confined.enclose(Needs {
+        program: &command.program,
+        plans: ForkExec::plans(&command, &settings)?,
+        // The findings are read one after the other, between the runs.
+        reads: slice::from_ref(&run.input),
+        writes: options.report.as_deref(),
+        reserved: reserved.as_ref(),
+    })?;
+    settings.sandbox = confined.sandbox;
+    campaign.sandbox = confined.report;
     let mut executor = ForkExec::new(command, settings)?;
-    let written = options.report.as_deref().map(ReportDirectory::create);
-    let written = written.transpose().map_err(Error::Output)?;
-    if let Some(report) = &options.report {
-        let mut confined = confined;
-        confined.hide(report)?;
-        executor.set_sandbox(confined.sandbox);
-        campaign.sandbox = confined.report;
-    }
+    let written = options.report.as_deref();
+    let written = written.map(|path| create_report(path, reserved.as_ref()));
+    let written = written.transpose()?;
 
     let name = campaign.target.as_os_str().as_bytes();
     let mut triage = Triage::new(name, options.policy, options.limits);
@@ -516,6 +539,21 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
         campaign.write(to)?;
     }
     Ok(campaign)
+}
+
+/// @brief Creates the directory for the report.
+///
+/// @param path The directory.
+///
+/// @param reserved It, if this command created it.
+///
+/// @return The directory, which stays.
+///
+/// @retval `Err(Error::Output(_))` It cannot be used.
+fn create_report(path: &Path, reserved: Option<&Reserved>) -> Result<ReportDirectory, Error> {
+    let directory = ReportDirectory::create(path).map_err(Error::Output)?;
+    keep(reserved, path)?;
+    Ok(directory)
 }
 
 /// @brief Opens the output directory of a campaign.

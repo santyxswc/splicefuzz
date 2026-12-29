@@ -11,14 +11,14 @@ This document describes the code that exists and the rules it is checked against
 | [`splicefuzz-mutators`](../crates/splicefuzz-mutators) | `pure` | `Havoc`: a mutator that performs a random number of random operations, with the words of a dictionary if it has one. `splice`: the start of one input and the end of another. `walk`: every small change of an input, in order. `InputToState`: [what the target compares its input with](#input-to-state), written over it. `stages`: the four as [the stages of a campaign](#what-a-turn-does), by its configuration |
 | [`splicefuzz-triage`](../crates/splicefuzz-triage) | `pure` | `parse_asan` and `parse_ubsan`: the parsers of the reports of AddressSanitizer and UndefinedBehaviorSanitizer, which are text that the target writes. `diagnose`: [what happened](#what-is-said-about-a-crash), from the verdict and that text. `SignaturePolicy`: which crashes are the same bug. `assess`: how bad a kind of error usually is, and its CWE. `TriageReport` and `markdown`: the findings in groups, and their page. `parse_symbols`: the parser of the answers of `llvm-symbolizer`, whose names come from the target |
 | [`splicefuzz-proto`](../crates/splicefuzz-proto) | `pure` | What the fuzzer and the runtime inside the target share: the layouts, `decode_greeting` and `AddressTable`, which read what the target wrote, `decode_log`, which reads [its comparisons](#how-a-target-reports-its-comparisons), the messages of the channel with the order in which they may come (`Dialogue`), and the C source of the runtime. It is specified in [`protocol.md`](protocol.md) |
-| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host |
+| [`splicefuzz-os`](../crates/splicefuzz-os) | `system` | Sealed memory files, `SharedRegion`, the memory that a target writes, `InputRegion`, the memory from which it reads its input, `Channel`, the pipes to a target that stays alive, starting and ending processes, reading files that can be traps, open directories in which files appear whole or not at all, the signals that ask for a stop, random numbers of the system, and facts about the host. `sandbox`, `auxiliary` and `reserved`: [the confinement](#the-sandbox) of the target and of the fuzzer |
 | [`splicefuzz-exec`](../crates/splicefuzz-exec) | `adapter` | Three executors: `ForkExec` starts a new process for each input, `Forkserver` has a child of a target that stays alive for each one, and `Persistent` runs many in one child. `Retrying` and `Confirming` go around the last two in a [campaign](#the-executors-of-a-campaign). `Session`: the [target that stays alive](#a-target-that-stays-alive). `LlvmSymbolizer`: the `Symbolizer` of the engine, as another process. The options of the sanitizers |
 | [`splicefuzz-store`](../crates/splicefuzz-store) | `adapter` | `load_seeds`: reads a directory of seeds with traps in it, and `load_dictionary` a dictionary. `CorpusDirectory`: writes a directory that has only inputs. `ReportDirectory`: writes the one of a triage. `Queue` and `Campaign`: the `Corpus` and the `FindingSink` of the engine. `OutputDirectory`: reads the [output directory](output-directory.md), lists its findings, and rebuilds a saved input from its seed |
 | [`splicefuzz-monitor`](../crates/splicefuzz-monitor) | `adapter` | `JsonLines`: an `EventSink` that writes the [log](output-directory.md#the-log) of a campaign. `json`: the parts that all JSON outputs have in common. `triage` and `sarif`: a `TriageReport` as JSON and as SARIF 2.1.0 |
 | [`splicefuzz`](../crates/splicefuzz) | `app` | The facade: `cc`, `fuzz`, `showmap`, `cmin`, `lineage`, `repro`, `triage`, `tmin` and `doctor`, one function for each use case, and their serialized form |
 | [`splicefuzz-cli`](../crates/splicefuzz-cli) | `app` | The program `splicefuzz`: arguments, text output and exit codes. It is described in [`cli.md`](cli.md) |
 | [`splicefuzz-contract`](../testing/contract) | `tool` | The tests that every executor has to pass, described [below](#what-every-executor-guarantees), with the table of the target that they use; and `ports`, the tests that every `Corpus` and every `FindingSink` has to pass |
-| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries |
+| [`splicefuzz-e2e`](../testing/e2e) | `tool` | Tests that run the C programs of [`testing/programs`](../testing/programs) through the executor and the facade, and two that kill a process while it creates a campaign or stores findings and entries. `escaping-engine`: a fuzzer that attacks its machine, for the tests of [its confinement](#the-engine-and-the-auxiliary-process) |
 | [`splicefuzz-synthetic`](../testing/synthetic) | `tool` | `SyntheticTarget`, an executor that is a table and not a process, and the other ports of a campaign in memory. The table can have coverage: a word that is compared byte by byte, loops, and positions that change between runs. Its own tests are those of `campaign` |
 | [`xtask`](../xtask) | `tool` | The checks described below |
 
@@ -50,7 +50,7 @@ The program has ten commands, and each one is a function of the facade, which `c
 3. The new process gets its own process group. Before it executes the program, it asks the kernel to kill it when the fuzzer ends, gives up the right to gain privileges, limits its core dumps, the size of its files and its address space if it was asked to, and marks every descriptor it was not given to be closed. Its environment has only what the caller passed and the options of the sanitizers.
 4. The process executes the program itself, without `execvp`. That function gives a file that is not a program to a shell, whose exit code would look like a verdict.
 5. The fuzzer waits with a deadline. At the end, whatever it was, the process group is killed while the target is still a zombie, so that its number cannot belong to another process.
-6. Descendants that left the group are adopted by the fuzzer, which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
+6. Descendants that left the group are adopted by the fuzzer, or by [the process that starts the target for it](#the-engine-and-the-auxiliary-process), which kills every child that it did not start itself. A process that uses `ForkExec` must therefore not start others by any other means.
 
 **The limits.** `ResourceLimits` says how much a target may use, and every executor sets the same ones: `RLIMIT_FSIZE` for a file, and for memory `RLIMIT_AS` or an option of the sanitizer. Both numbers of a limit are the same, so the target cannot raise it, and a limit that cannot be set is an error of the start. `Runtimes::find` decides which of the two it is for memory: it reads the file of the program in pieces, up to its size at the start, and looks for the names that the runtimes of the sanitizers leave, as AFL++ does. The memory that is shared with the target is written through a mapping, which the limit of a file does not count. The standard error is a file, and the limit has to be larger than it: if not, one byte too many on it would be a signal and not a failed write.
 
@@ -58,13 +58,15 @@ With coverage, the target also gets a descriptor of the memory in which it count
 
 `fuzz` does this for every input with `--executor forkexec`, and for the inputs that have to be [confirmed](#the-executors-of-a-campaign) with the other executors. It is always without core dumps and without a symbolizer, and never reads the report: it only stores the start of it. `repro` does it once, and suppresses the core dump with `--no-core`. It then looks for the report of a sanitizer in the standard error, whatever the verdict is, and [compares the two](#what-is-said-about-a-crash). A target that completed and left a report is neither clean nor a finding. The process number in the report is compared with the one that was started.
 
-A target that could not be started is an error and never a verdict. Nothing of this confines the target. That is what [the sandbox](#the-sandbox) does. Without its PID namespace two gaps remain: if the fuzzer is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
+A target that could not be started is an error and never a verdict. Nothing of this confines the target. That is what [the sandbox](#the-sandbox) does. Without its PID namespace two gaps remain: if the process that starts it is killed, the target dies and its descendants may not; and a target that creates processes fast enough can outrun the cleanup, which then says that it is not complete.
 
 ## The sandbox
 
 ```text
-fuzzer ── A, the launcher ── B, process 1 of the PID namespace ── C, the target or its forkserver
+engine ── auxiliary process ── A, the launcher ── B, process 1 of the PID namespace ── C, the target or its forkserver
 ```
+
+The first two are [the next section](#the-engine-and-the-auxiliary-process). Without Landlock they are one process, the fuzzer, and in this section "the fuzzer" is whichever of them does the work.
 
 `splicefuzz-os` has it in `sandbox`. [ADR 0015](adr/0015-launcher-of-the-target.md) says why it is made this way. `Supervisor::within` changes how a target is started, and nothing else: an executor still has a child, its pipes and its status.
 
@@ -79,11 +81,35 @@ Without a PID namespace there is only A, and it becomes the target. Without moun
 
 Once C exists, B denies itself with Landlock all but reading `/proc` and sending signals.
 
-Each of the three asks the kernel to be killed with the one before, and checks that it is still there. B cannot be killed or stopped from inside.
+A, B and C ask the kernel to be killed with the one before, and check that it is still there. B cannot be killed or stopped from inside.
 
 **Signals.** The fuzzer sends them to the launcher, through its descriptor or as the process group that it leads, and it has not been waited for, so the number cannot belong to another process. To look for processes that an input left in a session, it asks B through the socket. No number that came from the target gets a signal.
 
 **A launcher is used for one execution of `ForkExec`**, and for a whole session of the other executors. A session ends with a timeout, with a violation and, in `fuzz`, after `--sandbox-restart` inputs. The processes of each input are ended before the next one in any case. What a new launcher also cleans are the temporary directories.
+
+## The engine and the auxiliary process
+
+The engine is the process that reads what a target writes. It gives up what it does not need before the first target runs, and another process starts the targets from then on. [ADR 0017](adr/0017-confined-engine-and-auxiliary-process.md) says why. `fuzz`, `repro`, `cmin`, `tmin` and `triage` do it if Landlock is one of the layers, in this order:
+
+1. The command reads its inputs, and all that it wants to know of the system. It creates its output directory, or the file of `tmin`: `Reserved` in `splicefuzz-os` remembers that nothing is in it yet.
+2. The executors describe every start that they can ask for: `ForkExec::plans` and `Launched::plans` give a `Plan` for each. That is all of a `Launch` except the descriptors. An environment names a descriptor by its position (`Word`), and the launcher gives the descriptors of a target fixed numbers from 3 on.
+3. `Auxiliary::start` writes each plan as a sealed order of [the launcher](#the-sandbox), and executes `/proc/self/exe` with another private first argument. The new process checks what it was given, becomes the subreaper and says that it is ready.
+4. `confine_engine` checks that this process has one thread, and applies the rules of Landlock.
+5. The target is greeted for the first time. The report says what the engine could do.
+
+**The messages** are of 16 bytes, over a socket that keeps their limits (`SOCK_SEQPACKET`). Each one has a kind, and what a kind does not use has to be zero. To decode one is to read its numbers, encode them again and compare, so there is one form for each message and no parser to fuzz.
+
+| From the engine | With | Answer |
+| --- | --- | --- |
+| Start | The number of a plan, and its descriptors | Its number and the PID of its launcher, with a descriptor of that process. Or why it was not started |
+| Kill | The number of a start | None. An unknown number is ignored |
+| Sweep | Nothing | How many processes were ended, and whether none is left. It also removes the temporary directories |
+
+When a launcher ends, the auxiliary process says how, without being asked. What the launcher says about the target still goes to the engine directly, over its own socket.
+
+**`Supervisor` hides the difference.** Its `Sandbox` holds the auxiliary process, if there is one. `spawn`, `wait` and `reap_orphans` then ask it, and an executor does not see who started its child. Each wait of the engine for an answer has a limit of 60 seconds, except the one for a sweep.
+
+**The end.** The auxiliary process waits for its children, the socket and the process of the engine at once. If the engine ends or sends something that is no request, it kills its launchers, looks for what they left, removes the temporary directories and an output that nobody used, and ends. If it ends first, every question of the engine is an error (`AuxiliaryLost`).
 
 ## What is said about a crash
 
