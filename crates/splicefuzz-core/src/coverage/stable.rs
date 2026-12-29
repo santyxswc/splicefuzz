@@ -32,6 +32,16 @@ const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
 pub struct PathId(u64);
 
 impl PathId {
+    /// @brief Makes a name out of its number.
+    ///
+    /// @param number What [`PathId::number`] gave.
+    ///
+    /// @return The name.
+    #[must_use]
+    pub const fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+
     /// @brief Gives the number.
     ///
     /// @return All the 64 bits, which are equally good.

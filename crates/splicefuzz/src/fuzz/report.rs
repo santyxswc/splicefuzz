@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Serialize, Serializer};
-use splicefuzz_engine::{CampaignConfig, Summary};
+use splicefuzz_engine::{CampaignConfig, Summary, TakenBack};
 use splicefuzz_exec::{Layer, ResourceLimits, SessionError, TargetGuards};
 use splicefuzz_monitor::json::{
     self, Coverage, Findings, Mutating, Queue, Scheduling, escaped, microseconds,
@@ -89,6 +89,8 @@ pub struct FuzzReport {
     pub seeds_used: usize,
     /// @brief The entries of the directory of seeds that are not used.
     pub skipped: Vec<Skipped>,
+    /// @brief From where the campaign went on. `None` if it began in this process.
+    pub resumed: Option<Resumption>,
     /// @brief Executions after which some process of the target could not be
     /// ended.
     pub incomplete_sweeps: u64,
@@ -106,6 +108,17 @@ pub struct FuzzReport {
     pub no_room: Option<u64>,
     /// @brief Why the log is not complete. `None` if it is.
     pub log_error: Option<io::Error>,
+}
+
+/// @brief From where a campaign went on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resumption {
+    /// @brief How many times it did, with this one.
+    pub times: u32,
+    /// @brief Executions before it.
+    pub executions: u64,
+    /// @brief What was newer than the checkpoint. It was removed and done again.
+    pub taken_back: TakenBack,
 }
 
 /// @brief What the comparisons of the target were used for.
@@ -317,6 +330,8 @@ struct Document {
     output: String,
     /// @brief The seeds.
     seeds: SeedCounts,
+    /// @brief From where the campaign went on. `null` if it began in this process.
+    resumed: Option<Resumed>,
     /// @brief Executions after which something of the target was left.
     incomplete_sweeps: u64,
     /// @brief How much the target could use.
@@ -402,6 +417,35 @@ struct SeedCounts {
     skipped: usize,
 }
 
+/// @brief From where a campaign went on.
+#[derive(Serialize)]
+struct Resumed {
+    /// @brief How many times it did.
+    times: u32,
+    /// @brief Executions before it.
+    executions: u64,
+    /// @brief Entries that were removed.
+    entries_taken_back: u64,
+    /// @brief Findings that were removed.
+    findings_taken_back: u64,
+}
+
+impl From<Resumption> for Resumed {
+    /// @brief Takes the numbers.
+    ///
+    /// @param resumption What is known.
+    ///
+    /// @return Its serialized form.
+    fn from(resumption: Resumption) -> Self {
+        Self {
+            times: resumption.times,
+            executions: resumption.executions,
+            entries_taken_back: resumption.taken_back.entries,
+            findings_taken_back: resumption.taken_back.findings,
+        }
+    }
+}
+
 /// @brief What became of the log.
 #[derive(Serialize)]
 struct LogState {
@@ -447,6 +491,7 @@ impl Serialize for FuzzReport {
                 used: self.seeds_used,
                 skipped: self.skipped.len(),
             },
+            resumed: self.resumed.map(Into::into),
             incomplete_sweeps: self.incomplete_sweeps,
             limits: (&self.limits).into(),
             sandbox: (&self.sandbox).into(),
@@ -502,6 +547,7 @@ mod tests {
             comparisons: None,
             seeds_used: 1,
             skipped: Vec::new(),
+            resumed: None,
             incomplete_sweeps: 0,
             cleanup_complete: true,
             limits: ResourceLimits::default(),

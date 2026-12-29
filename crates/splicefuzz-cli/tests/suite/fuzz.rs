@@ -214,6 +214,7 @@ fn the_summary_has_the_fields_of_the_document() {
             "target": splicefuzz_e2e::program("planted-signal").to_str().unwrap(),
             "output": out,
             "seeds": {"used": 3, "skipped": 1},
+            "resumed": null,
             "incomplete_sweeps": 0,
             "cleanup_complete": true,
             "log": {"path": format!("{out}/events.jsonl"), "complete": true},

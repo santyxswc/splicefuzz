@@ -158,6 +158,20 @@ impl Default for Trace<Raw> {
 }
 
 impl Trace<Classified> {
+    /// @brief Makes a trace out of its bucket bits.
+    ///
+    /// @param bits A byte for each position, as [`Trace::bits`] gives them.
+    ///
+    /// @return The trace, or `None` if a byte has more than one bit.
+    #[must_use]
+    pub fn from_bits(bits: Vec<u8>) -> Option<Self> {
+        let is_one_bucket = |byte: &u8| *byte == 0 || byte.is_power_of_two();
+        bits.iter().all(is_one_bucket).then_some(Self {
+            bytes: bits,
+            state: PhantomData,
+        })
+    }
+
     /// @brief Gives the bucket bits.
     ///
     /// @return A byte for each position, with one bit or none.

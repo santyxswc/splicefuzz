@@ -118,6 +118,28 @@ pub(crate) fn read_regular_at(
     contents: &mut Vec<u8>,
 ) -> Result<(), ReadError> {
     contents.clear();
+    let file = open_regular_at(directory, path)?;
+    // One byte more tells a file of that size from a larger one.
+    file.take(maximum.saturating_add(1))
+        .read_to_end(contents)
+        .map_err(ReadError::System)?;
+    if u64::try_from(contents.len()).is_ok_and(|length| length <= maximum) {
+        Ok(())
+    } else {
+        Err(ReadError::TooLarge { maximum })
+    }
+}
+
+/// @brief Opens a regular file for reading, from a directory that is already open.
+///
+/// @param directory Where a relative path starts.
+///
+/// @param path The file. Only its last component must not be a link.
+///
+/// @return The file.
+///
+/// @retval `Err(_)` The same as [`read_regular`], except for the size.
+pub(crate) fn open_regular_at(directory: BorrowedFd<'_>, path: &Path) -> Result<File, ReadError> {
     let flags =
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
     let file = rustix::fs::openat(directory, path, flags, Mode::empty()).map_err(|error| {
@@ -133,15 +155,7 @@ pub(crate) fn read_regular_at(
     if !file.metadata().map_err(ReadError::System)?.is_file() {
         return Err(ReadError::NotRegular);
     }
-    // One byte more tells a file of that size from a larger one.
-    file.take(maximum.saturating_add(1))
-        .read_to_end(contents)
-        .map_err(ReadError::System)?;
-    if u64::try_from(contents.len()).is_ok_and(|length| length <= maximum) {
-        Ok(())
-    } else {
-        Err(ReadError::TooLarge { maximum })
-    }
+    Ok(file)
 }
 
 /// @brief Tells whether a path is a symbolic link.

@@ -20,7 +20,7 @@ use splicefuzz_core::{Resource, Signal, Verdict};
 use splicefuzz_engine::{
     Budget, Calibration, CalibrationOutcome, CampaignConfig, Cost, Coverage, Event, EventSink as _,
     FindingCounts, FindingKind, Origin, ProgressInterval, QueueWork, Reproducibility, StopReason,
-    Summary, Trimmed, Trimming,
+    Summary, TakenBack, Trimmed, Trimming,
 };
 use splicefuzz_monitor::{JsonLines, SCHEMA};
 
@@ -451,6 +451,38 @@ fn a_name_cannot_control_whoever_prints_it() {
     assert_eq!(value["event"], "seed_skipped");
     assert_eq!(value["name"], r#"a"\\\x1b[2J\x0d\x0a\xff\xe2\x80\xae\x00b"#);
     assert_eq!(value["reason"], r"because \x1b[31m\xe2\x80\xae");
+}
+
+#[test]
+fn a_campaign_that_goes_on_says_from_where() {
+    let event = Event::Resumed {
+        config: CampaignConfig::new(7, Budget::Executions(2000)),
+        times: 2,
+        executions: 81,
+        entries: 9,
+        map_len: 64,
+        taken_back: TakenBack {
+            entries: 3,
+            findings: 1,
+            log_bytes: 400,
+        },
+    };
+    let text = concat!(
+        r#""event":"resumed","times":2,"executions":81,"entries":9,"#,
+        r#""budget":{"executions":2000},"#,
+        r#""taken_back":{"entries":3,"findings":1,"log_bytes":400}"#
+    );
+    assert_eq!(line(&event), expected(text));
+}
+
+#[test]
+fn the_bytes_of_the_lines_are_counted_from_where_the_log_was() {
+    let mut lines = JsonLines::after(Vec::new(), 1000);
+    assert_eq!(lines.position(), Some(1000));
+    lines.emit(&Event::ReproducibilityLost { execution: 7 });
+    lines.executor_chosen("forkserver", None);
+    let written = u64::try_from(lines.writer().len()).unwrap();
+    assert_eq!(lines.position(), Some(1000 + written));
 }
 
 #[test]

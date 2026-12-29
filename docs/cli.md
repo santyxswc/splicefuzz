@@ -545,7 +545,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 
 `-i`, or `--input`, is a directory with the seeds. Only the regular files directly in it are used. A link, a FIFO, a directory or a file longer than `--max-len` is skipped with a warning. If nothing is left, the campaign is refused. The seeds are run first, and one that makes the target crash or hang is saved as a finding and not mutated. One that ends, but later than its deadline, is not mutated either. If none is left, the command ends with the code 2, and they stay in the output directory.
 
-`-o`, or `--output`, is the directory for the results. It must not exist, or be empty. What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
+`-o`, or `--output`, is the directory for the results. It must not exist, or be empty, except with [`--resume`](#going-on-with-a-campaign). What is written there is described in [`output-directory.md`](output-directory.md). It is created only after the arguments, the seeds and the target were checked.
 
 `TARGET`, `@@` and the standard input work as in [`repro`](#splicefuzz-repro).
 
@@ -573,6 +573,8 @@ Any other code, and also these after a message of the compiler, is the one of th
 | `--no-splice` | off | Does not [join an entry with others](#how-an-entry-is-changed). It changes nothing with `uniform`, which never does |
 | `--walk` | off | Makes every small change of a new entry once, in order. It is [not `--deterministic`](#how-an-entry-is-changed) |
 | `--block-sizes SIZES` | `small` | How long the blocks are that a random change inserts, removes or overwrites. `small`: up to 31 bytes in most of them. `even`: every power of two up to 4096 as often, as in 0.4.0 |
+| `--resume` | off | [Goes on with the campaign](#going-on-with-a-campaign) that is in the output directory. There is no `-i` then |
+| `--checkpoint-every N` | `100000` | After how many executions the campaign writes down where it is, so that `--resume` can go on from there. It also does so before the first one, after the seeds and at its end. With `none` it never does. It changes nothing in what is found |
 | `--quiet` | off | Writes no progress on the standard error. Warnings are still written |
 | `--timeout TIME` | from the seeds | How long one execution may take. A whole number followed by `s` or `ms`, or alone for seconds. [Below](#deadlines) is what happens without it |
 | `--hang-timeout TIME` | 3 times the deadline, at least `1s` | How long an input that was running at its deadline may take in a new process. If it does not end either, it is a hang. It cannot be shorter than the deadline |
@@ -587,7 +589,7 @@ Any other code, and also these after a message of the compiler, is the one of th
 
 There is one warning if the target loaded an instrumented library after its start, with `dlopen`, because its edges are not told apart, and one if it has more instrumented modules than the runtime has room for.
 
-**Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
+**Ending a campaign.** Ctrl-C (SIGINT) or SIGTERM asks for a clean end: the execution that is running finishes, at the latest at its deadline, and the summary is written. The same signal again ends the program at once. What was saved is complete in both cases, and the campaign [can go on](#going-on-with-a-campaign), but the second leaves no summary, and descendants of the target can stay alive, as when the program is killed ([threat model](threat-model.md)).
 
 **Processes.** After each execution, everything that the target left running is ended, also if it changed its session. With `persistent` that is done when a process ends and every 100 inputs. A target that creates processes faster than they are ended is a gap that stays open. If something could not be ended, there is a warning.
 
@@ -600,6 +602,49 @@ There is one warning if the target loaded an instrumented library after its star
 **Environment.** As in `repro`, the target only gets the variables of `--env` and the options of the sanitizers. The variables are written in the output directory, in `splicefuzz/parameters`, so do not give a secret to the target that others may not find there.
 
 **What is printed.** The summary goes to the standard output. The progress, at most once per second without `--deterministic`, and the warnings go to the standard error. At most 10 seeds that are not used have a warning of their own, and the log names them all. Nothing that the target writes is printed. The names of files are escaped, as in `repro`.
+
+### Going on with a campaign
+
+A campaign that ended or was killed goes on with the same output directory and the same target:
+
+```sh
+splicefuzz fuzz -i seeds -o out --budget 1000000x --deterministic -- ./target @@
+splicefuzz fuzz --resume -o out -- ./target @@
+```
+
+It goes on from its last checkpoint. **What came after that is removed and done again**, and the first line and the summary say how many inputs that were. With `--deterministic` the result is the one of [a campaign that was never cut](reproducibility.md#a-campaign-that-is-cut-and-goes-on). Every other campaign goes on too, from the same state.
+
+```text
+resumed    --seed 7, from execution 3005, 1 resume so far, 2 entries in the queue, forkserver executor
+```
+
+**The target, its arguments and every `--env` have to be given again**, and be the same. They are not taken from the directory, which can come from somebody else. The values of the variables are not in the message if one is different. A target that was compiled again is another program, and is refused.
+
+**The options that the campaign began with are kept.** They do not have to be repeated. One that says something else is refused, with the exit code 2:
+
+```text
+splicefuzz: `--seed` cannot change when a campaign goes on: it began with `seed 7`, and the options say `seed 8`
+```
+
+These can be other ones:
+
+| Option | Why it can change |
+| --- | --- |
+| `--budget` | It only says when the campaign ends. It is for the whole campaign, with what it did before the resume. Without the option it is the one of the last time. So a campaign whose budget is spent goes on with a larger one, and without it ends at once |
+| `--file-size-limit`, `--memory-limit`, `--process-limit` | They protect this machine, now |
+| `--sandbox` and all the options of [the sandbox](#sandbox), and `--sandbox-restart` | The same. Another machine can allow other layers. `--sandbox off` is possible too: the directory does not decide it |
+| `--checkpoint-every`, `--quiet`, `--format` | They change nothing in what the campaign does |
+
+If a limit or the sandbox is not as it was, there is a warning: the target may do something else now, and then the result is not the one of a campaign that was never cut. The limits and the sandbox are not remembered. If they are not given, they have their defaults. `--oom-is-bug` decides which inputs are findings. It cannot change, and has to be given again if the campaign began with it.
+
+It is also refused, before anything is changed, if:
+
+- the campaign has no checkpoint. It was started with `--checkpoint-every none`, or killed before its first execution. The message says how to start again;
+- another version of splicefuzz began it;
+- another process works in the directory. A process that was killed leaves no lock behind;
+- `splicefuzz/parameters`, the queue or the findings were changed, or the checkpoint is damaged.
+
+After a kill, wait until the processes of the old campaign are gone, which takes [a moment](#the-fuzzer-confines-itself).
 
 ### Which entry is changed next
 
@@ -789,6 +834,7 @@ The same campaign with `--format json`, in another output directory:
     "used": 1,
     "skipped": 1
   },
+  "resumed": null,
   "incomplete_sweeps": 0,
   "cleanup_complete": true,
   "log": {
@@ -809,6 +855,7 @@ The same campaign with `--format json`, in another output directory:
 - `slow` counts the inputs that were running at the deadline and ended in a new process. `confirmations` counts those that a new process ran once more, for any reason; they are not in `executions`. `suspicious` counts those of them with which the target stopped working.
 - `limited` counts the inputs that ended at [a limit](#limits), and `limits` is as in [`repro`](#json).
 - `stop` is `budget_spent` or `stop_requested`.
+- `resumed` is `null`, or for [a campaign that went on](#going-on-with-a-campaign) an object with `times` (how often it did), `executions` (how many there were before the last time), and `entries_taken_back` and `findings_taken_back` (what was removed then and done again). `executions`, `elapsed_us` and the findings are those of the whole campaign.
 - `first_timeout` is the number of the first execution that was running at its deadline, counted from 1, or `null`. It can have been slow or a hang. From it on, the campaign may not repeat.
 - `findings` has an object for each way of ending that was seen: the crashes by the number of their signal, then `timed_out`, which has no `signal`, and then `not_reproduced`, by the signal of the process that died. `signal_name` is `null` for a signal without a name.
 - With coverage, there is an object `guards` with `announced` (the edges of the target), `late` (those of libraries that came after the start) and `all_placed` (whether every guard has a position), an object `coverage` with `entries`, `map_len`, `positions` (those that were seen), `unstable` and `stability_permille`, and each object of `findings` has `known_trace`, the findings that reached nothing new. With `--blind`, all of them are left out.

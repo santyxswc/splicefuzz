@@ -79,6 +79,20 @@ fn each_line_is_one_call() {
     }
 }
 
+#[test]
+fn a_line_that_is_cut_is_not_counted() {
+    let mut lines = JsonLines::new(Disk::new(usize::MAX));
+    lines.emit(&Event::ReproducibilityLost { execution: 1 });
+    let one = lines.position().unwrap();
+    let room = usize::try_from(one).unwrap() + 5;
+    let mut lines = JsonLines::new(Disk::new(room));
+    for execution in 1..4 {
+        lines.emit(&Event::ReproducibilityLost { execution });
+    }
+    assert_eq!(lines.position(), Some(one));
+    assert!(lines.finish().is_err());
+}
+
 /// @brief Runs a campaign that writes its events.
 ///
 /// @param writer Where they go.

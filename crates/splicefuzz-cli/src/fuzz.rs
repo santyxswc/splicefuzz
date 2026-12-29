@@ -11,7 +11,8 @@
 
 use splicefuzz::{
     CoverageMode, Error, Event, EventSink, ExecError, ExecutorKind, FuzzOptions, GreetingError,
-    Mutations, SandboxReport, SessionError, StopOnSignal, Watcher,
+    Mutations, ResumeError, Resumption, SandboxReport, SessionError, Setting, StopOnSignal,
+    StoreError, Watcher,
 };
 
 use crate::args::{Format, FuzzArguments};
@@ -71,6 +72,22 @@ impl EventSink for Progress {
                 let text = text::started(config.seed, *entries, *map_len, self.executor);
                 output::print_error(&text);
             }
+            Event::Resumed {
+                config,
+                times,
+                executions,
+                entries,
+                taken_back,
+                ..
+            } => {
+                let from = Resumption {
+                    times: *times,
+                    executions: *executions,
+                    taken_back: *taken_back,
+                };
+                let text = text::resumed(config.seed, *entries, &from, self.executor);
+                output::print_error(&text);
+            }
             Event::Progress {
                 executions,
                 findings,
@@ -93,7 +110,12 @@ impl EventSink for Progress {
     }
 }
 
-/// @brief Says what to do about a target that has no usable coverage.
+/// @brief What to do about a campaign that cannot go on. Its directory is not touched, so
+/// what it found is not lost.
+const START_AGAIN: &str = ". To start again, run it without --resume, with its seeds and \
+                           another output directory";
+
+/// @brief Says what to do about an error, if there is something.
 ///
 /// @param error Why the campaign did not start.
 ///
@@ -112,6 +134,16 @@ fn hint(error: &Error) -> &'static str {
         Error::NoDriver(_) => {
             return ". Build a harness with splicefuzz cc --driver, or use --executor forkserver";
         }
+        Error::Resume(
+            ResumeError::Program
+            | ResumeError::Version { .. }
+            | ResumeError::Changed
+            | ResumeError::Parameters { .. }
+            | ResumeError::Checkpoint(_),
+        )
+        | Error::Output(StoreError::NoCheckpoint | StoreError::NotACampaign { .. }) => {
+            return START_AGAIN;
+        }
         _ => return "",
     };
     match source {
@@ -128,8 +160,11 @@ fn hint(error: &Error) -> &'static str {
 ///
 /// @param arguments The arguments of the command.
 ///
+/// @param given The options that the command line has. The others have their default,
+/// which a campaign that goes on replaces with what it began with.
+///
 /// @return The exit code.
-pub fn run(arguments: FuzzArguments) -> Exit {
+pub fn run(arguments: FuzzArguments, given: &[Setting]) -> Exit {
     let mut words = arguments.target.into_iter();
     // The argument parser requires at least one word. An empty name is refused
     // like any other that does not exist.
@@ -170,7 +205,13 @@ pub fn run(arguments: FuzzArguments) -> Exit {
             auto_dictionary: arguments.comparison.auto_dictionary,
             ..Mutations::new()
         },
-        ..FuzzOptions::new(arguments.input, arguments.output, target)
+        checkpoint_every: arguments.checkpoint_every.0,
+        // The argument parser requires it for a new campaign.
+        ..FuzzOptions::new(
+            arguments.input.unwrap_or_default(),
+            arguments.output,
+            target,
+        )
     };
     // From here on a first Ctrl-C ends the campaign and not the program, also
     // if it comes while the seeds are read.
@@ -179,7 +220,11 @@ pub fn run(arguments: FuzzArguments) -> Exit {
             quiet: arguments.quiet,
             executor: None,
         };
-        splicefuzz::fuzz(options, stop, progress)
+        if arguments.resume {
+            splicefuzz::resume(options, given, stop, progress)
+        } else {
+            splicefuzz::fuzz(options, stop, progress)
+        }
     });
     let report = match result {
         Ok(report) => report,

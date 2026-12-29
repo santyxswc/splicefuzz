@@ -201,12 +201,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "splicefuzz-chaos"
+version = "0.7.0"
+dependencies = [
+ "serde_json",
+ "splicefuzz-contract",
+ "splicefuzz-core",
+]
+
+[[package]]
 name = "splicefuzz-cli"
 version = "0.7.0"
 dependencies = [
  "clap",
  "serde_json",
  "splicefuzz",
+ "splicefuzz-chaos",
  "splicefuzz-contract",
  "splicefuzz-e2e",
 ]

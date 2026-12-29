@@ -17,9 +17,10 @@ use alloc::vec::Vec;
 
 use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::lineage::EntryId;
-use splicefuzz_core::mutation::{MutationOp, apply};
+use splicefuzz_core::mutation::{CarriedBytes, MutationOp, apply};
 use splicefuzz_engine::{
-    ComparisonLog, Corpus, Material, Mutations, Mutator, Random, Stage, Turn, Unreadable,
+    ComparisonLog, Corpus, Expected, Material, MementoError, Mutations, Mutator, Random, Reader,
+    Resumable, Stage, Turn, Unreadable, Writer,
 };
 
 use crate::walk::{self, Cursor, Repeats, Walk, WalkConfig};
@@ -106,6 +107,46 @@ impl Stages {
     pub const fn comparing(&self) -> Option<&InputToState> {
         self.comparing.as_ref()
     }
+
+    /// @brief Gives the random mutations the words of the user and those of the target.
+    ///
+    /// @param learned Those of the target.
+    fn teach(&mut self, learned: &[CarriedBytes]) {
+        let words = Dictionary::new([self.words.tokens(), learned].concat());
+        let (_, (random, splicing)) = &mut self.others;
+        if let Some(splicing) = splicing {
+            splicing.mutator.set_dictionary(words.clone());
+        }
+        random.mutator_mut().set_dictionary(words);
+    }
+}
+
+impl Resumable for Stages {
+    /// @brief Writes each stage that is there.
+    ///
+    /// @param to Where they go.
+    fn save(&self, to: &mut Writer) {
+        self.comparing.save(to);
+        self.others.save(to);
+    }
+
+    /// @brief Restores each stage, and the words of the random mutations.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param expected What they have to agree with.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        self.comparing.restore(from, expected)?;
+        self.others.restore(from, expected)?;
+        let learned = self.comparing.as_ref().map(InputToState::learned);
+        let learned = learned.unwrap_or_default().to_vec();
+        if !learned.is_empty() {
+            self.teach(&learned);
+        }
+        Ok(())
+    }
 }
 
 impl Stage for Stages {
@@ -158,15 +199,9 @@ impl Stage for Stages {
         };
         let before = comparing.learned().len();
         comparing.compared(parent, log);
-        let learned = comparing.learned();
-        if learned.len() != before {
-            let words = [self.words.tokens(), learned].concat();
-            let words = Dictionary::new(words);
-            let (_, (random, splicing)) = &mut self.others;
-            if let Some(splicing) = splicing {
-                splicing.mutator.set_dictionary(words.clone());
-            }
-            random.mutator_mut().set_dictionary(words);
+        if comparing.learned().len() != before {
+            let learned = comparing.learned().to_vec();
+            self.teach(&learned);
         }
     }
 }
@@ -453,5 +488,81 @@ impl Stage for Walking {
                 None => self.config.repeats = Repeats::Keep,
             }
         }
+    }
+}
+
+/// @brief The mutator is not part of the state, as in [`Random`].
+impl<M> Resumable for Splicing<M> {
+    /// @brief Writes how many inputs are left, and the entry that has its turn. Where that
+    /// entry is among the others is looked for again.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        to.number(self.left.into());
+        to.number(self.entry.number().into());
+    }
+
+    /// @brief Takes both.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param _expected Not needed: an entry that cannot be chosen is like none.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, _expected: &Expected) -> Result<(), MementoError> {
+        self.left = from.small()?;
+        self.entry = EntryId::new(from.small()?);
+        self.position = None;
+        Ok(())
+    }
+}
+
+impl Resumable for Walking {
+    /// @brief Writes what is left for the entry, and where the walk is.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        to.number(self.left);
+        to.flag(self.config.repeats == Repeats::Skip);
+        to.size(self.waiting.len());
+        to.flag(self.current.is_some());
+        if let Some((stage, Cursor { place, choice })) = &self.current {
+            let index = walk::Stage::ALL.iter().position(|one| one == stage);
+            to.size(index.unwrap_or(usize::MAX));
+            to.number(*place);
+            to.number(*choice);
+        }
+    }
+
+    /// @brief Takes it.
+    ///
+    /// @param from Where it is.
+    ///
+    /// @param _expected Not needed.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, _expected: &Expected) -> Result<(), MementoError> {
+        let all = &walk::Stage::ALL;
+        self.left = from.number()?;
+        self.config.repeats = if from.flag()? {
+            Repeats::Skip
+        } else {
+            Repeats::Keep
+        };
+        let done = all.len().checked_sub(from.small()?);
+        let waiting = done.and_then(|done| all.get(done..));
+        self.waiting = waiting.ok_or_else(|| from.invalid())?.iter();
+        self.current = if from.flag()? {
+            let stage = all.get(from.small::<usize>()?);
+            let stage = stage.ok_or_else(|| from.invalid())?;
+            let cursor = Cursor {
+                place: from.number()?,
+                choice: from.number()?,
+            };
+            Some((*stage, cursor))
+        } else {
+            None
+        };
+        Ok(())
     }
 }

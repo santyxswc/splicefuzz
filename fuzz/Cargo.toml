@@ -1,7 +1,7 @@
 # Fuzz targets of the parsers that read hostile input, of the operations that
 # such input asks for, of the map of the coverage and the comparison log that a
-# target writes, of the set of favored entries, and of what is said about a crash. A
-# workspace of its own, because it needs the nightly toolchain and links libFuzzer.
+# target writes, of the set of favored entries, of checkpoints, and of what is said about a
+# crash. A workspace of its own, because it needs the nightly toolchain and links libFuzzer.
 [package]
 name = "splicefuzz-fuzz"
 version = "0.0.0"
@@ -18,6 +18,7 @@ splicefuzz-core = { path = "../crates/splicefuzz-core" }
 splicefuzz-engine = { path = "../crates/splicefuzz-engine" }
 splicefuzz-mutators = { path = "../crates/splicefuzz-mutators" }
 splicefuzz-proto = { path = "../crates/splicefuzz-proto" }
+splicefuzz-synthetic = { path = "../testing/synthetic" }
 splicefuzz-triage = { path = "../crates/splicefuzz-triage" }
 
 [[bin]]
@@ -30,6 +31,13 @@ bench = false
 [[bin]]
 name = "channel"
 path = "fuzz_targets/channel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checkpoint"
+path = "fuzz_targets/checkpoint.rs"
 test = false
 doc = false
 bench = false

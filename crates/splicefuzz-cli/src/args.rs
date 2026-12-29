@@ -18,16 +18,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser as _};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{
+    ArgMatches, Args, CommandFactory as _, FromArgMatches as _, Parser, Subcommand, ValueEnum,
+};
 use splicefuzz::fuzz::MAX_EDGES;
 use splicefuzz::sandbox::THIS_PROGRAM;
 use splicefuzz::triage::{Precision, SignaturePolicy};
 use splicefuzz::{
-    BlockSizes, Buckets, Budget, Cost, ExecutorKind, ITERATIONS, LimitOptions, SandboxMode,
-    SandboxOptions, Schedule,
+    BlockSizes, Buckets, Budget, CHECKPOINT_EVERY, Cost, ExecutorKind, ITERATIONS, LimitOptions,
+    SandboxMode, SandboxOptions, Schedule, Setting,
 };
 
-use crate::value::{Bound, Restart};
+use crate::value::{Bound, Checkpoint, Restart};
 use crate::{exit, value};
 
 /// @brief The arguments of the program.
@@ -42,6 +45,61 @@ pub struct Arguments {
     /// @brief The command to run.
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Arguments {
+    /// @brief Reads the arguments of this process.
+    ///
+    /// @return The arguments, and which options of a campaign were given. An option that
+    /// was not has its default, and nothing else tells the two apart.
+    ///
+    /// @retval `Err(_)` The program ends with a text: the help, or what is wrong.
+    pub fn read() -> Result<(Self, Vec<Setting>), clap::Error> {
+        let mut command = Self::command();
+        let matches = command.try_get_matches_from_mut(std::env::args_os())?;
+        let given = matches.subcommand_matches("fuzz").map(given);
+        let arguments =
+            Self::from_arg_matches(&matches).map_err(|error| error.format(&mut command))?;
+        Ok((arguments, given.unwrap_or_default()))
+    }
+}
+
+/// @brief Lists the options of a campaign that the command line has.
+///
+/// @param matches What was read for `fuzz`.
+///
+/// @return The settings.
+fn given(matches: &ArgMatches) -> Vec<Setting> {
+    /// @brief The names of the fields of [`FuzzArguments`], and what they set.
+    const NAMES: [(&str, Setting); 24] = [
+        ("seed", Setting::Seed),
+        ("deterministic", Setting::Deterministic),
+        ("max_len", Setting::MaxLen),
+        ("max_findings", Setting::MaxFindings),
+        ("blind", Setting::Coverage),
+        ("max_edges", Setting::Coverage),
+        ("buckets", Setting::Buckets),
+        ("schedule", Setting::Schedule),
+        ("no_favored", Setting::Favored),
+        ("cost", Setting::Cost),
+        ("trim", Setting::Trim),
+        ("no_trim", Setting::Trim),
+        ("block_sizes", Setting::BlockSizes),
+        ("no_splice", Setting::Splice),
+        ("walk", Setting::Walk),
+        ("cmp", Setting::Comparisons),
+        ("no_cmp", Setting::Comparisons),
+        ("auto_dictionary", Setting::AutoDictionary),
+        ("no_auto_dictionary", Setting::AutoDictionary),
+        ("dictionaries", Setting::Dictionaries),
+        ("executor", Setting::Executor),
+        ("iterations", Setting::Iterations),
+        ("timeout", Setting::Timeout),
+        ("hang_timeout", Setting::HangTimeout),
+    ];
+    let is_given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+    let given = NAMES.into_iter().filter(|(name, _)| is_given(*name));
+    given.map(|(_, setting)| setting).collect()
 }
 
 /// @brief The commands.
@@ -153,6 +211,10 @@ pub struct CcArguments {
 }
 
 /// @brief The arguments of `splicefuzz fuzz`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a switch of the command line"
+)]
 #[derive(Debug, Args)]
 pub struct FuzzArguments {
     /// @brief The directory of the seeds.
@@ -160,17 +222,40 @@ pub struct FuzzArguments {
         short = 'i',
         long,
         value_name = "SEEDS",
+        required_unless_present = "resume",
+        conflicts_with = "resume",
         help = "Directory with the seeds. Only the regular files directly in it are used"
     )]
-    pub input: PathBuf,
+    pub input: Option<PathBuf>,
     /// @brief The output directory.
     #[arg(
         short = 'o',
         long,
         value_name = "OUTPUT",
-        help = "Directory for the results. It must not exist, or be empty"
+        help = "Directory for the results. It must not exist, or be empty. With --resume, the one \
+                of the campaign"
     )]
     pub output: PathBuf,
+    /// @brief Whether a campaign goes on.
+    #[arg(
+        long,
+        help = "Go on with the campaign of the output directory from its last checkpoint, and do \
+                again what came after it. It needs the same target, and no seeds. The options \
+                that it began with are kept; only the budget, the limits, the sandbox and the \
+                checkpoints can be other ones"
+    )]
+    pub resume: bool,
+    /// @brief Executions between two checkpoints.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = Checkpoint(Some(CHECKPOINT_EVERY)),
+        value_parser = value::checkpoint,
+        help = "Write down where the campaign is after so many executions, so that --resume can \
+                go on from there. It also does so after the seeds and at the end. With none it \
+                never does, and the campaign cannot be resumed"
+    )]
+    pub checkpoint_every: Checkpoint,
     /// @brief The seed of the random decisions.
     #[arg(
         long,

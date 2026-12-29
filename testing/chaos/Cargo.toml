@@ -1,0 +1,20 @@
+[package]
+name = "splicefuzz-chaos"
+description = "Cuts campaigns of splicefuzz at any moment and looks at what is left"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# The tests that use this are in crates/splicefuzz-cli/tests/chaos: cargo tells only
+# the tests of the package of a binary where it is, and builds it before they run.
+[dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
+splicefuzz-contract = { path = "../contract" }
+splicefuzz-core = { path = "../../crates/splicefuzz-core" }
+
+[lints]
+workspace = true

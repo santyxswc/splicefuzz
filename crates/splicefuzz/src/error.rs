@@ -27,7 +27,7 @@ use splicefuzz_store::{
 };
 use thiserror::Error;
 
-use crate::fuzz::ExecutorKind;
+use crate::fuzz::{ExecutorKind, ResumeError};
 
 /// @brief Longest path, in bytes, that a message repeats.
 const SHOWN: usize = 4096;
@@ -197,6 +197,9 @@ pub enum Error {
     /// @brief The output directory was refused, or cannot be written.
     #[error(transparent)]
     Output(StoreError),
+    /// @brief A campaign does not go on with these options, this target or this checkpoint.
+    #[error(transparent)]
+    Resume(#[from] ResumeError),
     /// @brief The campaign ended before its time. What it had saved stays.
     #[error("the campaign could not go on")]
     Campaign(#[source] Box<CampaignError<SessionError, StoreError, StoreError>>),
@@ -408,7 +411,16 @@ impl Error {
             | Self::NoSignature(_)
             | Self::NoEdges(_)
             | Self::Unstable { .. }
-            | Self::Output(StoreError::Directory { .. } | StoreError::NotEmpty { .. })
+            | Self::Resume(_)
+            | Self::Output(
+                StoreError::Directory { .. }
+                | StoreError::NotEmpty { .. }
+                | StoreError::NotACampaign { .. }
+                | StoreError::UnknownFormat { .. }
+                | StoreError::InUse { .. }
+                | StoreError::NoCheckpoint
+                | StoreError::NotText { .. },
+            )
             | Self::NewFile {
                 source: DirectoryError::Exists,
                 ..

@@ -15,6 +15,9 @@ splicefuzz fuzz -i <SEEDS> -o <OUTPUT> [--seed N] [--budget 1000000x|30m]
                 [--quiet] [--timeout TIME] [--hang-timeout TIME] [--max-len 1MiB]
                 [--env NAME=VALUE]...
                 [--format text|json]
+                [--checkpoint-every 100000|none]
+                -- <TARGET> [ARGUMENTS... @@]
+splicefuzz fuzz --resume -o <OUTPUT> [--budget 1000000x|30m]
                 -- <TARGET> [ARGUMENTS... @@]
 splicefuzz showmap <INPUT> [--cmp] [--max-edges 1048576] [--timeout 5s] [--max-len 1MiB]
                    [--env NAME=VALUE]... [--no-symbolize] [--no-core]
@@ -49,6 +52,8 @@ A first campaign, with a directory `seeds` that has at least one file:
 splicefuzz cc --asan -- -O1 -g -o parser parser.c
 splicefuzz fuzz -i seeds -o out -- ./parser @@
 ```
+
+A campaign that was killed goes on with `splicefuzz fuzz --resume -o out -- ./parser @@`.
 
 `cc` and `c++` compile a target with clang, and link a small runtime that reports which edges an input reaches. They need clang 14 or newer. `fuzz` runs the target on random changes of the seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. A harness for libFuzzer runs many inputs in one process, and any other target makes a copy of itself for each one. `--executor` chooses another way. `-x` gives it a dictionary. For a target that was compiled with `cc --cmp`, it also writes in the input what the target compares it with, which gets it through words and numbers that are compared all at once. And each part of how it chooses and changes inputs has a switch that turns it off. **It refuses a target that was not compiled with `cc`**, unless it has `--blind`: it then takes any program, and only finds the bugs that are close to the seeds. `showmap` lists the edges that one input reaches, with function, file and line if there is an `llvm-symbolizer`. `cmin` copies to a new directory a few files of a corpus that together reach what all of them do. `lineage` rebuilds a saved input from its seed and shows how it was made. `repro` gives the input to the target through its standard input, or through a file if an argument is `@@`. It says whether the target completed, crashed or ran out of time, and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer that it left. `triage` runs the crashes and the hangs of a campaign again, puts the ones that are probably the same bug in one group, and writes a report in Markdown, JSON and SARIF. `tmin` makes an input smaller while it shows the same bug, or while it reaches the same edges. `doctor` describes the host: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 

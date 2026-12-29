@@ -21,6 +21,7 @@
 //! * [`lineage`]: where an input comes from, and the record that says it.
 //! * [`coverage`]: what an execution reached, and whether it is new.
 //! * [`comparison`]: what an execution compared.
+//! * [`Fnv`]: a hash that tells whether bytes changed.
 
 #![no_std]
 #![deny(
@@ -40,12 +41,14 @@ extern crate alloc;
 pub mod comparison;
 pub mod coverage;
 pub mod dictionary;
+mod digest;
 pub mod lineage;
 pub mod mutation;
 pub mod rng;
 mod untrusted;
 mod verdict;
 
+pub use digest::Fnv;
 pub use untrusted::Escaped;
 pub use verdict::{Resource, Signal, Verdict};
 

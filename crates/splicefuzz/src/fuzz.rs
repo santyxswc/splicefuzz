@@ -15,13 +15,15 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use splicefuzz_core::Fnv;
 use splicefuzz_core::coverage::Buckets;
 use splicefuzz_core::dictionary::{Dictionary, DictionaryLimits};
 use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_engine::{
-    Budget, CampaignConfig, CampaignError, Configured, Cost, CoverageFeedback, Deadline,
-    DeadlineRule, Executor as _, Mutations, Ports, ProgressInterval, Schedule, StopSignal, Summary,
-    campaign,
+    self as engine, Budget, CampaignConfig, CampaignError, Checkpoints, Configured, Corpus as _,
+    Cost, CoverageFeedback, Deadline, DeadlineRule, Executor as _, FindingKind, Memento,
+    MementoError, Mutations, Parts, Ports, ProgressInterval, RestoreError, Restored, Schedule,
+    StopSignal, Subject, Summary, resumable,
 };
 use splicefuzz_exec::{
     Candidate, Confirming, CoreDumps, CoverageMode, ExecError, ForkExec, Forkserver, GreetingError,
@@ -34,8 +36,8 @@ use splicefuzz_os::probe::{self, CorePattern};
 use splicefuzz_os::reserved::Reserved;
 use splicefuzz_os::{file, random};
 use splicefuzz_store::{
-    Campaign, Seed, SeedLimits, Seeds, StoreError, StoreLimits, load_dictionary, load_seeds,
-    reserve,
+    Campaign, Entries, Existing, Kept, Seed, SeedLimits, Seeds, Skipped, StoreError, StoreLimits,
+    load_dictionary, load_seeds, reserve,
 };
 
 use crate::limits::LimitOptions;
@@ -45,11 +47,14 @@ use crate::{Error, target};
 mod parameters;
 mod ports;
 pub(crate) mod report;
+mod resuming;
 
 pub use ports::{StopOnSignal, Watcher};
-pub use report::{ComparisonReport, FuzzReport};
+pub use report::{ComparisonReport, FuzzReport, Resumption};
+pub use resuming::{ResumeError, Setting};
 
 use ports::{Log, Stopwatch};
+use resuming::{Recorded, subject};
 
 /// @brief The largest [`FuzzOptions::max_len`]: 256 MiB, as much as all the
 /// seeds of a campaign can have together.
@@ -108,6 +113,14 @@ impl ExecutorKind {
         }
     }
 }
+
+/// @brief Executions between two checkpoints by default: 100000.
+///
+/// Each one waits for the disk, for 5 to 8 ms where it was measured. With the fastest
+/// executor and a target that does nothing there is one about every 1.3 s, so they cost less
+/// than 1 % of that campaign. With a new process for each input there is one every few
+/// minutes. `docs/performance.md` has the numbers.
+pub const CHECKPOINT_EVERY: NonZeroU64 = NonZeroU64::new(100_000).unwrap();
 
 /// @brief What to fuzz, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +214,11 @@ pub struct FuzzOptions {
     /// It changes nothing without [`Layer::Pid`](crate::Layer::Pid) if nothing is hidden
     /// either.
     pub sandbox_restart: Option<NonZeroU32>,
+    /// @brief After how many executions the campaign writes down where it is, so that
+    /// [`resume`] can go on from there. [`CHECKPOINT_EVERY`] by default. It also does so
+    /// before the first execution, after the seeds, and when it ends. With `None` it never
+    /// does. It changes nothing in what is found.
+    pub checkpoint_every: Option<NonZeroU64>,
 }
 
 impl FuzzOptions {
@@ -247,6 +265,7 @@ impl FuzzOptions {
             limits: LimitOptions::default(),
             sandbox: SandboxOptions::default(),
             sandbox_restart: Some(RESTART),
+            checkpoint_every: Some(CHECKPOINT_EVERY),
         }
     }
 
@@ -463,6 +482,8 @@ impl FuzzOptions {
     ///
     /// @param confined Where it runs. The output is hidden there.
     ///
+    /// @param is_new Whether the campaign begins. If it goes on, its directory is there.
+    ///
     /// @return The output directory, if it was not there. It is removed again if nothing
     /// is written in it.
     ///
@@ -472,8 +493,13 @@ impl FuzzOptions {
         command: &TargetCommand,
         limits: ResourceLimits,
         confined: &mut Confined,
+        is_new: bool,
     ) -> Result<Option<Reserved>, Error> {
-        let reserved = reserve(&self.output).map_err(Error::Output)?;
+        let reserved = if is_new {
+            reserve(&self.output).map_err(Error::Output)?
+        } else {
+            None
+        };
         confined.hide(&self.output)?;
         let mut plans = ForkExec::plans(command, &self.settings(limits, confined))?;
         plans.extend(Launched::plans(
@@ -678,7 +704,7 @@ impl FuzzOptions {
 pub fn fuzz<T: StopSignal, V: Watcher>(
     options: FuzzOptions,
     stop: T,
-    mut watcher: V,
+    watcher: V,
 ) -> Result<FuzzReport, Error> {
     if options.max_len > MAX_LEN {
         return Err(Error::MaxLen { maximum: MAX_LEN });
@@ -688,99 +714,429 @@ pub fn fuzz<T: StopSignal, V: Watcher>(
         None => random::number()?,
     };
     let config = options.config(seed)?;
-    let (words, words_above_level) = options.words()?;
+    let words = options.words()?;
     options.sandbox.keep_from([&options.output])?;
     let command = options.command()?;
     let limits = options.limits.resolve(&command.program);
-    let mut confined = options.sandbox.resolve()?.about(&command.args, None);
-    let Seeds { seeds, skipped } = options.load_seeds()?;
-    let pattern = probe::core_pattern().ok();
-    // After this, this process opens nothing outside of its output.
-    let reserved = options.enclose(&command, limits, &mut confined)?;
-    let settings = options.settings(limits, &confined);
-    let clean = ForkExec::new(command.clone(), settings.clone())?;
-    let config = known(config, &words, clean.guards());
-    let session = options.session(config.compares(), limits, &confined);
-    let executor = options.choose(&command, clean.guards(), session.clone())?;
-    let seeds_used = seeds.len();
-    let havoc = options.havoc();
-    let parameters = parameters::describe(
-        &options,
-        &config,
-        &havoc,
-        &words,
-        executor,
-        &limits,
-        &confined.report,
-    );
-    let store = options.store(seeds, &parameters)?;
-    keep(reserved.as_ref(), &options.output)?;
-    let iterations = options.iterations_of(executor);
-    let log = Log {
-        lines: JsonLines::new(store.create_log().map_err(Error::Output)?),
-        skipped,
-        executor,
-        iterations,
-    };
-    announce(&mut watcher, executor, &confined.report, pattern.as_ref());
-
-    let program = command.program.clone();
-    let around = Around {
-        options: &options,
-        program: program.clone(),
-        limits,
+    let confined = options.sandbox.resolve()?.about(&command.args, None);
+    let seeds = options.load_seeds()?;
+    let prepared = Prepared {
+        options,
         config,
-        havoc,
         words,
-        clean,
-        store,
-        log,
-        watcher,
-        stop,
-    };
-    let guards = around.clean.guards().map_or(0, |known| known.guards);
-    let timeout = options.first_timeout();
-    let done = match executor {
-        ExecutorKind::ForkExec => around.run(ForkExec::new(command, settings)?),
-        ExecutorKind::Forkserver => around.run(Retrying::new(Forkserver::new(
-            command, guards, timeout, session,
-        ))),
-        ExecutorKind::Persistent => around.run(Retrying::new(Persistent::new(
-            command,
-            guards,
-            timeout,
-            options.iterations,
-            session,
-        ))),
-    }?;
-    let tally = done.tally;
-    Ok(FuzzReport {
-        seed,
-        deterministic: options.deterministic,
-        config,
-        executor,
-        iterations,
-        timeout: done.timeout,
-        confirmations: tally.confirmations,
-        suspicious: tally.suspicious,
-        last_suspicion: tally.last_suspicion,
-        summary: done.summary,
-        guards: done.guards,
-        target: program,
-        output: options.output,
-        dictionaries: options.dictionaries,
-        words_above_level,
-        comparisons: done.comparisons,
-        seeds_used,
-        skipped: done.log.skipped,
-        incomplete_sweeps: tally.incomplete_sweeps,
-        cleanup_complete: !tally.left_behind,
+        command,
         limits,
-        sandbox: confined.report,
-        sandbox_restart: options.sandbox_restart,
-        no_room: done.no_room,
-        log_error: done.log.lines.finish().err(),
-    })
+        confined,
+    };
+    prepared.run(Beginning::New(seeds), stop, watcher)
+}
+
+/// @brief Goes on with a campaign that ended or was cut, from its last checkpoint.
+///
+/// What came after the checkpoint is removed from the directory and done again. So a
+/// deterministic campaign that is cut any number of times leaves the same inputs under the
+/// same names as one that never is, under the conditions of [`fuzz`]. A harness that keeps
+/// something in memory from one input to the next is not in them: a campaign that goes on
+/// starts it again.
+///
+/// **What the directory decides and what it does not.** It can come from somebody else. The
+/// target, its arguments and its variables, how much it may use and where it runs always
+/// come from the options, and the first three have to be what they were. The other
+/// options keep the value that they had, unless they are in `given`: then they have to say
+/// the same. The budget, the limits, the sandbox and the checkpoints can change.
+///
+/// This process confines itself before it reads the checkpoint. Before that it reads the
+/// version of the layout and the text of the parameters, because they say with which
+/// deadline and with how much memory the target is started.
+///
+/// @param options What to fuzz, and how. [`FuzzOptions::seeds`] is not looked at. A budget
+/// is for the whole campaign, with what it did before; without one it is the last one.
+///
+/// @param given The options that somebody asked for.
+///
+/// @param stop As in [`fuzz`].
+///
+/// @param watcher As in [`fuzz`].
+///
+/// @return What the whole campaign did, also before it was cut.
+///
+/// @retval `Err(Error::Output(_))` The directory has no campaign or no checkpoint, another
+/// process works in it, or its files cannot be read or written.
+///
+/// @retval `Err(Error::Resume(_))` An option contradicts the campaign, the target is another
+/// one, or the checkpoint is not whole. Nothing in the directory was changed.
+///
+/// @retval `Err(_)` The errors of [`fuzz`].
+pub fn resume<T: StopSignal, V: Watcher>(
+    options: FuzzOptions,
+    given: &[Setting],
+    stop: T,
+    watcher: V,
+) -> Result<FuzzReport, Error> {
+    let mut existing = Existing::open(&options.output).map_err(Error::Output)?;
+    let text = existing.parameters().map_err(Error::Output)?;
+    let recorded = Recorded::new(&text);
+    let (options, words) = recorded.complete(options, given)?;
+    recorded.check_target(&options)?;
+    if options.max_len > MAX_LEN {
+        return Err(Error::MaxLen { maximum: MAX_LEN });
+    }
+    existing.set_limits(options.store_limits());
+    let config = options.config(options.seed.unwrap_or_default())?;
+    let words = match words {
+        Some(words) => (words, 0),
+        None => options.words()?,
+    };
+    options.sandbox.keep_from([&options.output])?;
+    let command = options.command()?;
+    let limits = options.limits.resolve(&command.program);
+    let confined = options.sandbox.resolve()?.about(&command.args, None);
+    let prepared = Prepared {
+        options,
+        config,
+        words,
+        command,
+        limits,
+        confined,
+    };
+    prepared.run(Beginning::Existing { existing, recorded }, stop, watcher)
+}
+
+/// @brief How a campaign begins, before this process is confined.
+enum Beginning {
+    /// @brief With seeds.
+    New(Seeds),
+    /// @brief In a directory that has a campaign.
+    Existing {
+        /// @brief The directory.
+        existing: Existing,
+        /// @brief What the campaign began with.
+        recorded: Recorded,
+    },
+}
+
+/// @brief What was found out before anything was written or started.
+struct Prepared {
+    /// @brief What to fuzz, and how.
+    options: FuzzOptions,
+    /// @brief What follows from the options for the engine.
+    config: CampaignConfig,
+    /// @brief The words of the dictionaries, and how many are not used.
+    words: (Dictionary, usize),
+    /// @brief The target.
+    command: TargetCommand,
+    /// @brief How much it may use.
+    limits: ResourceLimits,
+    /// @brief Where it runs.
+    confined: Confined,
+}
+
+impl Prepared {
+    /// @brief Confines this process and runs the campaign.
+    ///
+    /// @param beginning How it begins.
+    ///
+    /// @param stop Asked before each execution whether to end.
+    ///
+    /// @param watcher Is told what happens.
+    ///
+    /// @return What was done.
+    ///
+    /// @retval `Err(_)` The errors of [`fuzz`] and [`resume`].
+    fn run<T: StopSignal, V: Watcher>(
+        self,
+        beginning: Beginning,
+        stop: T,
+        mut watcher: V,
+    ) -> Result<FuzzReport, Error> {
+        let Self {
+            options,
+            config,
+            words: (words, words_above_level),
+            command,
+            limits,
+            mut confined,
+        } = self;
+        let pattern = probe::core_pattern().ok();
+        let program = command.program.clone();
+        // The hash of the parameters is not known yet. The program is read now, because
+        // after the next step this process opens nothing outside of its output.
+        let is_new = matches!(beginning, Beginning::New(_));
+        let is_needed = !is_new || options.checkpoint_every.is_some();
+        let about = if is_needed {
+            subject(&program, 0)
+        } else {
+            Subject::default()
+        };
+        let reserved = options.enclose(&command, limits, &mut confined, is_new)?;
+        let (beginning, config) = beginning.open(about, &options, config)?;
+        let settings = options.settings(limits, &confined);
+        let clean = ForkExec::new(command.clone(), settings.clone())?;
+        let config = known(config, &words, clean.guards());
+        let session = options.session(config.compares(), limits, &confined);
+        let executor = options.choose(&command, clean.guards(), session.clone())?;
+        let havoc = options.havoc();
+        let parameters = parameters::describe(
+            &options,
+            &config,
+            &havoc,
+            &words,
+            executor,
+            &limits,
+            &confined.report,
+        );
+        let iterations = options.iterations_of(executor);
+        let log = move |file, len, skipped| Log {
+            lines: JsonLines::after(file, len),
+            skipped,
+            executor,
+            iterations,
+        };
+        let (start, changed) = beginning.start(&options, reserved.as_ref(), &parameters, &log)?;
+        let hash = start.parameters(&parameters);
+        announce(&mut watcher, executor, &confined.report, pattern.as_ref());
+        for warning in &changed {
+            watcher.warned(warning);
+        }
+        let around = Around {
+            options: &options,
+            program: program.clone(),
+            limits,
+            config,
+            havoc,
+            words,
+            clean,
+            start,
+            checkpoints: Checkpoints {
+                every: options.checkpoint_every,
+                subject: Subject {
+                    parameters: hash,
+                    ..about
+                },
+            },
+            watcher,
+            stop,
+        };
+        let done = around.run_with(executor, command, settings, session)?;
+        let tally = done.tally;
+        Ok(FuzzReport {
+            seed: config.seed,
+            deterministic: options.deterministic,
+            config,
+            executor,
+            iterations,
+            timeout: done.timeout,
+            confirmations: tally.confirmations,
+            suspicious: tally.suspicious,
+            last_suspicion: tally.last_suspicion,
+            summary: done.summary,
+            guards: done.guards,
+            target: program,
+            output: options.output,
+            dictionaries: options.dictionaries,
+            words_above_level,
+            comparisons: done.comparisons,
+            seeds_used: done.seeds,
+            skipped: done.log.skipped,
+            resumed: done.resumed,
+            incomplete_sweeps: tally.incomplete_sweeps,
+            cleanup_complete: !tally.left_behind,
+            limits,
+            sandbox: confined.report,
+            sandbox_restart: options.sandbox_restart,
+            no_room: done.no_room,
+            log_error: done.log.lines.finish().err(),
+        })
+    }
+}
+
+impl Beginning {
+    /// @brief Reads what this process may only read once it is confined.
+    ///
+    /// @param about What the target is now.
+    ///
+    /// @param options The options.
+    ///
+    /// @param config What follows from them.
+    ///
+    /// @return How the campaign begins, and the configuration with its budget.
+    ///
+    /// @pre This process is confined.
+    ///
+    /// @retval `Err(_)` The errors of [`Cut::read`].
+    fn open(
+        self,
+        about: Subject,
+        options: &FuzzOptions,
+        config: CampaignConfig,
+    ) -> Result<(Opened, CampaignConfig), Error> {
+        match self {
+            Self::New(seeds) => Ok((Opened::New(seeds), config)),
+            Self::Existing { existing, recorded } => {
+                let (cut, config) = Cut::read(existing, recorded, about, options, config)?;
+                Ok((Opened::Cut(Box::new(cut)), config))
+            }
+        }
+    }
+}
+
+/// @brief How a campaign begins, once this process is confined.
+enum Opened {
+    /// @brief With seeds.
+    New(Seeds),
+    /// @brief From a checkpoint.
+    Cut(Box<Cut>),
+}
+
+impl Opened {
+    /// @brief Creates the files of a new campaign, or compares the options with those that
+    /// a campaign began with.
+    ///
+    /// @param options The options.
+    ///
+    /// @param reserved The output directory, if this process created it.
+    ///
+    /// @param parameters What decides the campaign, as text.
+    ///
+    /// @param log Makes the log. See [`Start::Cut`].
+    ///
+    /// @return Where the campaign starts, and what is another option than when it began, as
+    /// sentences for a person.
+    ///
+    /// @retval `Err(Error::Output(_))` The files could not be created.
+    ///
+    /// @retval `Err(Error::Resume(_))` An option contradicts the campaign.
+    fn start<'a>(
+        self,
+        options: &FuzzOptions,
+        reserved: Option<&Reserved>,
+        parameters: &str,
+        log: &'a MakeLog,
+    ) -> Result<(Start<'a>, Vec<String>), Error> {
+        match self {
+            Self::New(Seeds { seeds, skipped }) => {
+                let store = options.store(seeds, parameters)?;
+                keep(reserved, &options.output)?;
+                let file = store.create_log().map_err(Error::Output)?;
+                let log = log(file, 0, skipped);
+                Ok((Start::New { store, log }, Vec::new()))
+            }
+            Self::Cut(cut) => {
+                let changed = cut.recorded.check(parameters)?;
+                Ok((Start::Cut { cut, log }, changed))
+            }
+        }
+    }
+}
+
+/// @brief Makes the log out of its file, of the bytes that it has, and of the seeds that
+/// are not used.
+type MakeLog = dyn Fn(File, u64, Vec<Skipped>) -> Log;
+
+/// @brief A campaign that was cut, as its directory says. Nothing in it was changed yet.
+struct Cut {
+    /// @brief The directory.
+    existing: Existing,
+    /// @brief What the campaign began with.
+    recorded: Recorded,
+    /// @brief The checkpoint, whose parts were not read yet.
+    memento: Memento,
+    /// @brief How many files the checkpoint speaks of.
+    kept: Kept,
+    /// @brief The entries of the queue.
+    entries: Entries,
+    /// @brief The findings.
+    findings: Vec<(FindingKind, Vec<u8>)>,
+}
+
+impl Cut {
+    /// @brief Reads a checkpoint, and the inputs that it speaks of.
+    ///
+    /// @param existing The directory.
+    ///
+    /// @param recorded What the campaign began with.
+    ///
+    /// @param now What the target is now. Its hash of the parameters is not looked at.
+    ///
+    /// @param options The options.
+    ///
+    /// @param config What follows from them.
+    ///
+    /// @return The campaign, and the configuration with its budget.
+    ///
+    /// @pre This process is confined.
+    ///
+    /// @retval `Err(Error::Resume(_))` It is not whole, or is about another target.
+    ///
+    /// @retval `Err(Error::Output(_))` A file is missing or cannot be read.
+    fn read(
+        existing: Existing,
+        recorded: Recorded,
+        now: Subject,
+        options: &FuzzOptions,
+        config: CampaignConfig,
+    ) -> Result<(Self, CampaignConfig), Error> {
+        let bytes = existing.checkpoint().map_err(Error::Output)?;
+        let memento = Memento::decode(&bytes).map_err(ResumeError::from)?;
+        let then = memento.subject();
+        if then.parameters != recorded.hash {
+            return Err(ResumeError::Changed.into());
+        }
+        if (then.program_len, then.program) != (now.program_len, now.program) {
+            return Err(ResumeError::Program.into());
+        }
+        let budget = options.budget.unwrap_or_else(|| memento.budget());
+        let config = CampaignConfig { budget, ..config };
+        if options.deterministic && !config.is_deterministic() {
+            return Err(Error::TimeBudget);
+        }
+        let kept = Kept::new(memento.entries(), memento.findings(), memento.log_len())
+            .ok_or(ResumeError::Checkpoint(MementoError::OtherFindings))?;
+        let entries = existing.entries(kept.entries).map_err(Error::Output)?;
+        let findings = existing.findings(&kept).map_err(Error::Output)?;
+        let cut = Self {
+            existing,
+            recorded,
+            memento,
+            kept,
+            entries,
+            findings,
+        };
+        Ok((cut, config))
+    }
+}
+
+/// @brief Where a campaign starts.
+enum Start<'a> {
+    /// @brief At its first seed.
+    New {
+        /// @brief The output directory.
+        store: Campaign,
+        /// @brief The log.
+        log: Log,
+    },
+    /// @brief Where it was cut.
+    Cut {
+        /// @brief The campaign.
+        cut: Box<Cut>,
+        /// @brief Makes its log, once what is newer is removed.
+        log: &'a MakeLog,
+    },
+}
+
+impl Start<'_> {
+    /// @brief Gives the hash of what decides the campaign.
+    ///
+    /// @param parameters The text of a new campaign.
+    ///
+    /// @return The hash of the text that is in the directory. One that goes on keeps its
+    /// text, also if its budget is another one.
+    fn parameters(&self, parameters: &str) -> u64 {
+        match self {
+            Self::New { .. } => Fnv::of(parameters.as_bytes()),
+            Self::Cut { cut, .. } => cut.recorded.hash,
+        }
+    }
 }
 
 /// @brief Says how the target is run, before the first input.
@@ -874,10 +1230,10 @@ struct Around<'a, T, V> {
     words: Dictionary,
     /// @brief The executor whose word is the last one.
     clean: ForkExec,
-    /// @brief The output directory.
-    store: Campaign,
-    /// @brief The log.
-    log: Log<File>,
+    /// @brief Where the campaign starts.
+    start: Start<'a>,
+    /// @brief When it is written down.
+    checkpoints: Checkpoints,
     /// @brief Is told what happens, after the log.
     watcher: V,
     /// @brief Says when to end.
@@ -897,12 +1253,50 @@ struct Done {
     /// @brief What the executors did besides.
     tally: Tally,
     /// @brief The log.
-    log: Log<File>,
+    log: Log,
+    /// @brief How many seeds the campaign had.
+    seeds: usize,
+    /// @brief From where it went on, if it did.
+    resumed: Option<Resumption>,
     /// @brief The limit under which a sanitizer could not start.
     no_room: Option<u64>,
 }
 
 impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
+    /// @brief Runs the campaign with an executor of a kind.
+    ///
+    /// @param executor The kind.
+    ///
+    /// @param command The target.
+    ///
+    /// @param settings How a new process for each input runs.
+    ///
+    /// @param session How a target that stays alive runs.
+    ///
+    /// @return What it did.
+    ///
+    /// @retval `Err(_)` The errors of [`fuzz`] after the start.
+    fn run_with(
+        self,
+        executor: ExecutorKind,
+        command: TargetCommand,
+        settings: Settings,
+        session: SessionSettings,
+    ) -> Result<Done, Error> {
+        let guards = self.clean.guards().map_or(0, |known| known.guards);
+        let timeout = self.options.first_timeout();
+        let iterations = self.options.iterations;
+        match executor {
+            ExecutorKind::ForkExec => self.run(ForkExec::new(command, settings)?),
+            ExecutorKind::Forkserver => self.run(Retrying::new(Forkserver::new(
+                command, guards, timeout, session,
+            ))),
+            ExecutorKind::Persistent => self.run(Retrying::new(Persistent::new(
+                command, guards, timeout, iterations, session,
+            ))),
+        }
+    }
+
     /// @brief Runs the campaign.
     ///
     /// @tparam F The type of the executor.
@@ -919,18 +1313,67 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
     {
         let timeout = self.options.first_timeout();
         let executor = Confirming::new(fast, self.clean, timeout, self.options.hang_timeout);
+        let map_len = executor.map_len();
+        let mut feedback = CoverageFeedback::new(map_len);
+        let mut scheduler = Configured::new(&self.config);
+        let mut stages = stages(&self.config.mutations, self.havoc, &self.words);
+        let (store, log, restored) = match self.start {
+            Start::New { store, log } => (store, log, None),
+            Start::Cut { cut, log } => {
+                let Cut {
+                    existing,
+                    memento,
+                    kept,
+                    mut entries,
+                    findings,
+                    ..
+                } = *cut;
+                let parts = Parts {
+                    corpus: &mut entries,
+                    feedback: &mut feedback,
+                    scheduler: &mut scheduler,
+                    stages: &mut stages,
+                };
+                let restored = Restored::new(&memento, &self.config, map_len, parts, findings);
+                let restored = restored.map_err(|error| match error {
+                    RestoreError::Memento(error) => ResumeError::from(error).into(),
+                    RestoreError::Corpus { source, .. } => Error::Output(source),
+                })?;
+                // All of it was read. Only from here on something is changed.
+                let (store, file, taken_back) =
+                    existing.take_back(&kept, entries).map_err(Error::Output)?;
+                let resumption = Resumption {
+                    times: memento.resumes().saturating_add(1),
+                    executions: memento.executions(),
+                    taken_back,
+                };
+                let log = log(file, kept.log_len, Vec::new());
+                (store, log, Some((restored, resumption, memento.seeds())))
+            }
+        };
+        let queue = store.queue();
+        let seeds = restored
+            .as_ref()
+            .map_or_else(|| queue.entry_count(), |(.., seeds)| *seeds);
+        let resumed = restored.as_ref().map(|(_, resumption, _)| *resumption);
         let mut ports = Ports {
-            feedback: CoverageFeedback::new(executor.map_len()),
+            feedback,
             executor,
-            corpus: self.store.queue(),
-            findings: self.store,
-            scheduler: Configured::new(&self.config),
-            stages: stages(&self.config.mutations, self.havoc, &self.words),
-            events: (self.log, self.watcher),
+            corpus: queue,
+            findings: store,
+            scheduler,
+            stages,
+            events: (log, self.watcher),
             clock: Stopwatch::start(),
             stop: self.stop,
         };
-        let ended = campaign(&mut ports, &self.config);
+        let (config, checkpoints) = (&self.config, &self.checkpoints);
+        let ended = match restored {
+            None => resumable(&mut ports, config, checkpoints),
+            Some((restored, Resumption { taken_back, .. }, _)) => {
+                engine::resume(&mut ports, config, checkpoints, restored, taken_back)
+            }
+        };
         // The words are worth keeping also if the campaign failed.
         let comparisons = ports.stages.comparing().map(|stage| ComparisonReport {
             work: stage.work(),
@@ -961,6 +1404,8 @@ impl<T: StopSignal, V: Watcher> Around<'_, T, V> {
             comparisons,
             tally: executor.into_tally(),
             log: ports.events.0,
+            seeds: usize::try_from(seeds).unwrap_or(usize::MAX),
+            resumed,
             no_room,
         })
     }

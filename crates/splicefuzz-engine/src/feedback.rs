@@ -12,6 +12,7 @@
 use splicefuzz_core::coverage::{Classified, LengthMismatch, Novelty, Positions, Seen, Trace};
 
 use crate::FindingKind;
+use crate::memento::{Expected, MementoError, Reader, Resumable, Writer};
 
 /// @brief How an execution ended, as far as coverage is concerned.
 ///
@@ -227,5 +228,54 @@ impl<A: Feedback, B: Feedback> Feedback for (A, B) {
     /// @return Its counts.
     fn counts(&self) -> PositionCounts {
         self.0.counts()
+    }
+}
+
+impl Resumable for CoverageFeedback {
+    /// @brief Writes the four maps.
+    ///
+    /// @param to Where they go.
+    fn save(&self, to: &mut Writer) {
+        for seen in [&self.completed, &self.crashed, &self.timed_out] {
+            to.map(seen.bits());
+        }
+        to.map(self.unstable.marks());
+    }
+
+    /// @brief Takes the four maps.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param expected The length of a map.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        for seen in [&mut self.completed, &mut self.crashed, &mut self.timed_out] {
+            *seen = Seen::from_bits(from.map(expected.map_len)?);
+        }
+        self.unstable = Positions::from_marks(from.map(expected.map_len)?);
+        Ok(())
+    }
+}
+
+impl<A: Resumable, B: Resumable> Resumable for (A, B) {
+    /// @brief Writes both, the first one first.
+    ///
+    /// @param to Where they go.
+    fn save(&self, to: &mut Writer) {
+        self.0.save(to);
+        self.1.save(to);
+    }
+
+    /// @brief Restores both.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param expected What they have to agree with.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        self.0.restore(from, expected)?;
+        self.1.restore(from, expected)
     }
 }

@@ -125,3 +125,22 @@ pub trait FindingSink {
     /// implementation promises: the campaign announces it right after.
     fn record(&mut self, finding: &Finding<'_>) -> Result<(), Self::Error>;
 }
+
+/// @brief A sink that also stores where the campaign is.
+///
+/// It is the same sink because the memento speaks of what was saved: what it counts has to
+/// be there when it is.
+pub trait CheckpointSink: FindingSink {
+    /// @brief Stores a memento in the place of the one before.
+    ///
+    /// @param memento Its bytes: what [`Memento::encode`](crate::Memento::encode) gives.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` It was not stored, and the campaign ends. The one before is still
+    /// there.
+    ///
+    /// @post There is a whole memento at every moment, this one or the one before, also if
+    /// the process ends in the middle.
+    fn checkpoint(&mut self, memento: &[u8]) -> Result<(), Self::Error>;
+}

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **A campaign that was cut goes on: `splicefuzz fuzz --resume -o OUT -- TARGET`.** It goes on from its last checkpoint and does again what came after it. With `--deterministic`, a campaign that is killed any number of times leaves the same files as one that never was ([ADR 0018](docs/adr/0018-checkpoint-as-a-memento.md)). It also works for a campaign that ended, with a larger budget. [`docs/cli.md`](docs/cli.md#going-on-with-a-campaign) says which options can change.
+- `--checkpoint-every N|none` in `fuzz`: how often the campaign writes down where it is, in `splicefuzz/checkpoint`. The default of 100000 costs about 0.5 % of the fastest campaign ([measured](docs/performance.md#what-the-checkpoints-cost)).
+- The summary of `fuzz` has the line `resumed`, its JSON the field `resumed`, and the log the event `resumed`.
+- **A chaos suite**: campaigns that are killed a hundred times, between any two steps of a write, on a full disk, and without their forkserver or their launcher. [`CONTRIBUTING.md`](CONTRIBUTING.md#checks-before-a-pull-request) says how to run it.
 - **The target runs in namespaces of its own where the system allows them.** It has no network, sees only its own processes, and finds an empty directory in place of the home of the user, `/root`, `/run`, `/mnt`, `/media` and the output directory. Its temporary directories are new, with at most 64 MiB and one file for each 1024 bytes of that. Nothing that it starts outlives it, and it has at most 256 processes. splicefuzz starts it through a launcher, which is splicefuzz itself ([ADR 0015](docs/adr/0015-launcher-of-the-target.md)). [`docs/cli.md`](docs/cli.md#sandbox) says what it does and what it does not.
 - **The target writes only in its temporary directories.** Landlock denies it every other write, and also TCP, UDP, commands for devices, and the sockets and signals of other processes, as far as the kernel can ([ADR 0016](docs/adr/0016-landlock-for-the-target.md)). It needs Linux 6.2 and no namespace. **Where namespaces are denied, as in most containers, it also hides the same files**, and the target gets one temporary directory of its own.
 - **The fuzzer confines itself.** `fuzz`, `repro`, `cmin`, `tmin` and `triage` give up their own rights with Landlock before the target runs for the first time: they write only in their output, execute nothing and have no network, as far as the kernel can deny it. Another process of splicefuzz starts the target, and can start nothing else ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). `showmap` does not do it. [`docs/cli.md`](docs/cli.md#the-fuzzer-confines-itself) has what each command can still read and write.
@@ -25,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `splicefuzz/parameters` has the line `deterministic`.
+- **Compare two output directories with `-x checkpoint` too**: that file has times.
+- Only one process works in an output directory. `fuzz` has a lock on it while it runs.
 - **The sandbox is on by default, as `--sandbox auto`.** A target that needs the network, a file of the home directory, or a program or library in it has to be given `--sandbox-show PATH` or `--sandbox off`. **One that writes anywhere but in its temporary directories needs `--sandbox-write PATH`.** What it writes in `/tmp` is gone when it ends. It gets the variable `TMPDIR` if it was not given one. Where namespaces are denied it cannot write in `/tmp` itself, but in the directory that `TMPDIR` names.
 - **Each start of a target costs some milliseconds more in the sandbox** ([measured](docs/performance.md#what-the-sandbox-costs)). It shows in `--executor forkexec`, and hardly in the other two.
 - `doctor` tries the layers for real, with mounts and a `/proc`, and not only the creation of the namespaces. The values are `works` or the step that failed, and there are three more checks, `namespace_proc`, `process_limit` and `namespace_user_ipc`. `landlock` is a trial too, and says what this kernel can deny.
@@ -41,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- `fuzz --resume` treats the output directory as hostile: it confines itself before it reads the checkpoint, takes neither the target nor the sandbox from the directory, and removes only files that a campaign numbered ([threat model](docs/threat-model.md#a-campaign-that-goes-on)).
 - A target cannot write a file of any size any more, or without a sanitizer reserve any amount of memory. **With a sanitizer, many small allocations still have no limit**, and nothing limits the number of files ([threat model](docs/threat-model.md#what-the-limits-leave-open)).
 - **A target in the sandbox reaches no network, no process of the host and no file of the home directory**, and has no capability. [The threat model](docs/threat-model.md#the-sandbox) has the list, with a test for each claim.
 - **An error in splicefuzz that the output of a target exploits no longer gives what the user can do.** It gives the output directory, and starting the same target again. [What it leaves open](docs/threat-model.md#what-the-confinement-of-the-engine-leaves-open) is a list.

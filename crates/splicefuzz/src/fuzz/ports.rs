@@ -9,7 +9,7 @@
 
 //! @brief The small ports that a campaign needs next to the ones of other crates.
 
-use std::io::Write;
+use std::fs::File;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
@@ -98,9 +98,9 @@ impl Watcher for () {}
 /// @brief The log of a campaign: the events of the engine, and the files that
 /// are not used as seeds.
 #[derive(Debug)]
-pub struct Log<W> {
+pub struct Log {
     /// @brief Writes the lines.
-    pub lines: JsonLines<W>,
+    pub lines: JsonLines<File>,
     /// @brief The files. They were found before the campaign, and are written
     /// after its first event, which has the seed.
     pub skipped: Vec<Skipped>,
@@ -110,18 +110,28 @@ pub struct Log<W> {
     pub iterations: Option<NonZeroU32>,
 }
 
-impl<W: Write> EventSink for Log<W> {
+impl EventSink for Log {
     /// @brief Writes an event.
     ///
     /// @param event The event.
     fn emit(&mut self, event: &Event) {
         self.lines.emit(event);
-        if matches!(event, Event::Started { .. }) {
+        if matches!(event, Event::Started { .. } | Event::Resumed { .. }) {
             self.lines
                 .executor_chosen(self.executor.name(), self.iterations);
             for Skipped { name, reason } in &self.skipped {
                 self.lines.seed_skipped(name.as_bytes(), reason);
             }
         }
+    }
+
+    /// @brief Waits until the lines are on the disk, and counts their bytes.
+    ///
+    /// @return How many there are. A disk that refuses is not an error here: the log is
+    /// then shorter than the checkpoint says after a power failure, and the campaign does
+    /// not go on.
+    fn position(&mut self) -> Option<u64> {
+        let _ = self.lines.writer().sync_data();
+        self.lines.position()
     }
 }

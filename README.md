@@ -14,6 +14,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 - `splicefuzz cc` and `splicefuzz c++` compile a program, or a harness of libFuzzer, with stock clang, so that it reports which of its edges an input reaches. AddressSanitizer and UndefinedBehaviorSanitizer are options.
 - `splicefuzz fuzz` runs that program on random changes of some seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. It goes through its queue in cycles and changes the most promising inputs more often. With `--trim` it also makes each new one shorter. With `--deterministic`, the same seed and the same number of executions save the same inputs, byte by byte, if the program depends only on its input and nothing times out ([`docs/reproducibility.md`](docs/reproducibility.md)). With `--blind` it takes any program and does not look at the coverage.
+- A campaign that was killed goes on with `fuzz --resume`, from the last checkpoint that it wrote. With `--deterministic` it leaves the same files as one that was never cut, however often that happens, if the program keeps nothing from one input to the next ([`docs/cli.md`](docs/cli.md#going-on-with-a-campaign)).
 - With `splicefuzz cc --cmp`, the target can also say what it compares: numbers, the cases of a `switch`, and what it gives to `memcmp`, `strcmp` and four more. `fuzz --cmp` looks for one side of each comparison in the input and writes the other one there, and `fuzz --auto-dictionary` learns the words of the program. With them, a campaign gets through a number or a word that is compared all at once, without a dictionary. Neither is on by default, because each one was a little worse on one library of [the ablation](docs/ablation.md#comparisons). `showmap --cmp` lists the comparisons of one input.
 - The target runs in one of three ways. A program with its own `main` is started once and makes a copy of itself for each input (a *forkserver*). A harness of libFuzzer runs many inputs in one process (*persistent*). With `--executor forkexec`, each input has a new process.
 - What a target that stays alive says about itself is not enough for a finding: each crash and each timeout is run again in a new process, which has the last word. A crash that does not happen there is saved apart, with the inputs that came before it.
@@ -160,11 +161,11 @@ output     target/blind
 
 [`docs/roadblocks.md`](docs/roadblocks.md) has fifty campaigns of each kind on this target, with a larger budget: all of those with coverage find the bug, and none of the blind ones does.
 
-A campaign that is run again in another directory leaves the same files. Only the log, which has times, and what the target wrote, which can have addresses, are left out of the comparison. The summary comes first, and then `diff` finds no difference:
+A campaign that is run again in another directory leaves the same files. Only the log and the checkpoint, which have times, and what the target wrote, which can have addresses, are left out of the comparison. The summary comes first, and then `diff` finds no difference:
 
 ```sh
 ./dev.sh target/release/splicefuzz fuzz -i target/seeds -o target/again --seed 9 --max-len 48 --budget 10000x --deterministic --quiet -- target/magic-bytes
-./dev.sh diff -r -x events.jsonl -x diagnostics target/guided target/again && echo equal
+./dev.sh diff -r -x events.jsonl -x diagnostics -x checkpoint target/guided target/again && echo equal
 ```
 
 ```text
@@ -359,7 +360,7 @@ sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: can
 output     target/reduced
 ```
 
-The output directory of a campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
+The output directory of a new campaign must not exist, or be empty: to run this again, remove `target/guided`, `target/blind`, `target/again`, `target/dictionary`, `target/compared`, `target/not-compared`, `target/persistent`, `target/triage`, `target/small` and `target/reduced` with `./dev.sh rm -r`. The values given to the target with `--env` are written in `splicefuzz/parameters` of that directory, so look at it before you share one.
 
 [`docs/cli.md`](docs/cli.md) has every option and exit code, with an example of each output.
 

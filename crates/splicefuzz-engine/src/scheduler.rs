@@ -19,6 +19,7 @@ use core::num::{NonZeroU32, NonZeroUsize};
 use splicefuzz_core::coverage::{Classified, LengthMismatch, Positions, Trace};
 use splicefuzz_core::rng::Rng;
 
+use crate::memento::{Expected, MementoError, Reader, Resumable, Writer};
 use crate::{CampaignConfig, Schedule};
 
 pub use cycles::{Cycles, Power};
@@ -309,6 +310,54 @@ impl Scheduler for Configured {
         match self {
             Self::Uniform(uniform) => uniform.state(),
             Self::Cycles(cycles) => cycles.state(),
+        }
+    }
+}
+
+impl Resumable for Uniform {
+    /// @brief Writes nothing: it has no state.
+    ///
+    /// @param _to Not used.
+    fn save(&self, _to: &mut Writer) {}
+
+    /// @brief Takes nothing.
+    ///
+    /// @param _from Not used.
+    ///
+    /// @param _expected Not used.
+    ///
+    /// @return Nothing.
+    fn restore(
+        &mut self,
+        _from: &mut Reader<'_>,
+        _expected: &Expected,
+    ) -> Result<(), MementoError> {
+        Ok(())
+    }
+}
+
+impl Resumable for Configured {
+    /// @brief Writes the state of the scheduler. The configuration says which one it is.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        match self {
+            Self::Uniform(uniform) => uniform.save(to),
+            Self::Cycles(cycles) => cycles.save(to),
+        }
+    }
+
+    /// @brief Restores the scheduler.
+    ///
+    /// @param from Where it is.
+    ///
+    /// @param expected What it has to agree with.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        match self {
+            Self::Uniform(uniform) => uniform.restore(from, expected),
+            Self::Cycles(cycles) => cycles.restore(from, expected),
         }
     }
 }

@@ -17,6 +17,7 @@ use splicefuzz_core::lineage::EntryId;
 use splicefuzz_core::mutation::MutationOp;
 use splicefuzz_core::rng::Rng;
 
+use crate::memento::{Expected, MementoError, Reader, Resumable, Writer};
 use crate::{ComparisonLog, Corpus, Mutator};
 
 /// @brief One turn of an entry: the scheduler chose it, and the stages make
@@ -388,5 +389,54 @@ impl<M: Mutator> Stage for Random<M> {
         self.left = left;
         self.mutator.mutate(input, material.rng, applied);
         Ok(true)
+    }
+}
+
+/// @brief What is left of the turn. A mutator changes only when somebody else changes it,
+/// so it is not part of the state: whoever does that puts it back.
+impl<M> Resumable for Random<M> {
+    /// @brief Writes how many inputs are left.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        to.number(self.left.into());
+    }
+
+    /// @brief Takes the number.
+    ///
+    /// @param from Where it is.
+    ///
+    /// @param _expected Not needed.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, _expected: &Expected) -> Result<(), MementoError> {
+        self.left = from.small()?;
+        Ok(())
+    }
+}
+
+/// @brief The configuration says whether the stage is there.
+impl<S: Resumable> Resumable for Option<S> {
+    /// @brief Writes the stage, if there is one.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        if let Some(stage) = self {
+            stage.save(to);
+        }
+    }
+
+    /// @brief Restores the stage, if there is one.
+    ///
+    /// @param from Where it is.
+    ///
+    /// @param expected What it has to agree with.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        match self {
+            Some(stage) => stage.restore(from, expected),
+            None => Ok(()),
+        }
     }
 }

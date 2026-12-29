@@ -100,8 +100,8 @@ pub use cmin::{CminOptions, CminReport, cmin};
 pub use doctor::{DoctorReport, doctor};
 pub use error::{Error, ErrorClass};
 pub use fuzz::{
-    ComparisonReport, ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS, StopOnSignal, Watcher,
-    fuzz,
+    CHECKPOINT_EVERY, ComparisonReport, ExecutorKind, FuzzOptions, FuzzReport, ITERATIONS,
+    ResumeError, Resumption, Setting, StopOnSignal, Watcher, fuzz, resume,
 };
 pub use limits::LimitOptions;
 pub use lineage::{LineageReport, lineage, save_new};
@@ -120,8 +120,8 @@ pub use splicefuzz_core::dictionary::{
 pub use splicefuzz_core::{Escaped, Resource, Signal, Verdict};
 pub use splicefuzz_engine::{
     BlockSizes, Budget, CampaignConfig, Compared, ComparisonLog, Cost, Coverage, Event, EventSink,
-    FindingCounts, FindingKind, Mutations, QueueWork, ReportOutcome, Reproducibility, Reproduction,
-    Schedule, StopReason, StopSignal, Summary, TminEnd, Trimmed,
+    FindingCounts, FindingKind, MementoError, Mutations, QueueWork, ReportOutcome, Reproducibility,
+    Reproduction, Schedule, StopReason, StopSignal, Summary, TakenBack, TminEnd, Trimmed,
 };
 pub use splicefuzz_exec::{
     CoreDumps, CoverageMode, Denial, ExecError, GreetingError, Hiding, Landlock, Layer,

@@ -18,6 +18,8 @@
 //! * [`repro()`]: runs a target once and reads its sanitizer report.
 //! * [`campaign()`]: fuzzes a target in a way that can be repeated. It keeps the
 //!   inputs that reach something new, if the executor says what they reach.
+//! * [`resumable()`] and [`resume()`]: the same, with a [`Memento`] of the campaign now and
+//!   then, from which another process goes on.
 //! * [`showmap()`]: runs a target once and lists what the input reached.
 //! * [`comparisons()`]: runs a target once and lists what it compared.
 //! * [`cmin()`]: finds a few inputs that together reach what all of them do.
@@ -37,7 +39,8 @@
 //! * [`Stage`]: makes the inputs of an entry that was chosen. [`Random`] is the one
 //!   of a mutator.
 //! * [`Mutator`]: changes an input.
-//! * [`FindingSink`]: saves what was found.
+//! * [`FindingSink`]: saves what was found. A [`CheckpointSink`] saves a [`Memento`] too.
+//! * [`Resumable`]: what a port needs for that.
 //! * [`EventSink`]: is told what happens.
 //! * [`Symbolizer`]: gives names to addresses.
 //! * [`Clock`] and [`StopSignal`]: the time, and the request to stop.
@@ -67,6 +70,7 @@ mod event;
 mod executor;
 mod feedback;
 mod finding;
+mod memento;
 mod mutator;
 mod policy;
 mod repro;
@@ -77,18 +81,20 @@ mod tmin;
 mod triage;
 
 pub use campaign::{
-    BlockSizes, Budget, CampaignConfig, CampaignError, Cost, Coverage, Deadline, DeadlineRule,
-    Mutations, Ports, PortsError, ProgressInterval, QueueWork, Reproducibility, Schedule,
-    StopReason, Summary, Trimmed, campaign,
+    BlockSizes, Budget, CampaignConfig, CampaignError, Checkpoints, Cost, Coverage, Deadline,
+    DeadlineRule, Mutations, Parts, Ports, PortsError, ProgressInterval, QueueWork,
+    Reproducibility, RestoreError, Restored, Schedule, StopReason, Summary, TakenBack, Trimmed,
+    campaign, resumable, resume,
 };
 pub use cmin::{CminConfig, Fate, Reduced, cmin};
 pub use compared::{Compared, ShownComparisons, comparisons};
 pub use control::{Clock, StopSignal};
 pub use corpus::Corpus;
 pub use event::{Calibration, CalibrationOutcome, Event, EventSink, Origin, Trimming};
-pub use executor::{ComparisonLog, Evidence, Execution, Executor, Standing};
+pub use executor::{ComparisonLog, Doubts, Evidence, Execution, Executor, Standing};
 pub use feedback::{CoverageFeedback, Ending, Feedback, PositionCounts};
-pub use finding::{Finding, FindingKind, FindingSink};
+pub use finding::{CheckpointSink, Finding, FindingKind, FindingSink};
+pub use memento::{Expected, Memento, MementoError, Reader, Resumable, Subject, Writer};
 pub use mutator::Mutator;
 pub use policy::FindingCounts;
 pub use repro::{Reproduction, repro};

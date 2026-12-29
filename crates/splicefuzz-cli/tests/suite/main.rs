@@ -40,6 +40,7 @@ mod namespaces;
 mod network;
 mod output;
 mod refusals;
+mod resume;
 mod roadblock_seeds;
 mod roadblocks;
 mod showmap;

@@ -32,7 +32,7 @@ mod corpus;
 mod map;
 mod triage;
 
-pub use campaign::{fuzz, lineage, progress, started};
+pub use campaign::{fuzz, lineage, progress, resumed, started};
 pub use corpus::cmin;
 pub use map::{comparisons, showmap};
 pub use triage::{tmin, triage};

@@ -202,6 +202,44 @@ Where every layer works, in the container of `./dev.sh userns`:
 
 It was measured on 2026-12-28 on the same machine, with a small program that calls the library with and without `SandboxOptions::confine_engine`, because the command always has both. The seed is of two bytes, `--seed` is 1, the build is a release with the C library of Debian, and the output is on a tmpfs. The load average was between 2.4 and 4.5, on 16 threads. The three campaigns of a cell differ by less than 3 % except in the rows with one execution, where they differ by up to 25 %.
 
+## What the checkpoints cost
+
+[A campaign writes down where it is](adr/0018-checkpoint-as-a-memento.md) every 100 000 executions, unless `--checkpoint-every` says something else. These are the same campaigns with that default and with `none`, in the sandbox where Landlock is the only layer. Each cell is a median, in microseconds for each execution:
+
+| | Campaigns of each kind | `none` | Every 100 000 | | Fastest of each |
+| --- | --- | --- | --- | --- | --- |
+| `harness-nothing`, `persistent`, 1 500 000 executions, on a disk | 5 | 14.90 | 14.95 | 0.3 % more | 13.58, 13.85 |
+| the same, on a tmpfs | 5 | 14.38 | 13.43 | 6.6 % less | 13.09, 13.33 |
+| `harness-nothing`, `forkserver`, 60 000 executions, on a tmpfs | 3 | 277.3 | 278.5 | 0.4 % more | 277.2, 278.1 |
+| `magic-bytes`, `forkserver`, 30 000 executions, on a tmpfs | 9 | 273.8 | 270.9 | 1.0 % less | 248.2, 246.1 |
+| `harness-nothing`, `forkexec`, 2 000 executions, on a tmpfs | 3 | 1 982 | 2 035 | 2.6 % more | 1 840, 1 943 |
+| `magic-bytes`, `forkexec`, 2 000 executions, on a tmpfs | 3 | 2 281 | 2 179 | 4.5 % less | 2 163, 1 959 |
+
+**No difference in this table is one**: the campaigns of one cell differ by up to 68 %, and in one case by more, because the machine was busy. An earlier session of `magic-bytes` with the `forkserver`, with 60 000 executions and three campaigns, had 8 % more with checkpoints. It made four of them in 16 seconds, which cannot take a second, and the nine campaigns above do not show it.
+
+So the price of one checkpoint was measured directly, with many more of them than anybody needs. `harness-nothing` with `persistent` made 50 000 executions on a disk, three times with a checkpoint every 500 and three times without: 25.5 µs against 12.5 µs for each execution. **One checkpoint takes 6.5 ms on that disk**, and 5 to 8 ms if the fastest or the slowest campaigns are compared. Almost all of it is waiting until the log, the file and the directory are on the disk. On a tmpfs, where there is nothing to wait for, 2 000 checkpoints were lost in the noise.
+
+**100 000 is the default because that is 0.5 % of the fastest campaign**, which needs about 1.3 s for so many executions. A slower target pays less. On a slower disk, or one on which other programs write much, it can be more: then give `--checkpoint-every` a larger number.
+
+The size, and the time in the engine without the disk, with a map of 65 536 positions of which 3 000 are reached by every input. An input has up to 200 bytes:
+
+| Entries in the queue | Size | To make it | To read it, check it and restore it |
+| --- | --- | --- | --- |
+| 10 | 9 363 bytes | 0.15 ms | 0.2 ms |
+| 1 000 | 22 889 bytes | 0.2 ms | 0.3 ms |
+| 10 000 | 146 658 bytes | 0.5 ms | 1.8 ms |
+
+Reading includes the hash of the whole queue, which was in memory. A resume also reads these files from the disk and starts the target, and that takes longer than all of this.
+
+It was measured on 2026-12-29 on a Ryzen 7 5700G with a release build with the C library of Debian, every process of a campaign on CPU 6, one seed of two bytes and `--seed 1`, in turns. The disk is an SSD with ext4. The load average was between 8 and 21, on 16 threads. The command of a campaign, and the one of the last table:
+
+```sh
+./dev.sh taskset -c 6 target/release/splicefuzz fuzz -i seeds -o out --executor persistent --seed 1 \
+    --budget 1500000x --quiet --checkpoint-every none -- target/harness-nothing
+./dev.sh cargo nextest run --cargo-profile release --package splicefuzz-synthetic \
+    --run-ignored only --success-output final -E 'test(how_large_a_checkpoint_is)'
+```
+
 ## What `--cmp` costs a campaign
 
 A target that is built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) can say what it compares, and `fuzz --cmp --auto-dictionary` [asks once for each entry](architecture.md#input-to-state). Each cell is the median of five passes of 30 seconds, in executions per second of whole campaigns, next to AFL++ as [above](#the-goal). libxml2 is the one of the [bug bench](../bench/cves/README.md), with AddressSanitizer:

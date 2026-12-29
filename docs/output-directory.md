@@ -1,6 +1,6 @@
 # The output directory of a campaign
 
-This is the specification of the directory in which splicefuzz keeps what a campaign finds. The crate [`splicefuzz-store`](../crates/splicefuzz-store) writes and reads it, and its tests check what is said here. [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) creates one, and [`splicefuzz lineage`](cli.md#splicefuzz-lineage) reads it.
+This is the specification of the directory in which splicefuzz keeps what a campaign finds. The crate [`splicefuzz-store`](../crates/splicefuzz-store) writes and reads it, and its tests check what is said here. [`splicefuzz fuzz`](cli.md#splicefuzz-fuzz) creates one and [can go on with it](cli.md#going-on-with-a-campaign), and [`splicefuzz lineage`](cli.md#splicefuzz-lineage) reads it.
 
 ```text
 <out>/
@@ -17,6 +17,7 @@ This is the specification of the directory in which splicefuzz keeps what a camp
     seeds                      which file each seed was
     parameters                 what decides the campaign
     auto-dictionary            the words that the target gave, if it gave some
+    checkpoint                 where the campaign was, to go on from there
     lineage/queue/000000       where each input comes from
     lineage/crashes/000000
     lineage/hangs/000000
@@ -54,12 +55,13 @@ A colon is not allowed in file names on Windows, so the directory has to be pack
 
 **`splicefuzz/seeds`** has a line for each seed: its number in the queue, its length in bytes, and the name that its file had, separated by one space. The name goes up to the end of the line. In it a backslash is written `\\`, and every byte that is not printable ASCII is written `\xNN`. It is there for people, and splicefuzz does not read it.
 
-**`splicefuzz/parameters`** has what decides the campaign, apart from the seeds: with the same values and the same version, it can be run again. Each line is a word, a space and a value up to the end of the line, escaped like the names in `splicefuzz/seeds`. It is there for people, and splicefuzz does not read it.
+**`splicefuzz/parameters`** has what decides the campaign, apart from the seeds: with the same values and the same version, it can be run again. Each line is a word, a space and a value up to the end of the line, escaped like the names in `splicefuzz/seeds`. [`--resume`](cli.md#going-on-with-a-campaign) reads it, and refuses a campaign whose file was changed.
 
 ```text
 splicefuzz-parameters 1
 version 0.5.0
 seed 7
+deterministic off
 max-len 1048576
 max-block 4096
 max-stack 64
@@ -95,9 +97,13 @@ target target/planted-overflow
 argument @@
 ```
 
-`max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `schedule` is [which entry is changed next](cli.md#which-entry-is-changed-next), and `favored` is `on` if the cheapest entries come first. `cost` is `time` or `work`, or `none` with `uniform`: with `time`, how long an entry takes decides how often it is changed, and the campaign cannot be repeated. `trim-executions` is the most executions to trim an entry, or `none`. `block-sizes` is [`--block-sizes`](cli.md#how-an-entry-is-changed), `splice` is `on` if entries are joined, which is never so with `uniform`, and `walk-inputs` is the most inputs of `--walk` for an entry, or `none`. `dictionary-tokens` is how many different words the dictionaries have together. `comparisons` is `on` if [what the target compares](cli.md#what-the-target-compares) is written in the inputs, and `auto-dictionary` if it gives words. Both are `off` in a blind campaign, and for a target that was built without `--cmp`. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. `executor` is the one that ran, also if `auto` chose it, and `iterations` is the most inputs of one process, or `none` if each input had its own. `timeout-us` is the deadline of an execution, or `calibrated` if it came from the seeds: the measured value is another one in each run, and is only in the log. `hang-timeout-us` is the one of `--hang-timeout`, or `default`. `file-size-limit` and `memory-limit` are [the limits that were in place](cli.md#limits), in bytes or `none`, `memory-limit-kind` is `address_space`, `single_allocation` or `none`, and `oom-is-bug` is the option with that name. `sandbox` has the layers of [the sandbox](cli.md#sandbox) that were in place, with commas, or `none`. If there is one, `sandbox-tmp-size`, `process-limit` and `sandbox-restart` have the options with those names, or `none` for a limit whose layer was not in place, and there is a line `sandbox-hide`, `sandbox-show` or `sandbox-write` for each path that was given. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. A line `token` for each word of the dictionaries comes last. **The values of the variables can be secrets**: look at this file before you share the directory. The words are written as in a dictionary, so [the dictionary does not have to be kept](reproducibility.md#what-it-depends-on) to repeat the campaign, and its path is not here. If the words are secret, this file is too. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
+`deterministic` is `on` with [`--deterministic`](cli.md#splicefuzz-fuzz), and exists since 0.8.0. `max-block` and `max-stack` are limits of the mutator that no option changes. `coverage` is `edges`, or `blind` with [`--blind`](cli.md#splicefuzz-fuzz), and `max-edges` is the most edges that the target may have, or `none` if it is blind. `buckets` is the table of [`--buckets`](cli.md#splicefuzz-fuzz), and `calibration-runs` says how many times an entry is run when it enters, which no option changes. Both decide nothing in a blind campaign. `schedule` is [which entry is changed next](cli.md#which-entry-is-changed-next), and `favored` is `on` if the cheapest entries come first. `cost` is `time` or `work`, or `none` with `uniform`: with `time`, how long an entry takes decides how often it is changed, and the campaign cannot be repeated. `trim-executions` is the most executions to trim an entry, or `none`. `block-sizes` is [`--block-sizes`](cli.md#how-an-entry-is-changed), `splice` is `on` if entries are joined, which is never so with `uniform`, and `walk-inputs` is the most inputs of `--walk` for an entry, or `none`. `dictionary-tokens` is how many different words the dictionaries have together. `comparisons` is `on` if [what the target compares](cli.md#what-the-target-compares) is written in the inputs, and `auto-dictionary` if it gives words. Both are `off` in a blind campaign, and for a target that was built without `--cmp`. `budget-executions` is `none` if the campaign has no budget or a time for one, and then the log says how many executions there were. `executor` is the one that ran, also if `auto` chose it, and `iterations` is the most inputs of one process, or `none` if each input had its own. `timeout-us` is the deadline of an execution, or `calibrated` if it came from the seeds: the measured value is another one in each run, and is only in the log. `hang-timeout-us` is the one of `--hang-timeout`, or `default`. `file-size-limit` and `memory-limit` are [the limits that were in place](cli.md#limits), in bytes or `none`, `memory-limit-kind` is `address_space`, `single_allocation` or `none`, and `oom-is-bug` is the option with that name. `sandbox` has the layers of [the sandbox](cli.md#sandbox) that were in place, with commas, or `none`. If there is one, `sandbox-tmp-size`, `process-limit` and `sandbox-restart` have the options with those names, or `none` for a limit whose layer was not in place, and there is a line `sandbox-hide`, `sandbox-show` or `sandbox-write` for each path that was given. There is a line `argument` for each argument and a line `env` for each variable, as `NAME=VALUE`. A line `token` for each word of the dictionaries comes last. **The values of the variables can be secrets**: look at this file before you share the directory. The words are written as in a dictionary, so [the dictionary does not have to be kept](reproducibility.md#what-it-depends-on) to repeat the campaign, and its path is not here. If the words are secret, this file is too. The path of the output directory is not in it, so that two campaigns that repeat each other have the same file.
 
-**`splicefuzz/auto-dictionary`** has the words that the campaign [learned from the comparisons](architecture.md#the-words-of-the-target) of the target, in the order in which they came: a first line with a comment, and then one word between quotes on each line, escaped like the ones of the parameters. It is a dictionary, so another campaign can take it with `-x`, also on a build without `--cmp`. The campaign does not read it, and does not need it to be repeated. It is written once, at the end of the campaign, also if an error ended it. It is there whole or not at all: a campaign that was killed, or one that learned nothing, has none. If it cannot be written, there is a warning and everything else is as it was. There are at most 256 words, of at most 32 bytes. **The target chose them.** They are what it compares, and that can be a secret that it read from somewhere else.
+**`splicefuzz/auto-dictionary`** has the words that the campaign [learned from the comparisons](architecture.md#the-words-of-the-target) of the target, in the order in which they came: a first line with a comment, and then one word between quotes on each line, escaped like the ones of the parameters. It is a dictionary, so another campaign can take it with `-x`, also on a build without `--cmp`. The campaign does not read it, and does not need it to be repeated. It is written once, at the end of the campaign, also if an error ended it. A campaign that goes on removes it, and writes it again at its end. It is there whole or not at all: a campaign that was killed, or one that learned nothing, has none. If it cannot be written, there is a warning and everything else is as it was. There are at most 256 words, of at most 32 bytes. **The target chose them.** They are what it compares, and that can be a secret that it read from somewhere else.
+
+**`splicefuzz/checkpoint`** is all that the next execution of the campaign depended on when it was written, as bytes that only the same version of splicefuzz reads. It starts with the line `splicefuzz-checkpoint 1`. Then come five lengths of 64 bits, the lowest byte first, the five parts that have them, and a hash (FNV-1a, 64 bits) of everything before it. The parts are the head, the campaign, the feedback, the scheduler and the stages, and [`architecture.md`](architecture.md#what-a-checkpoint-has) says what is in each. The [module `memento`](../crates/splicefuzz-engine/src/memento.rs) of `splicefuzz-engine` is its specification. The file has a few hundred bytes for a small campaign, and [about 15 for each entry](performance.md#what-the-checkpoints-cost) of a large queue.
+
+It refers to what is next to it: how many entries, findings of each kind and bytes of the log there were, with a hash of the bytes of the queue and one of the findings. It names no file, no program and no option. There is none with `--checkpoint-every none`.
 
 **`splicefuzz/lineage/`** has a text record for each input. It says that the input is a seed, or names an entry of the queue and the operations that were done to it. The format is specified in the module [`lineage`](../crates/splicefuzz-core/src/lineage.rs) of `splicefuzz-core`. An entry of the queue only comes from one with a smaller number, so the records of an input form a **chain** that ends in a seed: a finding can come from entry 40, that one from entry 12, and that one from the seed 3. A reader refuses a record that names a later entry or the entry itself, a parent that is not there, and a finding that ends the chain itself. A finding always names a parent: a seed that is itself a finding comes from its own entry, with no operations. A record that says that a finding is a seed is refused.
 
@@ -114,7 +120,8 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 | `event` | When | Other fields |
 | --- | --- | --- |
 | `started` | First | `seed`, `entries` (seeds in the queue), `budget`, `progress` (how often there is a `progress` event), `max_findings`, `deterministic`, `mutations`, `coverage` |
-| `executor_chosen` | After `started` | `executor` (`forkexec`, `forkserver` or `persistent`), and `iterations` with `persistent` |
+| `resumed` | The campaign goes on from a checkpoint. What came before in the log is what happened up to that checkpoint | `times` (how often it was resumed, with this one), `executions` (before it), `entries` (in the queue), `budget`, `taken_back` (`entries`, `findings` and `log_bytes` that were newer, and were removed) |
+| `executor_chosen` | After `started`, and after `resumed` | `executor` (`forkexec`, `forkserver` or `persistent`), and `iterations` with `persistent` |
 | `seed_skipped` | After `executor_chosen`, for each entry of the directory of seeds that is not used | `name`, `reason` |
 | `seed_run` | A seed was run for the first time | `entry` (its number in the queue), `verdict`, `slow` (whether it was running at the deadline and ended later) |
 | `deadline_chosen` | After the seeds and their calibration, if the deadline comes from them | `slowest_us` (the longest of their runs), `timeout_us` (the deadline from there on) |
@@ -125,7 +132,7 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 | `entry_trimmed` | It was tried to make an entry shorter. Only with coverage and `--trim`, and not for an entry of less than 8 bytes | `entry`, `execution` (of the last attempt), `executions` (attempts), `before` and `after` (its length in bytes) |
 | `cycle_started` | The queue is gone through once more. Only the cycles 1, 2, 4, 8 and so on have a line. Not with `uniform` | `cycle`, `executions` (before it), `entries` (those that have turns), `favored` |
 | `progress` | Every second, or every 1000 executions with `--deterministic` | `executions`, `findings`, `slow`, `limited`, `coverage`, `queue`, `elapsed_us` |
-| `finished` | Last, if the campaign ended without an error | `executions`, `findings`, `slow`, `limited`, `stop`, `first_timeout`, `coverage`, `queue`, `elapsed_us` |
+| `finished` | Last, if the campaign ended without an error. It is removed if the campaign goes on, so a log has at most one | `executions`, `findings`, `slow`, `limited`, `stop`, `first_timeout`, `coverage`, `queue`, `elapsed_us` |
 
 ```json
 {"schema":"splicefuzz.event/1","event":"finding_saved","verdict":{"kind":"crashed","signal":6,"signal_name":"SIGABRT"},"execution":2,"parent":0,"operations":64}
@@ -133,6 +140,7 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 
 - `budget` and `progress` are `{"executions":N}` or `{"duration_us":N}`. `budget` is `null` if there is none.
 - `verdict` has the form that it has in [`repro`](cli.md#json). In `finding_saved` it can also be `{"kind":"not_reproduced","signal":6,"signal_name":"SIGABRT"}`. `findings`, `slow`, `limited`, `stop` and `first_timeout` have the form that they have in [`fuzz`](cli.md#summary-as-json).
+- After a resume the number of executions and `elapsed_us` go on from the checkpoint, and do not start again.
 - Executions are counted from 1, and the runs of the seeds and of the calibration count. So does the one in which an entry is run to see what the target compares.
 - **Without coverage, which is with `--blind`, there is no field `coverage` or `queue`, and no event `entry_added`, `entry_calibrated`, `entry_trimmed` or `cycle_started`.**
 - `mutations` has `block_sizes`, `splice`, `walk_inputs`, `dictionary_tokens`, `comparisons` and `auto_dictionary`, as in [`fuzz`](cli.md#summary-as-json). The words are only in the parameters.
@@ -144,7 +152,7 @@ Two operations have bytes of their own, in hexadecimal: `insert-bytes` and `over
 - The first `finding_saved` with a crash is about `crashes/id:000000`, the second about `crashes/id:000001`, and so on. The timeouts and `hangs/` are the same, and so are `not_reproduced` and `not-reproduced/`. One execution can have two of them: the crash that was not reproduced, and a timeout of the new process. The seeds are the first entries of `queue/`, and each `entry_added` has the number of its file.
 - Every string is printable ASCII, also after a JSON reader has undone its own escapes. Nothing that the target wrote is in the log.
 
-A line is written whole, in one call and after what it tells. If the program is killed, the last line can be cut: **a reader has to ignore a last line without a line feed**. If the log cannot be written, for example because the disk is full, the campaign goes on and writes nothing more to it, and at the end there is a warning and the exit code is 4. The log is not synced, so its end can be lost if the power fails.
+A line is written whole, in one call and after what it tells. If the program is killed, the last line can be cut: **a reader has to ignore a last line without a line feed**. If the log cannot be written, for example because the disk is full, the campaign goes on and writes nothing more to it, and at the end there is a warning and the exit code is 4. The log is synced at each checkpoint and not in between, so what came after the last one can be lost if the power fails. If it could not be written for some time and the campaign goes on later, the events of that time are missing.
 
 It is created once the directory is complete, only if there is nothing with that name, and it is not opened through a link.
 
@@ -152,11 +160,11 @@ It is created once the directory is complete, only if there is nothing with that
 
 `queue/`, `crashes/`, `hangs/`, `not-reproduced/`, `splicefuzz/lineage/`, `splicefuzz/format`, `splicefuzz/seeds`, `splicefuzz/parameters` and `splicefuzz/auto-dictionary` are the **reproducible part**. They depend only on the files of the seeds, with their names, on the parameters, and on what the campaign decided. When the same version of splicefuzz stores the same inputs in the same order, these files are equal byte by byte, names included. The names of the seeds are in this part because they already decide the order of the queue.
 
-`splicefuzz/diagnostics/` is not in it: a report has process numbers and addresses, which change in each execution. Neither is `events.jsonl`, which has times, nor are temporary files.
+`splicefuzz/diagnostics/` is not in it: a report has process numbers and addresses, which change in each execution. Neither is `events.jsonl`, which has times, nor `splicefuzz/checkpoint`, which has them too, nor are temporary files.
 
 ## How it is written
 
-- The path must not exist, or be an empty directory. A link is refused. Nothing is ever overwritten, and a campaign cannot be resumed in this version.
+- The path must not exist, or be an empty directory. A link is refused. A campaign overwrites nothing but its checkpoint. To go on with it, [`--resume`](cli.md#going-on-with-a-campaign) needs a directory that has one.
 - Directories have the mode 0700 and files 0600, because an input can show a bug that is not fixed yet. An empty directory that already existed keeps its own permissions, so choose one in which other users cannot write.
 - A file is written under a temporary name and renamed without replacing. Whoever sees a final name sees all of the contents, also if the process was killed.
 - The files of a finding, those of an entry that is added to the queue, `auto-dictionary` and `format` are also synced before they are renamed, and their directory after it. They are on the disk before the campaign goes on.
@@ -165,6 +173,20 @@ It is created once the directory is complete, only if there is nothing with that
 - Before each file, its directory is opened again without following links, and compared with the one that the campaign created. If it is a link or another directory, nothing is written.
 
 The file system has to support renaming without replacing (`RENAME_NOREPLACE`). Where it does not, creating the campaign fails.
+
+## After a kill
+
+A campaign can be killed at any moment, by a signal, by the lack of memory or by a machine that is turned off. This is what a reader finds then:
+
+- **Every file that has its final name is whole.** Temporary files can be left, and mean nothing.
+- **There is one whole checkpoint, or none.** It is written under a temporary name, synced, and renamed over the one before, and then its directory is synced. The log is synced before it. There is none before the campaign has begun: that is a directory without `format`, or one with `format` whose first execution never came.
+- **There can be entries and findings that are newer than the checkpoint.** They are good inputs with their lineage. Whoever only reads the directory can use them.
+
+**When the campaign goes on, what is newer is removed**, and the campaign makes it again. These are the entries of the queue and the findings with a number that the checkpoint does not have, with their lineage, their diagnostics and their earlier inputs; temporary files; `auto-dictionary`; and the end of the log. Only names that a campaign gives are removed, and only in the directories above, without following a link. Another file stays as it is. The log is not cut in place: its first part is copied to a new file that is renamed over it. So a program that follows the log has to open it again.
+
+Nothing is removed before the whole checkpoint was read and agrees with the target, the queue, the findings and the options. **A refusal changes nothing.** If the program is killed while it removes files, the next resume removes the rest.
+
+**One process at a time works in a directory.** It has a lock (`flock`) on `splicefuzz/format` until it ends, also if it is killed. Another one is refused. A reader does not look at the lock.
 
 ## How it is read
 
@@ -176,4 +198,4 @@ The limits are not part of the format. The library reads inputs of up to 1 MiB b
 
 ## What is stable
 
-Until 1.0 the layout can change between versions, and then the number in `format` changes too. `not-reproduced/` was added in 0.4.0 and `auto-dictionary` in 0.6.0 without another number, because a reader of the rest does not need to know them. Tools of others should rely only on `queue/`, `crashes/` and `hangs/` and their names, and accept more fields after a comma, because later versions can add them.
+Until 1.0 the layout can change between versions, and then the number in `format` changes too. `not-reproduced/` was added in 0.4.0, `auto-dictionary` in 0.6.0 and `checkpoint` in 0.8.0 without another number, because a reader of the rest does not need to know them. Tools of others should rely only on `queue/`, `crashes/` and `hangs/` and their names, and accept more fields after a comma, because later versions can add them.

@@ -63,6 +63,14 @@ pub enum CampaignError<X, C, F> {
         /// @brief The error of the sink.
         source: F,
     },
+    /// @brief Where the campaign is could not be stored. The memento before it, if there
+    /// is one, still can be resumed.
+    Checkpoint {
+        /// @brief Executions so far.
+        execution: u64,
+        /// @brief The error of the sink.
+        source: F,
+    },
     /// @brief The executor gave a trace of another length than the one it had
     /// announced. It is a bug of the executor, and nothing of the execution is
     /// used.
@@ -125,6 +133,12 @@ impl<X, C, F> fmt::Display for CampaignError<X, C, F> {
             Self::Findings { execution, .. } => {
                 write!(f, "the finding of execution {execution} cannot be saved")
             }
+            Self::Checkpoint { execution, .. } => {
+                write!(
+                    f,
+                    "the checkpoint after execution {execution} cannot be saved"
+                )
+            }
             Self::Scheduler { chosen, parents } => write!(
                 f,
                 "the scheduler chose position {chosen} among {parents} parents"
@@ -147,7 +161,7 @@ where
             Self::Executor { source, .. } => Some(source),
             Self::Corpus { source, .. } | Self::Entry { source, .. } => Some(source),
             Self::Trace { source, .. } | Self::Feedback { source, .. } => Some(source),
-            Self::Findings { source, .. } => Some(source),
+            Self::Findings { source, .. } | Self::Checkpoint { source, .. } => Some(source),
             Self::NoSeeds | Self::NoUsableSeed { .. } | Self::Scheduler { .. } => None,
         }
     }

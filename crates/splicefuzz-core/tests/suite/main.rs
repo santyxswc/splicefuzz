@@ -12,6 +12,7 @@
 mod comparison;
 mod coverage;
 mod dictionary;
+mod digest;
 mod generate;
 mod lineage;
 mod mutation;

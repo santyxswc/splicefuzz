@@ -30,7 +30,10 @@ use alloc::vec::Vec;
 use splicefuzz_core::comparison::{Comparison, Comparisons, Kind};
 use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::mutation::{CarriedBytes, MutationOp, apply};
-use splicefuzz_engine::{ComparisonLog, Corpus, Material, Stage, Turn, Unreadable};
+use splicefuzz_engine::{
+    ComparisonLog, Corpus, Expected, Material, MementoError, Reader, Resumable, Stage, Turn,
+    Unreadable, Writer,
+};
 
 /// @brief How much of the comparisons of an entry is used.
 ///
@@ -556,5 +559,62 @@ impl Stage for InputToState {
                 self.learns = false;
             }
         }
+    }
+}
+
+impl Resumable for InputToState {
+    /// @brief Writes the words, the inputs that are left, and what was done.
+    ///
+    /// Whether the entry waits for its comparisons is not written: nothing happens between
+    /// the beginning of a turn and that question.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        to.flag(self.replaces);
+        to.flag(self.learns);
+        to.size(self.learned.len());
+        for word in &self.learned {
+            to.bytes(word.as_slice());
+        }
+        to.size(self.plan.len());
+        for change in &self.plan {
+            to.number(change.offset.into());
+            to.bytes(&change.bytes);
+        }
+        to.number(self.work.entries);
+        to.number(self.work.refused);
+        to.number(self.work.inputs);
+    }
+
+    /// @brief Takes them.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param _expected Not needed: the limits of the stage are enough.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, _expected: &Expected) -> Result<(), MementoError> {
+        let (replaces, learns) = (from.flag()?, from.flag()?);
+        // A target without comparisons turns them off. Nothing turns them on.
+        from.require((self.replaces || !replaces) && (self.learns || !learns))?;
+        (self.replaces, self.learns) = (replaces, learns);
+        for _ in 0..from.at_most(self.limits.words)? {
+            let word = from.bytes()?;
+            let carried = CarriedBytes::new(word).ok_or_else(|| from.invalid())?;
+            self.learned.push(carried);
+            self.known.insert(word.to_vec());
+        }
+        for _ in 0..from.at_most(self.limits.inputs)? {
+            self.plan.push(Change {
+                offset: from.small()?,
+                bytes: from.bytes()?.to_vec(),
+            });
+        }
+        self.work = ComparisonWork {
+            entries: from.number()?,
+            refused: from.number()?,
+            inputs: from.number()?,
+        };
+        Ok(())
     }
 }

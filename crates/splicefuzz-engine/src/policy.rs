@@ -98,6 +98,36 @@ impl FindingPolicy {
         }
     }
 
+    /// @brief Creates the policy of a campaign that goes on.
+    ///
+    /// @param limit Most findings of each kind that are saved.
+    ///
+    /// @param counts What [`FindingPolicy::counts`] gave.
+    ///
+    /// @param inputs The inputs that were recorded.
+    ///
+    /// @return The policy, or `None` if the inputs are not as many as were recorded of each
+    /// kind, two of a kind are equal, or there are more than the limit.
+    pub fn restored(
+        limit: NonZeroUsize,
+        counts: &BTreeMap<FindingKind, FindingCounts>,
+        inputs: Vec<(FindingKind, Vec<u8>)>,
+    ) -> Option<Self> {
+        let mut policy = Self::new(limit);
+        for (kind, counts) in counts {
+            policy.buckets.entry(*kind).or_default().counts = *counts;
+        }
+        for (kind, input) in inputs {
+            if !policy.buckets.get_mut(&kind)?.inputs.insert(input) {
+                return None;
+            }
+        }
+        let is_right = |Bucket { inputs, counts }: &Bucket| {
+            inputs.len() <= limit.get() && u64::try_from(inputs.len()) == Ok(counts.recorded)
+        };
+        policy.buckets.values().all(is_right).then_some(policy)
+    }
+
     /// @brief Decides about one finding and counts it.
     ///
     /// @param kind Its kind.

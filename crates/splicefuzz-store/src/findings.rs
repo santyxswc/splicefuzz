@@ -12,7 +12,8 @@
 use splicefuzz_os::directory::FileName;
 
 use crate::error::StoreError;
-use crate::layout::{SavedInput, StoredFile};
+use crate::existing::before;
+use crate::layout::SavedInput;
 use crate::{OutputDirectory, SkipReason, Skipped};
 
 /// @brief Most entries of a directory of findings, whatever they are.
@@ -121,12 +122,8 @@ fn finding(folder: FindingsFolder, name: &FileName) -> Entry {
     if let Some(input) = parse(name.as_bytes()) {
         return Entry::Input(input);
     }
-    let before = || {
-        let (input, distance) = std::str::from_utf8(name.as_bytes())
-            .ok()?
-            .split_once(",before:")?;
-        let file = StoredFile::Before(parse(input.as_bytes())?, distance.parse().ok()?);
-        (folder == FindingsFolder::NotReproduced && file.name() == *name).then_some(())
-    };
-    before().map_or(Entry::Other, |()| Entry::Before)
+    match before(folder.name(), name) {
+        Some(SavedInput::NotReproduced { .. }) => Entry::Before,
+        _ => Entry::Other,
+    }
 }

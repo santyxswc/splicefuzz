@@ -17,6 +17,7 @@ use splicefuzz_core::coverage::{Classified, LengthMismatch, PathId, Positions, T
 use splicefuzz_core::rng::Rng;
 
 use super::{Candidate, Choice, CycleState, Favored, PathCounts, Scheduler};
+use crate::memento::{Expected, MementoError, Reader, Resumable, Writer};
 
 /// @brief How the energy of an entry is computed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -389,5 +390,71 @@ impl Scheduler for Cycles {
             cycle: self.cycle,
             favored: self.favored.as_ref().map_or(0, Favored::count),
         }
+    }
+}
+
+impl Resumable for Cycles {
+    /// @brief Writes the entries and where the cycle is. The two sums follow from the
+    /// entries.
+    ///
+    /// @param to Where it goes.
+    fn save(&self, to: &mut Writer) {
+        for row in &self.rows {
+            to.number(row.effort);
+            to.number(row.reached);
+            to.number(row.depth.into());
+            to.number(row.chosen.into());
+            to.number(row.last_cycle);
+            to.number(row.skipped.into());
+            to.number(row.path.number());
+        }
+        to.number(self.cycle);
+        to.size(self.next_favored);
+        to.size(self.next_other);
+        to.option(self.behind.and_then(|entry| u64::try_from(entry).ok()));
+        if let Some(favored) = &self.favored {
+            favored.save(to);
+        }
+        if let Some(paths) = &self.paths {
+            paths.save(to);
+        }
+    }
+
+    /// @brief Takes the entries and the place in the cycle.
+    ///
+    /// @param from Where they are.
+    ///
+    /// @param expected How many entries there have to be, and the length of the map.
+    ///
+    /// @return Nothing.
+    fn restore(&mut self, from: &mut Reader<'_>, expected: &Expected) -> Result<(), MementoError> {
+        self.begin(expected.map_len);
+        for _ in 0..expected.parents {
+            let row = Row {
+                effort: from.number()?,
+                reached: from.number()?,
+                depth: from.small()?,
+                chosen: from.small()?,
+                last_cycle: from.number()?,
+                skipped: from.small()?,
+                path: PathId::from_number(from.number()?),
+            };
+            self.effort = self.effort.saturating_add(row.effort);
+            self.reached = self.reached.saturating_add(row.reached);
+            self.rows.push(row);
+        }
+        self.cycle = from.number()?;
+        self.next_favored = from.at_most(expected.parents)?;
+        self.next_other = from.at_most(expected.parents)?;
+        let behind = from.option()?.map(usize::try_from).transpose();
+        self.behind = behind.map_err(|_| from.invalid())?;
+        from.require(self.behind.is_none_or(|entry| entry < expected.parents))?;
+        if let Some(favored) = &mut self.favored {
+            favored.restore(from, expected)?;
+        }
+        if let Some(paths) = &mut self.paths {
+            paths.restore(from, expected)?;
+        }
+        Ok(())
     }
 }

@@ -329,9 +329,9 @@ impl Change {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Cursor {
     /// @brief Where the next change starts.
-    place: u64,
+    pub(crate) place: u64,
     /// @brief The number of the next change among those of its place.
-    choice: u64,
+    pub(crate) choice: u64,
 }
 
 /// @brief Gives every change of a stage to an input, from its start to its end.

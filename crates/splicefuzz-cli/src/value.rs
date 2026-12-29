@@ -11,7 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::os::unix::ffi::OsStrExt as _;
 use std::time::Duration;
 
@@ -185,6 +185,35 @@ pub fn restart(text: &str) -> Result<Restart, ValueError> {
     Ok(Restart(inputs.and_then(NonZeroU32::new)))
 }
 
+/// @brief A number of executions, or `None` for never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checkpoint(pub Option<NonZeroU64>);
+
+impl fmt::Display for Checkpoint {
+    /// @brief Writes it as the option takes it.
+    ///
+    /// @param f Destination.
+    ///
+    /// @return The result of writing.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(executions) => executions.fmt(f),
+            None => f.write_str("none"),
+        }
+    }
+}
+
+/// @brief Reads after how many executions a campaign writes a checkpoint.
+///
+/// @param text The value of the option.
+///
+/// @return The number. Zero and `none` are never.
+///
+/// @retval `Err(_)` It has another form, or is too large.
+pub fn checkpoint(text: &str) -> Result<Checkpoint, ValueError> {
+    Ok(Checkpoint(number(text)?.0.and_then(NonZeroU64::new)))
+}
+
 /// @brief Reads the maximum length of an input, in the form of a [`size`].
 ///
 /// @param text The value of the option.
@@ -288,9 +317,15 @@ mod tests {
         for text in ["none", "0"] {
             assert_eq!(number(text), Ok(Bound(None)));
             assert_eq!(restart(text), Ok(Restart(None)));
+            assert_eq!(checkpoint(text), Ok(Checkpoint(None)));
         }
         assert_eq!(number("5000000000"), Ok(Bound(Some(5_000_000_000))));
         assert_eq!(restart("7"), Ok(Restart(NonZeroU32::new(7))));
+        let every = checkpoint("5000000000").unwrap();
+        assert_eq!(every, Checkpoint(NonZeroU64::new(5_000_000_000)));
+        assert_eq!(every.to_string(), "5000000000");
+        assert_eq!(Checkpoint(None).to_string(), "none");
+        assert_eq!(checkpoint("7x"), Err(ValueError::Number));
         assert_eq!(restart("5000000000"), Err(ValueError::TooLarge));
         for text in ["", "-1", "1k", "None"] {
             assert_eq!(number(text), Err(ValueError::Number));

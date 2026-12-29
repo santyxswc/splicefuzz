@@ -13,7 +13,7 @@
 //! in the middle of it between two uses. A [`Directory`] is resolved once.
 //! Everything else takes one name inside it, and no link is followed.
 //!
-//! [`Directory::create_file`] survives being killed at any moment: a file has
+//! [`Directory::create_file`] and [`Directory::replace_file`] survive being killed at any moment: a file has
 //! its final name only when all of its contents are in it, and are on the disk.
 //! [`Directory::create_file_unsynced`] leaves the disk for later, for many files
 //! that only count together: [`Directory::sync_file_system`] waits for them all.
@@ -22,14 +22,14 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, Write as _};
 use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use splicefuzz_core::Escaped;
 
@@ -197,6 +197,12 @@ pub enum Operation {
     SyncDirectory,
     /// @brief Waiting until all of the file system is on the disk.
     SyncFileSystem,
+    /// @brief Removing a file.
+    Remove,
+    /// @brief Taking the lock of a file.
+    Lock,
+    /// @brief Reading what a file has, to go on after it.
+    ReadLog,
 }
 
 impl fmt::Display for Operation {
@@ -217,6 +223,9 @@ impl fmt::Display for Operation {
             Self::Rename => "give the file its name",
             Self::SyncDirectory => "sync the directory",
             Self::SyncFileSystem => "sync the file system",
+            Self::Remove => "remove the file",
+            Self::Lock => "lock the file",
+            Self::ReadLog => "read the file",
         })
     }
 }
@@ -231,6 +240,13 @@ pub enum DirectoryError {
     Link,
     /// @brief Something else is where a directory should be.
     NotDirectory,
+    /// @brief Another process has the lock.
+    Locked,
+    /// @brief The file has fewer bytes than whoever goes on with it says.
+    Shorter {
+        /// @brief How many it was to have.
+        expected: u64,
+    },
     /// @brief The directory has more names than the limit.
     TooManyNames {
         /// @brief The limit.
@@ -270,6 +286,8 @@ impl fmt::Display for DirectoryError {
             Self::Exists => f.write_str("the name already exists"),
             Self::Link => f.write_str("it is a symbolic link, which is not followed"),
             Self::NotDirectory => f.write_str("it is not a directory"),
+            Self::Locked => f.write_str("another process has its lock"),
+            Self::Shorter { expected } => write!(f, "it has less than {expected} bytes"),
             Self::TooManyNames { maximum } => write!(f, "it has more than {maximum} entries"),
             Self::System { operation, .. } => write!(f, "the system could not {operation}"),
         }
@@ -283,7 +301,12 @@ impl Error for DirectoryError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::System { source, .. } => Some(source),
-            Self::Exists | Self::Link | Self::NotDirectory | Self::TooManyNames { .. } => None,
+            Self::Exists
+            | Self::Link
+            | Self::NotDirectory
+            | Self::Locked
+            | Self::Shorter { .. }
+            | Self::TooManyNames { .. } => None,
         }
     }
 }
@@ -442,9 +465,11 @@ impl Directory {
         self.create_file_with(name, |file| {
             file.write_all(contents)
                 .map_err(DirectoryError::during(Operation::Write))?;
+            step();
             file.sync_all()
                 .map_err(DirectoryError::during(Operation::SyncFile))
         })?;
+        step();
         self.sync()
     }
 
@@ -483,6 +508,141 @@ impl Directory {
             file.write_all(contents)
                 .map_err(DirectoryError::during(Operation::Write))
         })
+    }
+
+    /// @brief Creates a file, or puts another one in its place, in one step for whoever
+    /// looks.
+    ///
+    /// The contents go to a file with a temporary name, which gets the final one when they
+    /// are on the disk. So the name always has all of the old contents or all of the new
+    /// ones, also if the process is killed or the power fails. The mode is 0600.
+    ///
+    /// @param name The final name. If a link has it, the link is replaced, and not what it
+    /// leads to.
+    ///
+    /// @param contents The contents.
+    ///
+    /// @return Nothing. The file and its name are on the disk.
+    ///
+    /// @pre The name is not a temporary one, which readers ignore.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` A step failed. After
+    /// [`Operation::SyncDirectory`] the new file is there, and the old one may come back
+    /// after a power failure. After any other the old one is untouched.
+    ///
+    /// @post The temporary file is gone, also after an error, unless the system refuses to
+    /// remove it.
+    pub fn replace_file(&self, name: &FileName, contents: &[u8]) -> Result<(), DirectoryError> {
+        let (temporary, mut file) = self.temporary_file()?;
+        let written = file
+            .write_all(contents)
+            .map_err(DirectoryError::during(Operation::Write));
+        step();
+        let synced = written.and_then(|()| {
+            file.sync_all()
+                .map_err(DirectoryError::during(Operation::SyncFile))
+        });
+        step();
+        self.finish(
+            &temporary,
+            synced.and_then(|()| self.rename_over(&temporary, name)),
+        )?;
+        step();
+        self.sync()
+    }
+
+    /// @brief Goes on with a log that another process wrote: makes a new file with its
+    /// first bytes, and puts it in the place of the old one.
+    ///
+    /// The old file is not cut, which is a right of its own for the system. At every moment
+    /// the name has the old log or the new one.
+    ///
+    /// @param name Its name.
+    ///
+    /// @param len How many of its bytes stay.
+    ///
+    /// @return The new file, open for writing at its end, and how many bytes the old one had
+    /// more.
+    ///
+    /// @retval `Err(DirectoryError::Shorter { .. })` It has fewer bytes.
+    ///
+    /// @retval `Err(DirectoryError::Link)` It is a link.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` It cannot be read, or the new one cannot
+    /// be written. The old one is untouched.
+    pub fn continue_log(&self, name: &FileName, len: u64) -> Result<(File, u64), DirectoryError> {
+        let mut old = file::open_regular_at(self.descriptor.as_fd(), name.as_path())
+            .map_err(unreadable(Operation::ReadLog))?;
+        let reading = DirectoryError::during(Operation::ReadLog);
+        let found = old.metadata().map_err(&reading)?.len();
+        let more = found
+            .checked_sub(len)
+            .ok_or(DirectoryError::Shorter { expected: len })?;
+        old.rewind().map_err(&reading)?;
+        let (temporary, mut new) = self.temporary_file()?;
+        let copied = io::copy(&mut old.take(len), &mut new)
+            .map_err(DirectoryError::during(Operation::Write))
+            .and_then(|copied| {
+                if copied == len {
+                    Ok(())
+                } else {
+                    Err(DirectoryError::Shorter { expected: len })
+                }
+            });
+        step();
+        let synced = copied.and_then(|()| {
+            new.sync_all()
+                .map_err(DirectoryError::during(Operation::SyncFile))
+        });
+        step();
+        self.finish(
+            &temporary,
+            synced.and_then(|()| self.rename_over(&temporary, name)),
+        )?;
+        step();
+        self.sync()?;
+        Ok((new, more))
+    }
+
+    /// @brief Removes a file, or a link. What a link leads to stays.
+    ///
+    /// @param name Its name.
+    ///
+    /// @return Whether there was one. The directory is not synced.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` The system refused, for example because
+    /// it is a directory.
+    pub fn remove_file(&self, name: &FileName) -> Result<bool, DirectoryError> {
+        step();
+        match rustix::fs::unlinkat(&self.descriptor, name.as_path(), AtFlags::empty()) {
+            Ok(()) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(error) => Err(DirectoryError::during(Operation::Remove)(error)),
+        }
+    }
+
+    /// @brief Takes the lock of a file, so that no other process that asks for it gets it.
+    ///
+    /// The system gives it back when the process ends, however that is, and a program that
+    /// is executed does not get it.
+    ///
+    /// @param name The file. It is opened for reading, and no link is followed.
+    ///
+    /// @return The lock. It is given back when it is dropped.
+    ///
+    /// @retval `Err(DirectoryError::Locked)` Another process has it, or this one already.
+    ///
+    /// @retval `Err(DirectoryError::Link)` It is a link.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` It cannot be opened or locked.
+    pub fn lock(&self, name: &FileName) -> Result<Lock, DirectoryError> {
+        let file = file::open_regular_at(self.descriptor.as_fd(), name.as_path())
+            .map_err(unreadable(Operation::Lock))?;
+        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Lock { _file: file }),
+            Err(Errno::WOULDBLOCK) => Err(DirectoryError::Locked),
+            Err(error) => Err(DirectoryError::during(Operation::Lock)(error)),
+        }
     }
 
     /// @brief Creates an empty file and leaves it open, for a log that grows.
@@ -546,11 +706,32 @@ impl Directory {
         write: impl FnOnce(&mut File) -> Result<(), DirectoryError>,
     ) -> Result<(), DirectoryError> {
         let (temporary, mut file) = self.temporary_file()?;
-        let written = write(&mut file).and_then(|()| self.rename_to_new(&temporary, name));
+        let written = write(&mut file);
+        step();
+        self.finish(
+            &temporary,
+            written.and_then(|()| self.rename_to_new(&temporary, name)),
+        )
+    }
+
+    /// @brief Removes a temporary file that did not get its name.
+    ///
+    /// @param temporary The file.
+    ///
+    /// @param written Whether it did.
+    ///
+    /// @return The same.
+    ///
+    /// @retval `Err(_)` The same.
+    fn finish(
+        &self,
+        temporary: &str,
+        written: Result<(), DirectoryError>,
+    ) -> Result<(), DirectoryError> {
         if written.is_err() {
             // The first error is the one that matters, and the name says that
             // the file is not to be read.
-            let _ = rustix::fs::unlinkat(&self.descriptor, temporary.as_str(), AtFlags::empty());
+            let _ = rustix::fs::unlinkat(&self.descriptor, temporary, AtFlags::empty());
         }
         written
     }
@@ -563,15 +744,23 @@ impl Directory {
     fn temporary_file(&self) -> Result<(String, File), DirectoryError> {
         // Threads share the number of the process, so they share the counter.
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        step();
+        let flags = OFlags::WRONLY
+            | OFlags::APPEND
+            | OFlags::CREATE
+            | OFlags::EXCL
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC;
         let mode = Mode::RUSR | Mode::WUSR;
         let mut last = Errno::EXIST;
         for _ in 0..ATTEMPTS {
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
             let name = format!("{TEMPORARY_PREFIX}{}-{number}", process::id());
             match rustix::fs::openat(&self.descriptor, name.as_str(), flags, mode) {
-                Ok(file) => return Ok((name, File::from(file))),
+                Ok(file) => {
+                    step();
+                    return Ok((name, File::from(file)));
+                }
                 Err(error) => last = error,
             }
             if last != Errno::EXIST {
@@ -604,6 +793,21 @@ impl Directory {
             Errno::EXIST => DirectoryError::Exists,
             error => DirectoryError::during(Operation::Rename)(error),
         })
+    }
+
+    /// @brief Gives a file of this directory a name, and takes it from what has it.
+    ///
+    /// @param from The name it has.
+    ///
+    /// @param to The new one.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(DirectoryError::System { .. })` The system refused, for example because
+    /// a directory has the name.
+    fn rename_over(&self, from: &str, to: &FileName) -> Result<(), DirectoryError> {
+        rustix::fs::renameat(&self.descriptor, from, &self.descriptor, to.as_path())
+            .map_err(DirectoryError::during(Operation::Rename))
     }
 
     /// @brief Reads a file of this directory, with the rules of
@@ -706,7 +910,7 @@ impl Directory {
     ///
     /// @retval `Err(DirectoryError::System { .. })` The system could not write
     /// them.
-    fn sync(&self) -> Result<(), DirectoryError> {
+    pub fn sync(&self) -> Result<(), DirectoryError> {
         rustix::fs::fsync(&self.descriptor)
             .map_err(DirectoryError::during(Operation::SyncDirectory))
     }
@@ -735,6 +939,58 @@ impl Directory {
             })
     }
 }
+
+/// @brief The lock of a file. Whoever has it is the only one, among those that ask for it.
+#[derive(Debug)]
+pub struct Lock {
+    /// @brief The file. The lock belongs to its descriptor.
+    _file: File,
+}
+
+/// @brief Builds the function that says why a file was not opened.
+///
+/// @param operation What it was opened for.
+///
+/// @return A function for `map_err`.
+fn unreadable(operation: Operation) -> impl Fn(ReadError) -> DirectoryError {
+    move |error| match error {
+        ReadError::Link => DirectoryError::Link,
+        ReadError::System(source) => DirectoryError::System { operation, source },
+        ReadError::NotRegular | ReadError::TooLarge { .. } => {
+            DirectoryError::during(operation)(Errno::INVAL)
+        }
+    }
+}
+
+/// @brief The variable that says at which step the process ends, in a test.
+///
+/// It is only looked at in a build with debug assertions. A program that is built with
+/// `--release`, as every one that is given to somebody, does not have it.
+#[cfg(debug_assertions)]
+const DIE_AT_STEP: &str = "SPLICEFUZZ_TEST_DIE_AT_STEP";
+
+/// @brief Counts a step of writing in a directory, and ends the process there with SIGKILL
+/// if a test asked for it.
+///
+/// Every place between two calls to the system that change a directory has one, so a test
+/// that goes through the numbers cuts the process in each of them.
+#[cfg(debug_assertions)]
+fn step() {
+    use std::sync::OnceLock;
+
+    static LAST: OnceLock<Option<u64>> = OnceLock::new();
+    static STEPS: AtomicU64 = AtomicU64::new(1);
+    let last = *LAST.get_or_init(|| std::env::var(DIE_AT_STEP).ok()?.parse().ok());
+    if last.is_some_and(|last| STEPS.fetch_add(1, Ordering::Relaxed) == last) {
+        // It does not come back from this, unless the system refuses.
+        let _ =
+            rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL);
+    }
+}
+
+/// @brief Does nothing: this is not a build for tests.
+#[cfg(not(debug_assertions))]
+const fn step() {}
 
 #[cfg(test)]
 mod tests {

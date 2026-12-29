@@ -422,6 +422,18 @@ impl SyntheticTarget {
         self
     }
 
+    /// @brief Makes the target count its executions from a later one, as if another process
+    /// had run the ones before.
+    ///
+    /// @param calls How many there were.
+    ///
+    /// @return The target.
+    #[must_use]
+    pub fn after(mut self, calls: u64) -> Self {
+        self.calls.count = calls;
+        self
+    }
+
     /// @brief Makes each execution take time.
     ///
     /// @param clock The clock that it advances.

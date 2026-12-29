@@ -99,6 +99,17 @@ pub enum ComparisonLog {
     Read(Comparisons),
 }
 
+/// @brief What an executor counted about its own work. None of it decides anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Doubts {
+    /// @brief Inputs that it ran a second time to be sure.
+    pub confirmations: u64,
+    /// @brief Those with which the target stopped working.
+    pub suspicious: u64,
+    /// @brief Executions after which a process could not be ended at once.
+    pub incomplete_sweeps: u64,
+}
+
 /// @brief What an executor without a log answers.
 static UNSUPPORTED: ComparisonLog = ComparisonLog::Unsupported;
 
@@ -239,4 +250,17 @@ pub trait Executor {
     fn comparisons(&self) -> &ComparisonLog {
         &UNSUPPORTED
     }
+
+    /// @brief Counts the doubts that it had, for a campaign that is written down.
+    ///
+    /// @return The counts. An executor that doubts nothing has none.
+    fn doubts(&self) -> Doubts {
+        Doubts::default()
+    }
+
+    /// @brief Is told what an executor before it counted in the same campaign. It goes on
+    /// from there. By default it is ignored.
+    ///
+    /// @param _doubts What [`Executor::doubts`] gave.
+    fn resume_from(&mut self, _doubts: Doubts) {}
 }
