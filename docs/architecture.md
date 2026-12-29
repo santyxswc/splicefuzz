@@ -68,12 +68,16 @@ fuzzer ── A, the launcher ── B, process 1 of the PID namespace ── C,
 
 `splicefuzz-os` has it in `sandbox`. [ADR 0015](adr/0015-launcher-of-the-target.md) says why it is made this way. `Supervisor::within` changes how a target is started, and nothing else: an executor still has a child, its pipes and its status.
 
-1. The fuzzer writes an **order** in a sealed memory file: the layers, what is hidden and shown, the program, its arguments, its environment, its limits. It starts the launcher, `/proc/self/exe` with a private first argument, as it starts any target, and gives it the order and one end of a socket.
+1. The fuzzer writes an **order** in a sealed memory file: the layers, what is hidden, shown and can be written, the ABI of Landlock, the program, its arguments, its environment, its limits. It starts the launcher, `/proc/self/exe` with a private first argument, as it starts any target, and gives it the order and one end of a socket.
 2. **A** checks that it has one thread, reads the order and refuses it if one byte is wrong. It creates the namespaces, denies `setgroups` and writes the two maps, which give the user the same number inside.
 3. It makes every mount private, so that nothing that follows reaches the host. It opens the program and what is to be shown. Then it mounts, from the root downwards: an empty read-only tmpfs over what is hidden, one tmpfs with a maximum size for the temporary directories, and read-only what is shown. Each place is opened without following a link, and mounted on through its descriptor, so a link that somebody plants in between moves nothing. No path comes from the target.
-4. **B** is created. It mounts a new `/proc`, and creates **C**, which enters the working directory, drops every capability, takes the limits, and executes the program. If any step fails, the socket says which one and nothing is executed.
+4. **B** is created. It mounts a new `/proc`, and creates **C**, which enters the working directory, drops every capability, takes the limits, builds the rules of [Landlock](adr/0016-landlock-for-the-target.md), applies them as its last step, and executes the program. If any step fails, the socket says which one and nothing is executed.
 5. The socket says that the target runs, with its number inside. The fuzzer uses that number only to compare it with the one in a report.
 6. When C ends, B kills and reaps what is left, says how C ended, and ends. A ends in the same way. If both do not say the same, the launcher was killed by somebody, and that is an error.
+
+Without a PID namespace there is only A, and it becomes the target. Without mounts, step 3 does not happen, and the rules of Landlock are also about reading: everything next to what is hidden gets one. The fuzzer then creates a temporary directory for the target, and removes it in the first sweep that finds nobody left.
+
+Once C exists, B denies itself with Landlock all but reading `/proc` and sending signals.
 
 Each of the three asks the kernel to be killed with the one before, and checks that it is still there. B cannot be killed or stopped from inside.
 

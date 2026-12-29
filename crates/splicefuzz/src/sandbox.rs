@@ -9,17 +9,17 @@
 
 //! @brief Where a target runs, as the options say it and as it is.
 //!
-//! A target gets namespaces of its own from a launcher, which is a program that calls
+//! A target gets namespaces of its own, and is denied files by Landlock, from a launcher, which is a program that calls
 //! [`enter`] first in its `main`. The command line is one. A program that uses this
 //! library can be one too, or name the command line in [`SandboxOptions::launcher`].
 
 use std::fmt::Write as _;
 use std::io;
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
-use splicefuzz_exec::{Arg, Layer, Layers, Sandbox};
+use splicefuzz_exec::{Arg, Denial, Hiding, Landlock, Layer, Layers, Sandbox};
 use splicefuzz_os::probe;
 use splicefuzz_os::sandbox::{self, Trial};
 
@@ -43,8 +43,9 @@ pub const RESTART: NonZeroU32 = NonZeroU32::new(50_000).unwrap();
 /// @brief The path that leads a program to itself.
 pub const THIS_PROGRAM: &str = "/proc/self/exe";
 
-/// @brief What is hidden besides the home of the user, if it is there.
-const HIDDEN: [&str; 4] = ["/root", "/run", "/mnt", "/media"];
+/// @brief What is hidden besides the home of the user, if it is there. The last one are
+/// the message queues of the host, which are not in the IPC namespace of the target.
+const HIDDEN: [&str; 5] = ["/root", "/run", "/mnt", "/media", "/dev/mqueue"];
 
 /// @brief Whether a target runs in a sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,13 +85,18 @@ pub struct SandboxOptions {
     /// that it does not know.
     pub launcher: Option<PathBuf>,
     /// @brief What else is hidden from the target. By default nothing. The home of the
-    /// user, `/root`, `/run`, `/mnt`, `/media` and the output directory always are.
+    /// user, `/root`, `/run`, `/mnt`, `/media`, `/dev/mqueue` and the output directory
+    /// always are.
     pub hide: Vec<PathBuf>,
     /// @brief What the target sees, read-only, although it is hidden. By default
     /// nothing. The program itself is always there.
     pub show: Vec<PathBuf>,
+    /// @brief What the target can write, besides its temporary directories, although it
+    /// is hidden. By default nothing. It cannot be the output, in it, or above it.
+    pub write: Vec<PathBuf>,
     /// @brief Most bytes in `/tmp`, `/var/tmp` and `/dev/shm` together, which are new
-    /// and empty for the target. [`TEMPORARY_SIZE`] by default.
+    /// and empty for the target. [`TEMPORARY_SIZE`] by default. Without
+    /// [`Layer::Mount`] nothing limits the one directory that the target gets.
     pub temporary_size: u64,
     /// @brief Most processes and threads of the target at the same time.
     /// [`PROCESSES`] by default, and `None` for no limit.
@@ -107,6 +113,7 @@ impl Default for SandboxOptions {
             launcher: None,
             hide: Vec::new(),
             show: Vec::new(),
+            write: Vec::new(),
             temporary_size: TEMPORARY_SIZE,
             processes: Some(PROCESSES),
         }
@@ -126,7 +133,11 @@ impl SandboxOptions {
         if self.mode != default.mode {
             let _ = write!(text, " --sandbox {}", self.mode.name());
         }
-        for (name, paths) in [("hide", &self.hide), ("show", &self.show)] {
+        for (name, paths) in [
+            ("hide", &self.hide),
+            ("show", &self.show),
+            ("write", &self.write),
+        ] {
             for path in paths {
                 let _ = write!(text, " --sandbox-{name} {}", quoted(path.as_os_str()));
             }
@@ -140,13 +151,47 @@ impl SandboxOptions {
         text
     }
 
+    /// @brief Checks that a target could not write in what a command writes or reads.
+    ///
+    /// It does not depend on the machine nor on the mode.
+    ///
+    /// @param outputs The files and directories. They can be missing yet.
+    ///
+    /// @return Nothing. A path that cannot be found is no error here.
+    ///
+    /// @retval `Err(Error::WritableOutput { .. })` One of [`SandboxOptions::write`] is
+    /// one of them, is in it, or contains it.
+    pub(crate) fn keep_from<'path>(
+        &self,
+        outputs: impl IntoIterator<Item = &'path PathBuf>,
+    ) -> Result<(), Error> {
+        let outputs: Vec<_> = outputs
+            .into_iter()
+            .map(|output| (output, landing(output)))
+            .collect();
+        for path in &self.write {
+            let Ok(writable) = path.canonicalize() else {
+                continue;
+            };
+            for (output, place) in &outputs {
+                if place.starts_with(&writable) || writable.starts_with(place) {
+                    return Err(Error::WritableOutput {
+                        path: path.clone(),
+                        output: (*output).to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// @brief Finds out what this machine allows and prepares the sandbox.
     ///
     /// @return The sandbox, if there is any, and what there is to say about it.
     ///
     /// @retval `Err(Error::NoSandbox(_))` All layers are required and one is missing.
     ///
-    /// @retval `Err(Error::SandboxPath { .. })` A path cannot be hidden or shown.
+    /// @retval `Err(Error::SandboxPath { .. })` A path cannot be hidden, shown or written.
     pub(crate) fn resolve(&self) -> Result<Confined, Error> {
         let found = match (self.mode, &self.launcher) {
             (SandboxMode::Off, _) => Err("it was turned off".to_owned()),
@@ -159,7 +204,10 @@ impl SandboxOptions {
         let report = SandboxReport {
             options: self.clone(),
             layers: states.to_vec(),
+            landlock: None,
+            hiding: None,
             hidden: Vec::new(),
+            writable: Vec::new(),
             working_directory_hidden: false,
             symbolizer_hidden: None,
         };
@@ -180,6 +228,8 @@ impl SandboxOptions {
         };
         if let Some(launcher) = self.launcher.clone().filter(|_| !layers.is_empty()) {
             let sandbox = Sandbox::new(launcher, layers, self.temporary_size, self.processes);
+            confined.report.landlock = sandbox.landlock();
+            confined.report.hiding = sandbox.hiding();
             confined.sandbox = Some(sandbox);
             confined.fill()?;
         }
@@ -235,7 +285,63 @@ pub const fn layer_name(layer: Layer) -> &'static str {
         Layer::Mount => "mount",
         Layer::Proc => "proc",
         Layer::Processes => "process_limit",
+        Layer::Ipc => "ipc",
+        Layer::Landlock => "landlock",
     }
+}
+
+/// @brief Names what hides files from a target, in the JSON of a report.
+///
+/// @param hiding What it is.
+///
+/// @return The name.
+#[must_use]
+pub const fn hiding_name(hiding: Hiding) -> &'static str {
+    match hiding {
+        Hiding::Mounts => "mounts",
+        Hiding::Landlock => "landlock",
+    }
+}
+
+/// @brief Says what Landlock denies, and what the kernel is too old to deny.
+///
+/// @param landlock What the kernel has.
+///
+/// @return The names of [`Denial`], with commas. What a newer kernel would deny and
+/// this one leaves open comes after `too old to deny`, if there is any.
+pub(crate) fn denied(landlock: Landlock) -> String {
+    let names: Vec<_> = landlock.denials().map(Denial::name).collect();
+    let mut text = names.join(", ");
+    let open: Vec<_> = landlock.lacks().map(Denial::name).collect();
+    if !open.is_empty() {
+        let _ = write!(text, "; too old to deny: {}", open.join(", "));
+    }
+    text
+}
+
+/// @brief Finds out where a path leads that may not be there yet.
+///
+/// @param path The path.
+///
+/// @return The path without links, as far as it is there, and then the rest of it.
+fn landing(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    path.ancestors()
+        .find_map(|above| {
+            let found = above.canonicalize().ok()?;
+            let rest = path.strip_prefix(above).ok()?;
+            // What is not there is no link, so going up from it is what it looks like.
+            Some(rest.components().fold(found, |mut place, part| {
+                match part {
+                    Component::ParentDir => {
+                        place.pop();
+                    }
+                    part => place.push(part),
+                }
+                place
+            }))
+        })
+        .unwrap_or(path.clone())
 }
 
 /// @brief Counts the layers in some state.
@@ -265,11 +371,21 @@ pub struct SandboxReport {
     pub options: SandboxOptions,
     /// @brief What became of each layer.
     pub layers: Vec<(Layer, LayerState)>,
-    /// @brief What the target did not see. The temporary directories were empty for it
-    /// too.
+    /// @brief The Landlock of the kernel, which says what it denied. `None` if that
+    /// layer is not in place.
+    pub landlock: Option<Landlock>,
+    /// @brief What hid files. `None` if nothing did.
+    pub hiding: Option<Hiding>,
+    /// @brief What the target could not read. It did not find what the host has in the
+    /// temporary directories either.
     ///
     /// @warning A name can hold anything. Escape it before it is shown.
     pub hidden: Vec<PathBuf>,
+    /// @brief What the target could write, besides its temporary directories. Without
+    /// [`Layer::Landlock`] it could write everywhere else too.
+    ///
+    /// @warning As for `hidden`.
+    pub writable: Vec<PathBuf>,
     /// @brief Whether the directory of this process was hidden, so that the target
     /// started in an empty one.
     pub working_directory_hidden: bool,
@@ -327,6 +443,19 @@ impl SandboxReport {
         if self.has(Layer::Pid) {
             text.push_str("; no process outlives it");
         }
+        if let Some(landlock) = self.landlock {
+            let version = landlock.version();
+            let _ = write!(
+                text,
+                "; denied by Landlock (ABI {version}): {}",
+                denied(landlock)
+            );
+        }
+        match self.hiding {
+            Some(Hiding::Mounts) => text.push_str("; files hidden by mounts"),
+            Some(Hiding::Landlock) => text.push_str("; files hidden by Landlock"),
+            None => {}
+        }
         text
     }
 
@@ -365,11 +494,11 @@ pub(crate) struct Confined {
 }
 
 impl Confined {
-    /// @brief Hides and shows what the options and the defaults say.
+    /// @brief Hides, shows and makes writable what the options and the defaults say.
     ///
     /// @return Nothing.
     ///
-    /// @retval `Err(_)` A path cannot be hidden or shown.
+    /// @retval `Err(_)` A path cannot be hidden, shown or written.
     fn fill(&mut self) -> Result<(), Error> {
         for path in probe::homes().iter().map(PathBuf::as_path) {
             // It is the home of a user without one, and the root cannot be hidden.
@@ -387,6 +516,9 @@ impl Confined {
         }
         for path in self.report.options.show.clone() {
             self.change(&path, Sandbox::show)?;
+        }
+        for path in self.report.options.write.clone() {
+            self.change(&path, Sandbox::allow_writing)?;
         }
         Ok(())
     }
@@ -424,6 +556,7 @@ impl Confined {
             source,
         })?;
         self.report.hidden = sandbox.hidden().to_vec();
+        self.report.writable = sandbox.writable().to_vec();
         Ok(())
     }
 
@@ -462,12 +595,30 @@ pub(crate) struct InPlace {
     mode: &'static str,
     /// @brief What became of each layer.
     layers: Vec<LayerInPlace>,
-    /// @brief What the target did not see.
+    /// @brief What Landlock denied, if it is in place.
+    landlock: Option<LandlockInPlace>,
+    /// @brief `mounts` or `landlock`, if files are hidden.
+    hidden_by: Option<&'static str>,
+    /// @brief What the target could not read.
     hidden: Vec<String>,
-    /// @brief Most bytes in the temporary directories, if they are its own.
+    /// @brief What it could write, besides its temporary directories.
+    writable: Vec<String>,
+    /// @brief Most bytes in the temporary directories, if anything limits them.
     tmp_size: Option<u64>,
     /// @brief Most processes, if they are limited.
     process_limit: Option<u64>,
+}
+
+/// @brief What Landlock denied, in the JSON of a report.
+#[derive(Debug, Serialize)]
+struct LandlockInPlace {
+    /// @brief The version of its interface.
+    abi: u32,
+    /// @brief The names of what it denied.
+    denied: Vec<&'static str>,
+    /// @brief The names of what a newer kernel would have denied, and this one left
+    /// open.
+    not_denied: Vec<&'static str>,
 }
 
 /// @brief A layer, in the JSON of a report.
@@ -500,14 +651,18 @@ impl From<&SandboxReport> for InPlace {
                 _ => None,
             },
         });
+        let escaped = |paths: &[PathBuf]| paths.iter().map(|path| escaped_path(path)).collect();
         Self {
             mode: report.options.mode.name(),
             layers: layers.collect(),
-            hidden: report
-                .hidden
-                .iter()
-                .map(|path| escaped_path(path))
-                .collect(),
+            landlock: report.landlock.map(|landlock| LandlockInPlace {
+                abi: landlock.version(),
+                denied: landlock.denials().map(Denial::name).collect(),
+                not_denied: landlock.lacks().map(Denial::name).collect(),
+            }),
+            hidden_by: report.hiding.map(hiding_name),
+            hidden: escaped(&report.hidden),
+            writable: escaped(&report.writable),
             tmp_size: report
                 .has(Layer::Mount)
                 .then_some(report.options.temporary_size),

@@ -32,6 +32,7 @@ mod guided;
 mod hostile;
 mod input_to_state;
 mod json;
+mod landlock;
 mod limits;
 mod lineage;
 mod namespaces;

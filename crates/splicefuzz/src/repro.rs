@@ -319,8 +319,8 @@ pub(crate) fn prepare(options: &ReproOptions) -> Result<(Vec<u8>, TargetCommand)
 /// the target could not be run.
 ///
 /// @warning Without the sandbox of the options, or where the system allows none, the
-/// target can do whatever this process can. In it, it can still write in every file that
-/// this process can write and that is not hidden.
+/// target can do whatever this process can. In it, it can still read every file that
+/// this process can read and that is not hidden.
 pub fn repro(options: ReproOptions) -> Result<ReproReport, Error> {
     let (input, command) = prepare(&options)?;
     let program = command.program.clone();

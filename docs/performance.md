@@ -120,21 +120,41 @@ Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 2
 
 ## What the sandbox costs
 
-This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`, on code after 0.7.0. The targets do almost nothing: `exit-code` ends at once, and `harness-nothing` is an empty harness, both of [`testing/programs`](../testing/programs). `magic-bytes` is [a roadblock](roadblocks.md). Each cell is the median of three campaigns, in turns with the others:
+This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`, on code after 0.7.0. The targets do almost nothing: `exit-code` ends at once, and `harness-nothing` is an empty harness, both of [`testing/programs`](../testing/programs). Each cell is the median of three campaigns, in turns with the others.
+
+Where every layer works, in the container of `./dev.sh userns`:
 
 | | `--sandbox off` | In the sandbox | |
 | --- | --- | --- | --- |
-| 100 starts, `--blind` | 66 ms | 365 ms | 3.0 ms more for each one |
-| 2 100 starts, `--blind` | 1.41 s | 8.31 s | 3.3 ms more for each one |
-| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 14.9 s | 16.1 s | 8 % longer |
-| The same with `magic-bytes` | 10.9 s | 13.4 s | 23 % longer |
-| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 16.8 s | 17.8 s | 6 % longer |
+| 100 starts, `--blind` | 71 ms | 420 ms | 3.5 ms more for each one |
+| 2 100 starts, `--blind` | 1.44 s | 8.70 s | 3.5 ms more for each one |
+| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 16.6 s | 17.2 s | 4 % longer |
+| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 17.8 s | 18.5 s | 4 % longer |
 
-- **A new process for each input pays all of it.** A target that needs 20 ms, such as many with AddressSanitizer, takes about 15 % longer. One that needs 1 ms takes four times as long.
-- **A forkserver pays it once**, and for each input the question about the processes that it left, which goes to the launcher and back.
+Where Landlock is the only layer, in the container of `./dev.sh`:
+
+| | `--sandbox off` | In the sandbox | |
+| --- | --- | --- | --- |
+| 100 starts, `--blind` | 71 ms | 215 ms | 1.4 ms more for each one |
+| 2 100 starts, `--blind` | 1.42 s | 4.40 s | 1.4 ms more for each one |
+| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 16.9 s | 15.7 s | the noise is larger |
+| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 18.3 s | 17.8 s | the noise is larger |
+
+There, each entry next to something hidden [gets a rule](cli.md#without-namespaces) at each start. The output directory is hidden, so what is next to it counts, unless it is in a temporary directory, which is hidden as a whole. These are 1 000 starts with an output directory in the checkout:
+
+| Other entries next to the output directory | `--sandbox off` | In the sandbox | More for each start |
+| --- | --- | --- | --- |
+| 0 | 0.81 s | 2.72 s | 1.9 ms |
+| 1 000 | 0.83 s | 8.68 s | 7.9 ms |
+| 4 000 | 0.87 s | 26.25 s | 25 ms |
+
+**So put the output in a directory with few other things**, if every input is a new process and namespaces are denied.
+
+- **A new process for each input pays all of it.** A target that needs 20 ms, such as many with AddressSanitizer, takes about 17 % longer with every layer. One that needs 1 ms takes four to five times as long.
+- **A forkserver pays it once**, and for each input the question about the processes that it left, which goes to the launcher and back. `magic-bytes`, [a roadblock](roadblocks.md), took 23 % longer, before Landlock was a layer.
 - The crashes and the timeouts of a campaign are run again in a new process, and each of these pays a start.
 
-`--sandbox-restart` adds a start of the target every so many inputs. The same campaigns with other values:
+`--sandbox-restart` adds a start of the target every so many inputs. The same campaigns with other values, with every layer but Landlock and the IPC namespace, which came later:
 
 | `--sandbox-restart` | `persistent` | `forkserver` |
 | --- | --- | --- |
@@ -145,7 +165,7 @@ This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`, on code aft
 
 One start again costs about 5 ms. **50 000 is the default because that is less than 1 % of the fastest campaign**, where it happens every half a second. What it buys is empty temporary directories, and no more: the processes of an input are ended before the next one in any case.
 
-It was measured on 2026-12-28 on a Ryzen 7 5700G with Linux 7.3.9, in the container of `./dev.sh userns`, with the output on a tmpfs, one seed of two bytes, a fixed `--seed` and a release build with the C library of Debian. **The machine was not idle**: the load average was about 5, on 16 threads. The three campaigns of one cell differ by up to 15 %, and the ones of `magic-bytes` without the sandbox by 47 %. So the small percentages are not far from the noise.
+It was measured on 2026-12-28 on a Ryzen 7 5700G with Linux 7.3.9 (Landlock ABI 11), with the output on a tmpfs except for the last table, one seed of two bytes, a fixed `--seed` and a release build with the C library of Debian. **The machine was not idle**: the load average was between 5 and 8, on 16 threads. The three campaigns of one cell differ by up to 25 %, and one with `persistent` took twice as long as the other two. So the small percentages are not far from the noise.
 
 ## What `--cmp` costs a campaign
 

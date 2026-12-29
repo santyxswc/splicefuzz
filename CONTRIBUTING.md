@@ -53,7 +53,7 @@ Nothing is installed on your machine except Docker. The compilers and every tool
 ./dev.sh clean                  # give the build volume back; --all removes everything
 ```
 
-Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile of the container. Those tests have `namespaces` in their names. Without `SPLICEFUZZ_TEST_NAMESPACES=available` they are skipped and say so, and in the plain container the others check what happens where nothing is allowed. A test that needs a target without a sandbox passes `--sandbox off`, so that it does the same in both.
+Use `userns` only for the tests of the sandbox: it relaxes the seccomp profile of the container. Those tests have `namespaces` in their names. Without `SPLICEFUZZ_TEST_NAMESPACES=available` they are skipped and say so, and in the plain container the others check what happens where only Landlock works. With `SPLICEFUZZ_TEST_LANDLOCK=available`, as in CI, a test that needs Landlock fails if the kernel has none, and otherwise it is skipped. A test that needs a target without a sandbox passes `--sandbox off`, so that it does the same in both.
 
 Tool versions and their checksums live in `builder/tools.lock`. CI installs from the same file. After changing anything in `builder/` or `dev.sh`, rebuild the images and run `builder/smoke.sh`.
 

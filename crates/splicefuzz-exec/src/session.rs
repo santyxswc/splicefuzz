@@ -84,8 +84,8 @@ pub struct SessionSettings {
     pub sandbox: Option<Sandbox>,
     /// @brief After how many inputs [`Forkserver`](crate::Forkserver) and
     /// [`Persistent`](crate::Persistent) start the target again in a new sandbox, with
-    /// new temporary files. `None` is never. Without a PID namespace of its own, it
-    /// changes nothing.
+    /// new temporary files. `None` is never. It changes nothing without a PID
+    /// namespace of its own if nothing is hidden either.
     pub restart: Option<NonZeroU32>,
 }
 

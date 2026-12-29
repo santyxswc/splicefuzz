@@ -13,7 +13,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use splicefuzz::Denial;
 
 /// @brief The program under test: the one that cargo built with these tests, or
 /// the one in the variable `SPLICEFUZZ_TEST_BINARY`, such as the static binary
@@ -48,7 +49,12 @@ pub fn repro() -> Command {
 ///
 /// @return The path, in the directory of the tests. Nothing is there.
 pub fn vacant(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // Where only Landlock hides the output, each start of a target looks at all that is
+    // next to it. So the directories of all the tests are not in a single one.
+    let group = name.split('-').next().unwrap_or_default();
+    let group = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("of-{group}"));
+    std::fs::create_dir_all(&group).unwrap();
+    let path = group.join(name);
     // Something can be left from an earlier run.
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&path);
@@ -167,13 +173,22 @@ pub fn parse(text: &str) -> Value {
 /// @return Whether every layer is in place.
 pub fn take_sandbox(report: &mut Value) -> bool {
     let sandbox = report["sandbox"].take();
-    assert_eq!(sandbox.as_object().unwrap().len(), 5, "{sandbox}");
+    assert_eq!(sandbox.as_object().unwrap().len(), 8, "{sandbox}");
     assert_eq!(sandbox["mode"], "auto");
     let layers = sandbox["layers"].as_array().unwrap();
     let names: Vec<&Value> = layers.iter().map(|layer| &layer["name"]).collect();
     assert_eq!(
         names,
-        ["user", "pid", "network", "mount", "proc", "process_limit"]
+        [
+            "user",
+            "pid",
+            "network",
+            "mount",
+            "proc",
+            "process_limit",
+            "ipc",
+            "landlock"
+        ]
     );
     for layer in layers {
         let there = layer["state"] == "in_place";
@@ -182,7 +197,24 @@ pub fn take_sandbox(report: &mut Value) -> bool {
     }
     let mounts = layers[3]["state"] == "in_place";
     assert_eq!(sandbox["tmp_size"].as_u64(), mounts.then_some(64 << 20));
-    assert_eq!(sandbox["hidden"].as_array().unwrap().is_empty(), !mounts);
+    // What is said about Landlock is what this kernel can deny, and nothing more.
+    let landlock = layers[7]["state"] == "in_place";
+    let kernel = landlock.then(splicefuzz_e2e::landlock).flatten();
+    let expected = kernel.map(|landlock| {
+        let denied: Vec<_> = landlock.denials().map(Denial::name).collect();
+        let open: Vec<_> = landlock.lacks().map(Denial::name).collect();
+        json!({"abi": landlock.version(), "denied": denied, "not_denied": open})
+    });
+    assert_eq!(sandbox["landlock"], json!(expected));
+    let hidden_by = match (mounts, landlock) {
+        (true, _) => json!("mounts"),
+        (false, true) => json!("landlock"),
+        (false, false) => json!(null),
+    };
+    assert_eq!(sandbox["hidden_by"], hidden_by);
+    let hidden = sandbox["hidden"].as_array().unwrap();
+    assert_eq!(hidden.is_empty(), hidden_by.is_null());
+    assert_eq!(sandbox["writable"], json!([]));
     let limit = layers[5]["state"] == "in_place";
     assert_eq!(sandbox["process_limit"].as_u64(), limit.then_some(256));
     let all = layers.iter().all(|layer| layer["state"] == "in_place");
@@ -190,6 +222,9 @@ pub fn take_sandbox(report: &mut Value) -> bool {
         Ok("available") => assert!(all, "{sandbox}"),
         Ok("denied") => assert!(!all, "{sandbox}"),
         _ => {}
+    }
+    if std::env::var("SPLICEFUZZ_TEST_LANDLOCK").as_deref() == Ok("available") {
+        assert!(landlock, "{sandbox}");
     }
     all
 }

@@ -21,6 +21,7 @@ mod facade;
 mod failures;
 mod hostile_map;
 mod input;
+mod landlock;
 mod limits;
 mod namespaces;
 mod support;

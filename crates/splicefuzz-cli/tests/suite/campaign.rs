@@ -21,8 +21,9 @@ use serde_json::Value;
 use crate::support::{splicefuzz, vacant};
 
 /// @brief How long a campaign may take before the test fails. They need a few
-/// seconds; the rest is for a machine that is busy.
-const DEADLINE: Duration = Duration::from_secs(180);
+/// seconds; the rest is for a machine that is busy, and for a launcher that writes
+/// its coverage at every start of a target.
+const DEADLINE: Duration = Duration::from_secs(600);
 
 /// @brief Seeds that keep the planted programs from ending with a signal.
 pub const SEEDS: [(&str, &[u8]); 3] = [("a", b"name\n"), ("b", b"other\nline\n"), ("c", b"x")];

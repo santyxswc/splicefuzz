@@ -14,6 +14,8 @@ pub mod store;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use splicefuzz_exec::Landlock;
+
 /// @brief The symbolizer that belongs to the compiler of the programs.
 pub const SYMBOLIZER: &str = env!("SPLICEFUZZ_SYMBOLIZER");
 
@@ -39,6 +41,28 @@ pub fn namespaces_are_promised() -> bool {
         eprintln!("skipped: SPLICEFUZZ_TEST_NAMESPACES is not `available`");
     }
     there
+}
+
+/// @brief Finds the Landlock of this kernel, for the tests that need it.
+///
+/// @return `None` if there is none. The reason is printed, and the test is skipped.
+///
+/// # Panics
+///
+/// There is none, and somebody promises one with `SPLICEFUZZ_TEST_LANDLOCK=available`.
+#[must_use]
+pub fn landlock() -> Option<Landlock> {
+    let found = Landlock::of_this_kernel();
+    let promise = std::env::var("SPLICEFUZZ_TEST_LANDLOCK");
+    if found.is_none() {
+        assert_ne!(
+            promise.as_deref(),
+            Ok("available"),
+            "Landlock was promised and is not there"
+        );
+        eprintln!("skipped: this kernel has no Landlock that can be used");
+    }
+    found
 }
 
 /// @brief How many planted bugs the manifest has.

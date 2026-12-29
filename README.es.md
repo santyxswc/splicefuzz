@@ -29,7 +29,7 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 
 Lo que todavía no hace: `fuzz` no agrupa ni minimiza los fallos por sí mismo; eso lo hacen después `triage` y `tmin`. Y solo pasa una comparación si el programa compara los bytes de la entrada tal como están. Lo siguen deteniendo un valor que se transforma antes, como un número en decimal, y un cambio que exige otra suma de comprobación ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy), en inglés).
 
-**El target se ejecuta en un [sandbox](docs/cli.md#sandbox) (en inglés) donde el sistema lo permite.** No tiene red, no ve ningún otro proceso, no encuentra tu directorio personal, y nada de lo que arranca le sobrevive. **Todavía puede escribir donde puedas escribir tú y no esté oculto.** Donde los namespaces están denegados, como en la mayoría de los contenedores, puede hacer todo lo que puedas hacer tú. La salida dice qué hubo, y `--sandbox require` se niega a ejecutarlo si falta algo. Ejecuta lo que no sea de confianza en una máquina desechable. También tiene límites para la memoria que usa, para sus procesos y para el tamaño de cada archivo que escribe, y [dejan huecos](docs/cli.md#limits) (en inglés). Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
+**El target se ejecuta en un [sandbox](docs/cli.md#sandbox) (en inglés) donde el sistema lo permite.** No tiene red, no ve ningún otro proceso, no encuentra tu directorio personal, y nada de lo que arranca le sobrevive. Solo escribe en sus propios directorios temporales y en lo que indique `--sandbox-write`. Donde los namespaces están denegados, como en la mayoría de los contenedores, Landlock le sigue negando esas escrituras y tu directorio personal, y [menos de lo demás](docs/threat-model.md#what-the-sandbox-leaves-open) (en inglés). La salida dice qué hubo, y `--sandbox require` se niega a ejecutarlo si falta algo. Ejecuta lo que no sea de confianza en una máquina desechable. También tiene límites para la memoria que usa, para sus procesos y para el tamaño de cada archivo que escribe, y [dejan huecos](docs/cli.md#limits) (en inglés). Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, y el [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
 
 ### Requisitos
 
@@ -51,7 +51,7 @@ Aquí solo hace falta Docker, porque el contenedor de desarrollo trae lo demás.
 ```
 
 ```text
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 started    --seed 9, 1 seed in the queue, 9 positions in the map, forkserver executor
 progress   1000 executions in 0.2 s (3663 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
 ...
@@ -67,7 +67,7 @@ queue      explore, in cycle 14, 4 favored
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 1 input run again in a new process
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; a new one after 50000 inputs
 repeat     --seed 9 --budget 10000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -115,7 +115,7 @@ elapsed    0.6 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     no AddressSanitizer or UndefinedBehaviorSanitizer report
 standard error: empty
 ```
@@ -130,7 +130,7 @@ standard error: empty
 verdict    crashed with SIGSEGV (signal 11)
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 reached    3 of 8 edges
 position  count  place
        1      1  /work/target/magic-bytes+0x1250 main /work/targets/roadblocks/magic-bytes.c:44
@@ -151,7 +151,7 @@ ran        10000 executions in 6.4 s (1539 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 repeat     --seed 9 --budget 10000x --deterministic --executor forkexec
 seeds      1 used, 0 skipped
 target     /work/target/magic-bytes
@@ -192,7 +192,7 @@ dictionary 8 words
 compared   nothing: the target was built without --cmp
 executor   forkserver, with a deadline of 1000 ms, and 25 inputs run again in a new process
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; a new one after 50000 inputs
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore -x targets/roadblocks/whole-word.dict --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/whole-word
@@ -219,7 +219,7 @@ queue      explore, in cycle 38, 1 favored
 compared   1 entry: 2 inputs from comparisons, 2 words learned
 executor   forkserver, with a deadline of 1000 ms, and 139 inputs run again in a new process
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; a new one after 50000 inputs
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --cmp --auto-dictionary --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -247,7 +247,7 @@ queue      explore, in cycle 39, 1 favored
 compared   nothing: neither --cmp nor --auto-dictionary was given
 executor   forkserver, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB of address space
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; a new one after 50000 inputs
 repeat     --seed 1 --budget 5000x --deterministic --schedule explore --executor forkserver
 seeds      1 used, 0 skipped
 target     /work/target/magic-64
@@ -276,7 +276,7 @@ queue      explore, in cycle 4, 4 favored
 compared   nothing: the target was built without --cmp
 executor   persistent, with a deadline of 1000 ms, and 1696 inputs run again in a new process
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; a new one after 50000 inputs
 repeat     --seed 1 --budget 20000x --deterministic --schedule explore --executor persistent --iterations 1000
 seeds      1 used, 0 skipped
 target     /work/target/echo-records
@@ -295,7 +295,7 @@ elapsed    26.6 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     AddressSanitizer: heap-buffer-overflow
 access     read of 101 bytes at 0x7c1df69e005b
 stack
@@ -319,7 +319,7 @@ names      from /usr/lib/llvm-23/bin/llvm-symbolizer
 campaign   target/persistent
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 report     target/triage
 ```
 
@@ -339,7 +339,7 @@ ran        3 executions of the input and 16 smaller or simpler ones: 6 did the s
 stopped    at a fixed point
 input      target/persistent/crashes/id:000001,sig:06
 target     /work/target/echo-records
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 output     target/small
 ```
 
@@ -355,7 +355,7 @@ reached    8 positions with 35 buckets, the same as the whole corpus
 findings   0 files: 0 crashed and 0 timed out
 ran        54 executions
 target     /work/target/echo-records
-sandbox    none: cannot create the namespaces: Operation not permitted (os error 1)
+sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock
 output     target/reduced
 ```
 

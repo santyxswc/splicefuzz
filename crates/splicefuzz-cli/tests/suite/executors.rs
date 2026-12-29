@@ -210,8 +210,11 @@ fn every_executor_gives_the_same_campaign() {
     ] {
         let campaign = |executor: &str, round: u32| {
             let place = Place::new(&format!("same-{program}-{executor}-{round}"), &SEEDS);
+            // Each start in a sandbox takes longer, and these are thousands. What one
+            // changes is in `namespaces.rs` and `landlock.rs`.
             let mut command = place.guided(&format!(
-                "--deterministic --quiet --seed 9 --executor {executor} --format json {options}"
+                "--deterministic --quiet --seed 9 --executor {executor} --format json {options} \
+                 --sandbox off"
             ));
             if program == "planted-coverage" {
                 on(&mut command, program);
@@ -479,9 +482,13 @@ fn a_forkserver_that_somebody_kills_changes_nothing() {
         let mark = format!("-killed-{executor}");
         let campaign = |name: &str, kills: usize| {
             let place = Place::new(&format!("killed-{executor}-{name}"), &SEEDS);
+            // Every finding of these campaigns starts the target again, twice, and a
+            // start in the sandbox costs much more where the launcher counts its
+            // coverage. What a sandbox changes in a campaign is in `landlock.rs` and
+            // `namespaces.rs`, and a launcher that is killed too.
             let mut command = place.guided(&format!(
                 "--deterministic --quiet --seed 2 --budget 20000x --max-len 48 --format json \
-                 --executor {executor}"
+                 --executor {executor} --sandbox off"
             ));
             command.arg("--");
             command

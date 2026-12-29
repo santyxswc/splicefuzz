@@ -109,8 +109,8 @@ There will be one hostile target for each threat in the [threat model](../threat
 * Every message has the number of the child and of the input, every wait has a deadline, and the fuzzer sends no signal to a number that came from the target.
 * The verdict of a session comes from a process of the target. So a finding of a session is a claim until it is repeated in a new process, and `fuzz` does that before it saves one ([the executors](../architecture.md#the-executors-of-a-campaign)). A crash that the target hides is not found out. The [threat model](../threat-model.md#what-a-session-opens) lists this and the other things that a session opens.
 
-**Note after 0.7.0 (2026-12-28).** The launcher and the namespaces exist ([ADR 0015](0015-launcher-of-the-target.md)). Landlock, the auxiliary process and the confinement of the engine do not.
+**Note after 0.7.0 (2026-12-28).** The launcher and the namespaces exist ([ADR 0015](0015-launcher-of-the-target.md)). So does Landlock for the target ([ADR 0016](0016-landlock-for-the-target.md)). The auxiliary process and the confinement of the engine do not.
 
 * The engine starts the launcher itself. A launcher is two processes, and the second one is process 1 of the namespace. It dies with the engine, through the first one.
 * `--sandbox off` is told in the line `sandbox` of the output, and is no warning.
-* The home of the user and `/run` are hidden. A target can still write wherever the user can and nothing is hidden.
+* The home of the user and `/run` are hidden. Landlock denies writing. It does not have a list of what can be read: every file that is not hidden can be.

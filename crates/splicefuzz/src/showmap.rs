@@ -169,8 +169,8 @@ impl ShowmapReport {
 /// cannot be read. With [`ExecError::Table`] it did not say where its edges are.
 ///
 /// @warning Without the sandbox of the options, or where the system allows none, the
-/// target can do whatever this process can. In it, it can still write in every file that
-/// this process can write and that is not hidden. The
+/// target can do whatever this process can. In it, it can still read every file that
+/// this process can read and that is not hidden. The
 /// symbolizer reads the debug information of the target, in the same sandbox.
 pub fn showmap(options: ShowmapOptions) -> Result<ShowmapReport, Error> {
     let Prepared {

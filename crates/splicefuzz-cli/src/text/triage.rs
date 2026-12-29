@@ -195,6 +195,7 @@ pub fn tmin(report: &TminReport, style: Style) -> String {
         format!("stopped    {end}"),
         format!("input      {}", path(&report.input)),
         format!("target     {}", path(&report.target)),
+        sandbox(&report.sandbox),
         format!("output     {}", path(&report.output)),
         String::new(),
     ];

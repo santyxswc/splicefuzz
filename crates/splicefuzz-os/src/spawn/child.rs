@@ -25,6 +25,7 @@ use rustix::io::FdFlags;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 
 use super::{CoreDumps, Launch, Limits};
+use crate::sandbox::landlock::Rules;
 
 /// @brief The only core size limit that stops a dump to a program.
 const NO_CORE_DUMP: Rlimit = Rlimit {
@@ -91,6 +92,8 @@ impl fmt::Display for Protection {
 pub(super) enum Failure {
     /// @brief A protection could not be applied.
     Protect(Protection, io::Error),
+    /// @brief The rules of Landlock could not be applied.
+    Restrict(io::Error),
     /// @brief The program could not be executed.
     Execute(io::Error),
 }
@@ -106,6 +109,7 @@ impl Failure {
     fn encode(&self) -> io::Error {
         let (step, error) = match self {
             Self::Protect(protection, error) => (*protection as i32 + 1, error),
+            Self::Restrict(error) => (0x7e, error),
             Self::Execute(error) => (0x7f, error),
         };
         let errno = error.raw_os_error().unwrap_or(libc::EIO);
@@ -122,6 +126,7 @@ impl Failure {
         let source = io::Error::from_raw_os_error(code & ((1 << STEP_SHIFT) - 1));
         match code >> STEP_SHIFT {
             0 => None,
+            0x7e => Some(Self::Restrict(source)),
             0x7f => Some(Self::Execute(source)),
             step => {
                 let index = usize::try_from(step - 1).ok()?;
@@ -179,6 +184,8 @@ pub(super) struct Child {
     /// @brief The limits that were asked for: the largest file and the most
     /// memory.
     limits: Limits,
+    /// @brief What Landlock denies it, if anything.
+    rules: Option<Rules>,
     /// @brief Path of the program.
     program: CString,
     /// @brief The arguments, the name of the program included.
@@ -218,6 +225,7 @@ impl Child {
             parent,
             core_limit: suppress.then_some(NO_CORE_DUMP),
             limits: launch.limits,
+            rules: None,
             program,
             arguments: Strings::new(arguments),
             environment: Strings::new(environment),
@@ -234,6 +242,16 @@ impl Child {
     pub(super) fn through(mut self, path: &std::path::Path) -> Result<Self, NulError> {
         self.program = CString::new(path.as_os_str().as_bytes())?;
         Ok(self)
+    }
+
+    /// @brief Restricts the program with Landlock.
+    ///
+    /// @param rules The rules. `None` is no restriction.
+    ///
+    /// @return The same child.
+    pub(super) fn under(mut self, rules: Option<Rules>) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// @brief Protects the new process and executes the program.
@@ -303,6 +321,11 @@ impl Child {
             rustix::io::fcntl_setfd(descriptor, FdFlags::empty())
                 .map_err(|error| failed(Protection::Descriptors)(error.into()))?;
         }
+        // The last one. The kernel demands that no privilege can be gained, and the
+        // descriptor of the rules is among the ones that are closed.
+        if let Some(rules) = &self.rules {
+            rules.apply().map_err(Failure::Restrict)?;
+        }
         Ok(())
     }
 
@@ -364,6 +387,11 @@ mod tests {
             assert_eq!(received, protection);
             assert_eq!(error.raw_os_error(), Some(libc::EPERM));
         }
+        let sent = Failure::Restrict(io::Error::from_raw_os_error(libc::E2BIG));
+        assert!(matches!(
+            Failure::decode(&sent.encode()),
+            Some(Failure::Restrict(error)) if error.raw_os_error() == Some(libc::E2BIG)
+        ));
         let sent = Failure::Execute(io::Error::from_raw_os_error(libc::ENOENT));
         assert!(matches!(
             Failure::decode(&sent.encode()),

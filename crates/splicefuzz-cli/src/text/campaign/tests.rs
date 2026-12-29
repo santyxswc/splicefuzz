@@ -166,6 +166,7 @@ fn a_sandbox_that_is_replaced_says_when_and_can_be_asked_for_again() {
     ];
     report.sandbox.options.hide = vec!["/a b".into()];
     report.sandbox.options.show = vec!["/c".into()];
+    report.sandbox.options.write = vec!["/d".into()];
     report.sandbox.options.processes = None;
     report.sandbox.options.temporary_size = 1 << 20;
     report.sandbox_restart = NonZeroU32::new(9);
@@ -173,8 +174,8 @@ fn a_sandbox_that_is_replaced_says_when_and_can_be_asked_for_again() {
     let line = "\nsandbox    user, pid; no network: b; no mount, proc: a; no process outlives it; \
                 a new one after 9 inputs\n";
     assert!(text.contains(line), "{text}");
-    let options = " --sandbox-hide '/a b' --sandbox-show /c --sandbox-tmp-size 1MiB \
-                   --process-limit none --sandbox-restart 9 --executor ";
+    let options = " --sandbox-hide '/a b' --sandbox-show /c --sandbox-write /d \
+                   --sandbox-tmp-size 1MiB --process-limit none --sandbox-restart 9 --executor ";
     assert!(text.contains(options), "{text}");
     // Each input has a sandbox of its own, or there is none to replace.
     report.executor = ExecutorKind::ForkExec;

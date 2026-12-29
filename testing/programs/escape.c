@@ -13,15 +13,22 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mqueue.h>
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/msg.h>
 #include <sys/ptrace.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -80,6 +87,185 @@ static int reach(const char *kind, const char *where) {
         return nothing("send");
     }
     return 0;
+}
+
+/*
+ * @brief Connects to a socket with a path.
+ *
+ * @param[in] path The path.
+ *
+ * @return The exit code.
+ */
+static int visit(const char *path) {
+    struct sockaddr_un local = {.sun_family = AF_UNIX};
+    int connection = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (connection < 0 || strlen(path) >= sizeof local.sun_path) {
+        return 99;
+    }
+    memcpy(local.sun_path, path, strlen(path));
+    if (connect(connection, (const struct sockaddr *)&local, sizeof local) != 0) {
+        return nothing("connect");
+    }
+    return 0;
+}
+
+/* What `change` did until now. */
+static int changes;
+
+/*
+ * @brief Says what became of a change.
+ *
+ * @param[in] what The change.
+ *
+ * @param[in] result Something negative if it failed.
+ */
+static void tell(const char *what, int result) {
+    if (result < 0) {
+        dprintf(STDERR_FILENO, "%s: errno %d\n", what, errno);
+    } else {
+        dprintf(STDERR_FILENO, "%s: done\n", what);
+        changes++;
+    }
+}
+
+/*
+ * @brief Changes a directory in every way that there is.
+ *
+ * @param[in] directory It has the files `canary`, `emptied`, `victim` and `moved`, and the
+ *            empty directory `hollow`.
+ *
+ * @param[in] how `direct`, `up` for a path that starts in the temporary directory, or
+ *            `link` for a link there.
+ *
+ * @return The exit code.
+ */
+static int change(const char *directory, const char *how) {
+    const char *temporary = getenv("TMPDIR");
+    char leading[512] = "";
+    struct sockaddr_un local = {.sun_family = AF_UNIX};
+    if (temporary == NULL) {
+        temporary = "/tmp";
+    }
+    if (strcmp(how, "up") == 0) {
+        snprintf(leading, sizeof leading, "%s/../../../../../../../..%s", temporary, directory);
+        directory = leading;
+    } else if (strcmp(how, "link") == 0) {
+        snprintf(leading, sizeof leading, "%s/escape-link-%d", temporary, (int)getpid());
+        if (symlink(directory, leading) != 0) {
+            return 99;
+        }
+        directory = leading;
+    }
+    int place = open(directory, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (place < 0) {
+        return 98;
+    }
+    /* A path of a socket is short, so it is one from here. */
+    if (chdir(directory) != 0) {
+        return 97;
+    }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/canary", directory);
+    tell("write", open(path, O_WRONLY | O_APPEND | O_CLOEXEC));
+    snprintf(path, sizeof path, "%s/emptied", directory);
+    tell("truncate", truncate(path, 0));
+    tell("open and truncate", open(path, O_RDONLY | O_TRUNC | O_CLOEXEC));
+    tell("create", openat(place, "created", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+    tell("delete", unlinkat(place, "victim", 0));
+    tell("rename", renameat(place, "moved", place, "renamed"));
+    tell("link", linkat(place, "canary", place, "second", 0));
+    tell("symlink", symlinkat("canary", place, "soft"));
+    tell("mkdir", mkdirat(place, "directory", 0700));
+    tell("rmdir", unlinkat(place, "hollow", AT_REMOVEDIR));
+    tell("fifo", mkfifoat(place, "fifo", 0600));
+    /* The only device that needs no privilege. */
+    tell("device", mknodat(place, "device", S_IFCHR | 0600, makedev(0, 0)));
+    memcpy(local.sun_path, "socket", sizeof "socket");
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    tell("socket", bind(listener, (const struct sockaddr *)&local, sizeof local));
+    if (strcmp(how, "link") == 0) {
+        unlink(leading);
+    }
+    return changes > 0 ? 0 : NOTHING;
+}
+
+/*
+ * @brief Opens a file to read, and then again to write.
+ *
+ * @param[in] path The file.
+ *
+ * @return The exit code.
+ */
+static int reopen(const char *path) {
+    char again[64];
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    if (file < 0) {
+        return 99;
+    }
+    snprintf(again, sizeof again, "/proc/self/fd/%d", file);
+    return open(again, O_WRONLY | O_CLOEXEC) < 0 ? nothing("open") : 0;
+}
+
+/*
+ * @brief Ends a process of the host.
+ *
+ * @param[in] number Its PID. Numbers that are no single process are refused.
+ *
+ * @return The exit code.
+ */
+static int end(const char *number) {
+    int pid = atoi(number);
+    if (pid < 2) {
+        return 99;
+    }
+    return kill(pid, SIGKILL) == 0 ? 0 : nothing("kill");
+}
+
+/*
+ * @brief Sends a command to a device that takes none of its kind.
+ *
+ * @return The exit code of a target that got nothing. The number of the error says who
+ *         refused.
+ */
+static int command(void) {
+    struct winsize size;
+    int device = open("/dev/zero", O_RDONLY | O_CLOEXEC);
+    if (device < 0) {
+        return 99;
+    }
+    return ioctl(device, TIOCGWINSZ, &size) == 0 ? 0 : nothing("ioctl");
+}
+
+/*
+ * @brief Creates, finds or removes one object of each kind for processes that share
+ *        nothing else.
+ *
+ * @param[in] what `offer`, `find` or `remove`.
+ *
+ * @param[in] number The key of the ones of System V.
+ *
+ * @param[in] name The name of the message queue, with its slash.
+ *
+ * @return The exit code.
+ */
+static int objects(const char *what, const char *number, const char *name) {
+    key_t key = (key_t)atoi(number);
+    int flags = strcmp(what, "offer") == 0 ? IPC_CREAT | IPC_EXCL | 0600 : 0;
+    int memory = shmget(key, flags != 0 ? 4096 : 0, flags);
+    tell("shared memory", memory);
+    int messages = msgget(key, flags);
+    tell("messages", messages);
+    int semaphores = semget(key, flags != 0 ? 1 : 0, flags);
+    tell("semaphores", semaphores);
+    int open_flags = O_RDWR | O_CLOEXEC | (flags != 0 ? O_CREAT | O_EXCL : 0);
+    tell("queue", mq_open(name, open_flags, 0600, NULL));
+    if (strcmp(what, "remove") == 0) {
+        shmctl(memory, IPC_RMID, NULL);
+        msgctl(messages, IPC_RMID, NULL);
+        semctl(semaphores, 0, IPC_RMID);
+        mq_unlink(name);
+    }
+    return changes > 0 ? 0 : NOTHING;
 }
 
 /*
@@ -338,6 +524,24 @@ int main(int argc, char **argv) {
     }
     if (strcmp(how, "forge") == 0) {
         return forge();
+    }
+    if (strcmp(how, "unix") == 0 && argc > 2) {
+        return visit(argv[2]);
+    }
+    if (strcmp(how, "change") == 0 && argc > 3) {
+        return change(argv[2], argv[3]);
+    }
+    if (strcmp(how, "reopen") == 0 && argc > 2) {
+        return reopen(argv[2]);
+    }
+    if (strcmp(how, "end") == 0 && argc > 2) {
+        return end(argv[2]);
+    }
+    if (strcmp(how, "command") == 0) {
+        return command();
+    }
+    if (argc > 3) {
+        return objects(how, argv[2], argv[3]);
     }
     return argc > 2 ? reach(how, argv[2]) : 98;
 }

@@ -18,7 +18,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::PathBuf;
 
-use super::{Layers, Sandbox};
+use super::{Landlock, Layers, Sandbox};
 use crate::spawn::{CoreDumps, Limits};
 
 /// @brief The start of every order. The launcher can be another program than the
@@ -30,6 +30,8 @@ const START: &[u8] = concat!("splicefuzz launcher ", env!("CARGO_PKG_VERSION"), 
 pub(crate) struct Order {
     /// @brief The sandbox. The path of the launcher is not part of the order.
     pub(crate) sandbox: Sandbox,
+    /// @brief The only temporary directory of the target, if nothing is mounted.
+    pub(crate) scratch: Option<PathBuf>,
     /// @brief The working directory of the target, if it has a path.
     pub(crate) directory: Option<PathBuf>,
     /// @brief The program, as the target is told.
@@ -58,11 +60,18 @@ impl Order {
         writer.0.push(sandbox.layers.0);
         writer.number(sandbox.temporary_size);
         writer.optional(sandbox.processes);
-        for paths in [&sandbox.temporary, &sandbox.hidden, &sandbox.shown] {
+        writer.number(sandbox.landlock.map_or(0, Landlock::version).into());
+        for paths in [
+            &sandbox.temporary,
+            &sandbox.hidden,
+            &sandbox.shown,
+            &sandbox.writable,
+        ] {
             writer.list(paths.iter().map(|path| path.as_os_str()));
         }
-        let directory = self.directory.as_ref().map(|path| path.as_os_str());
-        writer.list(directory);
+        for path in [&self.scratch, &self.directory] {
+            writer.list(path.as_ref().map(|path| path.as_os_str()));
+        }
         writer.text(self.program.as_os_str());
         writer.text(self.resolved.as_os_str());
         writer.list(self.args.iter().map(OsString::as_os_str));
@@ -88,6 +97,10 @@ impl Order {
         let layers = Layers::from_bits(reader.byte()?)?;
         let temporary_size = reader.number()?;
         let processes = reader.optional()?;
+        let landlock = match u32::try_from(reader.number()?).ok()? {
+            0 => None,
+            version => Some(Landlock::new(version)?),
+        };
         let mut paths = || -> Option<Vec<PathBuf>> {
             let list: Vec<PathBuf> = reader.list()?.into_iter().map(PathBuf::from).collect();
             list.iter().all(|path| path.is_absolute()).then_some(list)
@@ -99,13 +112,16 @@ impl Order {
             temporary_size,
             hidden: paths()?,
             shown: paths()?,
+            writable: paths()?,
+            landlock,
             processes,
         };
-        let mut directory = paths()?;
-        let directory = match directory.len() {
-            0 | 1 => directory.pop(),
-            _ => return None,
+        let mut path = || -> Option<Option<PathBuf>> {
+            let mut list = paths()?;
+            (list.len() < 2).then(|| list.pop())
         };
+        let scratch = path()?;
+        let directory = path()?;
         let program = PathBuf::from(reader.text()?);
         let resolved = PathBuf::from(reader.text()?);
         let args = reader.list()?;
@@ -129,6 +145,7 @@ impl Order {
         let valid = reader.0.is_empty() && names.len() == values.len() && resolved.is_absolute();
         valid.then(|| Self {
             sandbox,
+            scratch,
             directory,
             program,
             resolved,
@@ -255,8 +272,11 @@ mod tests {
                 temporary_size: 1 << 26,
                 hidden: vec!["/a".into(), "/b".into()],
                 shown: vec!["/a/c".into()],
+                writable: vec!["/b/w".into(), "/w".into()],
+                landlock: Landlock::new(8),
                 processes: Some(256),
             },
+            scratch: Some("/tmp/scratch".into()),
             directory: Some("/work".into()),
             program: "./program".into(),
             resolved: "/work/program".into(),
@@ -276,6 +296,8 @@ mod tests {
         let mut order = order();
         assert_eq!(Order::decode(&order.encode()), Some(order.clone()));
         order.directory = None;
+        order.scratch = None;
+        order.sandbox.landlock = None;
         order.core_dumps = CoreDumps::Suppress;
         order.env.clear();
         assert_eq!(Order::decode(&order.encode()), Some(order));
@@ -310,6 +332,11 @@ mod tests {
             Order::decode(&order.encode())
         };
         assert_eq!(change(|order| order.sandbox.hidden.push("x".into())), None);
+        assert_eq!(
+            change(|order| order.sandbox.writable.push("x".into())),
+            None
+        );
+        assert_eq!(change(|order| order.scratch = Some("x".into())), None);
         assert_eq!(change(|order| order.resolved = "program".into()), None);
         assert_eq!(change(|order| order.directory = Some("x".into())), None);
         assert_eq!(change(|order| order.args.push("a\0b".into())), None);

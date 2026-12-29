@@ -144,7 +144,8 @@ impl FuzzReport {
     /// got one for each input.
     #[must_use]
     pub fn replaced_after(&self) -> Option<NonZeroU32> {
-        let stays = self.executor != ExecutorKind::ForkExec && self.sandbox.has(Layer::Pid);
+        let own = self.sandbox.has(Layer::Pid) || self.sandbox.hiding.is_some();
+        let stays = self.executor != ExecutorKind::ForkExec && own;
         self.sandbox_restart.filter(|_| stays)
     }
 

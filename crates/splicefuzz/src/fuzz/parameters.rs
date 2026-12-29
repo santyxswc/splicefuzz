@@ -20,7 +20,7 @@ use splicefuzz_core::Escaped;
 use splicefuzz_core::dictionary::Dictionary;
 use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_engine::{Budget, CampaignConfig, Deadline};
-use splicefuzz_exec::{CoverageMode, ResourceLimits};
+use splicefuzz_exec::{CoverageMode, Layer, ResourceLimits};
 use splicefuzz_monitor::json::{self, Mutating, Scheduling, microseconds};
 use splicefuzz_mutators::HavocConfig;
 
@@ -155,19 +155,27 @@ fn confinement(options: &FuzzOptions, sandbox: &SandboxReport) -> Vec<(&'static 
         return vec![("sandbox", "none".to_owned())];
     }
     let number = |most: Option<u64>| most.map_or_else(|| "none".to_owned(), |n| n.to_string());
+    let (size, processes) = (
+        Some(options.sandbox.temporary_size),
+        options.sandbox.processes,
+    );
     let restart = options.sandbox_restart.map(|inputs| inputs.get().into());
     let mut lines = vec![
         ("sandbox", layers.join(",")),
         (
             "sandbox-tmp-size",
-            options.sandbox.temporary_size.to_string(),
+            number(size.filter(|_| sandbox.has(Layer::Mount))),
         ),
-        ("process-limit", number(options.sandbox.processes)),
+        (
+            "process-limit",
+            number(processes.filter(|_| sandbox.has(Layer::Processes))),
+        ),
         ("sandbox-restart", number(restart)),
     ];
     let paths = [
         ("sandbox-hide", &options.sandbox.hide),
         ("sandbox-show", &options.sandbox.show),
+        ("sandbox-write", &options.sandbox.write),
     ];
     for (name, paths) in paths {
         let escaped = paths.iter().map(|path| (name, escaped_path(path)));

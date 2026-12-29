@@ -27,7 +27,7 @@ use rustix::io::Errno;
 use rustix::mount::{MountFlags, MountPropagationFlags};
 
 use super::order::Order;
-use super::{Confinement, Trouble, about, failed};
+use super::{Confinement, Sandbox, Trouble, about, failed};
 
 /// @brief Options of the file system that hides a directory. Nothing is written to
 /// it, except the places where something is shown.
@@ -62,13 +62,15 @@ pub(super) const fn files(size: u64) -> u64 {
 
 /// @brief What happens to a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Change {
+pub(super) enum Change {
     /// @brief It is a part of the temporary file system.
     Temporary,
     /// @brief It is empty.
     Hidden,
     /// @brief It is what it was, read-only.
     Shown,
+    /// @brief It is what it was, and can be written.
+    Writable,
     /// @brief It is the program, which is put back if it would be missing.
     Program,
 }
@@ -77,13 +79,13 @@ impl Change {
     /// @brief Tells whether what was below the path is gone.
     ///
     /// @return Whether it is.
-    const fn covers(self) -> bool {
+    pub(super) const fn covers(self) -> bool {
         matches!(self, Self::Temporary | Self::Hidden)
     }
 }
 
 /// @brief A path, what happens to it, and its number in a failure.
-type Entry<'order> = (&'order Path, Change, u16);
+pub(super) type Entry<'order> = (&'order Path, Change, u16);
 
 /// @brief Finds the closest change at a path or above it.
 ///
@@ -105,40 +107,24 @@ fn closest<'order>(path: &Path, entries: &[Entry<'order>]) -> Option<(&'order Pa
 ///
 /// @param path The path.
 ///
-/// @param temporary The temporary directories.
-///
-/// @param hidden What is hidden.
-///
-/// @param shown What is shown.
+/// @param sandbox What changes.
 ///
 /// @return Whether it is.
-pub(super) fn is_covered(
-    path: &Path,
-    temporary: &[PathBuf],
-    hidden: &[PathBuf],
-    shown: &[PathBuf],
-) -> bool {
-    closest(path, &entries(temporary, hidden, shown)).is_some_and(|(_, change)| change.covers())
+pub(super) fn is_covered(path: &Path, sandbox: &Sandbox) -> bool {
+    closest(path, &entries(sandbox)).is_some_and(|(_, change)| change.covers())
 }
 
 /// @brief Lists the changes.
 ///
-/// @param temporary The temporary directories.
+/// @param sandbox What changes.
 ///
-/// @param hidden What is hidden.
-///
-/// @param shown What is shown.
-///
-/// @return They have the numbers that [`Sandbox::path`](super::Sandbox) reads.
-fn entries<'order>(
-    temporary: &'order [PathBuf],
-    hidden: &'order [PathBuf],
-    shown: &'order [PathBuf],
-) -> Vec<Entry<'order>> {
+/// @return They have the numbers that [`Sandbox::path`] reads.
+pub(super) fn entries(sandbox: &Sandbox) -> Vec<Entry<'_>> {
     [
-        (temporary, Change::Temporary),
-        (hidden, Change::Hidden),
-        (shown, Change::Shown),
+        (&sandbox.temporary, Change::Temporary),
+        (&sandbox.hidden, Change::Hidden),
+        (&sandbox.shown, Change::Shown),
+        (&sandbox.writable, Change::Writable),
     ]
     .into_iter()
     .flat_map(|(paths, change)| paths.iter().map(move |path| (path.as_path(), change)))
@@ -170,7 +156,7 @@ pub(super) fn separate() -> Result<(), Trouble> {
 pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
     let sandbox = &order.sandbox;
     let program = open(&order.resolved).map_err(failed(Confinement::Program))?;
-    let mut all = entries(&sandbox.temporary, &sandbox.hidden, &sandbox.shown);
+    let mut all = entries(sandbox);
     // It stays where it is if nothing covers it.
     if closest(&order.resolved, &all).is_some_and(|(_, change)| change.covers()) {
         all.push((&order.resolved, Change::Program, 0));
@@ -180,11 +166,20 @@ pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
 
     // Everything that is put back is opened while it can still be found.
     let mut sources = Vec::new();
-    for (path, change, index) in &all {
+    let covered = |place: usize, path: &Path| {
+        let above = all.get(..place).unwrap_or_default();
+        let covered = closest(path, above).filter(|(_, change)| change.covers());
+        covered.map(|(path, _)| path)
+    };
+    for (place, (path, change, index)) in all.iter().enumerate() {
         sources.push(match change {
             Change::Shown => Some(open(path).map_err(about(Confinement::Show, *index))?),
             Change::Program => Some(program.try_clone().map_err(failed(Confinement::Program))?),
-            Change::Temporary | Change::Hidden => None,
+            // One that nothing covers stays as it is, and is not touched.
+            Change::Writable if covered(place, path).is_some() => {
+                Some(open(path).map_err(about(Confinement::Writable, *index))?)
+            }
+            Change::Temporary | Change::Hidden | Change::Writable => None,
         });
     }
     let before = rustix::fs::stat(".").ok();
@@ -193,13 +188,12 @@ pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
     let mut parts = 0_u32;
     let mut base = None;
     for (place, ((path, change, index), source)) in all.iter().zip(&sources).enumerate() {
-        let above = all.get(..place).unwrap_or_default();
-        let covered = closest(path, above).filter(|(_, change)| change.covers());
-        let covered = covered.map(|(path, _)| path);
+        let covered = covered(place, path);
         let step = match change {
             Change::Temporary => Confinement::Temporary,
             Change::Hidden => Confinement::Hide,
             Change::Shown => Confinement::Show,
+            Change::Writable => Confinement::Writable,
             Change::Program => Confinement::Program,
         };
         let done = match (change, source) {
@@ -212,7 +206,11 @@ pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
                 parts = parts.saturating_add(1);
                 temporary(path, covered, &mut base, parts, sandbox.temporary_size)
             }
-            (Change::Shown | Change::Program, Some(source)) => show(path, covered, source),
+            (Change::Shown | Change::Program, Some(source)) => {
+                show(path, covered, source).and_then(|shown| restrict(&shown))
+            }
+            (Change::Writable, Some(source)) => show(path, covered, source).map(drop),
+            (Change::Writable, None) => Ok(()),
             (Change::Shown | Change::Program, None) => Err(io::ErrorKind::NotFound.into()),
         };
         done.map_err(about(step, *index))?;
@@ -222,7 +220,27 @@ pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
         seal(path).map_err(about(Confinement::Hide, index))?;
     }
 
-    enter(order, before.map(|stat| (stat.st_dev, stat.st_ino)))?;
+    let fallback = sandbox.temporary.first().map(PathBuf::as_path);
+    enter(
+        order,
+        fallback,
+        before.map(|stat| (stat.st_dev, stat.st_ino)),
+    )?;
+    find(order, &program)
+}
+
+/// @brief Enters the working directory and finds the program where nothing is mounted.
+///
+/// @param order What was asked for.
+///
+/// @return The path that executes the program.
+///
+/// @retval `Err(_)` One of them is not there any more.
+pub(super) fn stay(order: &Order) -> Result<PathBuf, Trouble> {
+    let program = open(&order.resolved).map_err(failed(Confinement::Program))?;
+    let before = rustix::fs::stat(".").ok();
+    let before = before.map(|stat| (stat.st_dev, stat.st_ino));
+    enter(order, order.scratch.as_deref(), before)?;
     find(order, &program)
 }
 
@@ -233,7 +251,7 @@ pub(super) fn arrange(order: &Order) -> Result<PathBuf, Trouble> {
 /// @return The descriptor.
 ///
 /// @retval `Err(_)` It is not there, or there is a link in it.
-fn open(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn open(path: &Path) -> io::Result<OwnedFd> {
     // With `NOFOLLOW` too, a link at the end would be opened itself, and be no error.
     let flags = OFlags::PATH | OFlags::CLOEXEC;
     let links = ResolveFlags::NO_SYMLINKS;
@@ -411,7 +429,7 @@ fn temporary(
     Ok(rustix::mount::mount_bind(named(&part), named(&place))?)
 }
 
-/// @brief Puts a file or a directory at its place, read-only.
+/// @brief Puts a file or a directory at its place.
 ///
 /// @param path The place.
 ///
@@ -419,11 +437,11 @@ fn temporary(
 ///
 /// @param source The file, opened before anything was changed.
 ///
-/// @return Nothing.
+/// @return The new mount, which can be written if the file could.
 ///
 /// @retval `Err(_)` The kernel refuses. With `EINVAL`, there is another mount in the
 /// directory.
-fn show(path: &Path, covered: Option<&Path>, source: &OwnedFd) -> io::Result<()> {
+fn show(path: &Path, covered: Option<&Path>, source: &OwnedFd) -> io::Result<OwnedFd> {
     let place = match covered {
         Some(above) => create(above, path, is_directory(source)?)?,
         None => open(path)?,
@@ -431,12 +449,12 @@ fn show(path: &Path, covered: Option<&Path>, source: &OwnedFd) -> io::Result<()>
     rustix::mount::mount_bind(named(source), named(&place))?;
     // The path leads to the new mount now, and the descriptor to what is under it.
     let shown = open(path)?;
-    // If it led to another file, somebody would have changed it meanwhile, and that
-    // one would be read-only in place of this one.
+    // If it led to another file, somebody would have changed it meanwhile, and what is
+    // done with this one would be done with that one.
     if !same(&shown, source)? {
         return Err(Errno::STALE.into());
     }
-    restrict(&shown)
+    Ok(shown)
 }
 
 /// @brief Tells whether a directory is in a temporary file system as this module
@@ -515,20 +533,24 @@ fn create(above: &Path, path: &Path, directory: bool) -> io::Result<OwnedFd> {
 ///
 /// @param order What was asked for.
 ///
+/// @param fallback Where the target starts if that is hidden.
+///
 /// @param before The file system and the number of the directory until now.
 ///
-/// @return Nothing. If the directory is hidden, it is the first temporary one, or the
-/// root if there is none.
+/// @return Nothing. Without a directory to fall back to, it is the root.
 ///
 /// @retval `Err(_)` It cannot be entered, or it is another one.
-fn enter(order: &Order, before: Option<(u64, u64)>) -> Result<(), Trouble> {
+fn enter(
+    order: &Order,
+    fallback: Option<&Path>,
+    before: Option<(u64, u64)>,
+) -> Result<(), Trouble> {
     let failed = || failed::<io::Error>(Confinement::WorkingDirectory);
     let sandbox = &order.sandbox;
     let visible = order
         .directory
         .as_deref()
         .filter(|directory| !sandbox.hides(directory));
-    let fallback = sandbox.temporary.first().map(PathBuf::as_path);
     let directory = visible.or(fallback).unwrap_or(Path::new("/"));
     let place = open(directory).map_err(failed())?;
     rustix::process::chdir(named(&place)).map_err(|error| failed()(error.into()))?;
@@ -598,15 +620,19 @@ mod tests {
     #[test]
     fn the_closest_change_decides() {
         let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
-        let temporary = paths(&["/tmp", "/var/tmp"]);
-        let hidden = paths(&["/home/u", "/home/u/open/closed", "/var/tmp"]);
-        let shown = paths(&["/home/u/open", "/tmp/file"]);
+        let layers = crate::sandbox::Layers::default();
+        let mut sandbox = Sandbox::new("/bin/false".into(), layers, 0, None);
+        sandbox.temporary = paths(&["/tmp", "/var/tmp"]);
+        sandbox.hidden = paths(&["/home/u", "/home/u/open/closed", "/var/tmp"]);
+        sandbox.shown = paths(&["/home/u/open", "/tmp/file"]);
+        sandbox.writable = paths(&["/home/u/work"]);
         for (path, covered) in [
             ("/", false),
             ("/home", false),
             ("/home/u", true),
             ("/home/user", false),
             ("/home/u/x", true),
+            ("/home/u/work/x", false),
             ("/home/u/open", false),
             ("/home/u/open/x", false),
             ("/home/u/open/closed/x", true),
@@ -615,14 +641,14 @@ mod tests {
             ("/tmp/file", false),
             ("/var/tmp/x", true),
         ] {
-            let found = is_covered(path.as_ref(), &temporary, &hidden, &shown);
+            let found = is_covered(path.as_ref(), &sandbox);
             assert_eq!(found, covered, "{path}");
         }
-        let numbers: Vec<u16> = entries(&temporary, &hidden, &shown)
-            .iter()
-            .map(|(.., index)| *index)
-            .collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7]);
+        let entries = entries(&sandbox);
+        assert_eq!(entries.len(), 8);
+        for (path, _, index) in entries {
+            assert_eq!(sandbox.path(index), Some(path));
+        }
     }
 
     #[test]

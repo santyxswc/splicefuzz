@@ -245,8 +245,10 @@ fn nothing_is_kept_if_no_file_completes() {
 #[test]
 fn a_file_that_does_not_reach_the_same_each_time_is_named() {
     let corpus = Corpus::new("cmin-unstable", &[(b"same", b"xx"), (b"other", b"u")]);
+    let state = vacant("cmin-unstable-state");
+    fs::create_dir(&state).unwrap();
     let mut variable = OsString::from("STATE=");
-    variable.push(vacant("cmin-unstable-state"));
+    variable.push(state.join("file"));
     for (options, warning) in [
         (
             "",
@@ -257,6 +259,7 @@ fn a_file_that_does_not_reach_the_same_each_time_is_named() {
         let _ = fs::remove_dir_all(&corpus.few);
         let mut command = corpus.cmin(options);
         command.arg("--env").arg(&variable);
+        command.arg("--sandbox-write").arg(&state);
         command.arg("--").arg(splicefuzz_e2e::program("alternates"));
         let output = finish(start(&mut command));
         stdout(&output, 0);

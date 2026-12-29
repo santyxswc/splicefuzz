@@ -22,7 +22,7 @@ use rustix::io::Errno;
 
 use super::launcher::{alone, fork, is_first, isolate, limit_processes, new_proc, wait_for};
 use super::link::{Ending, Link, Message};
-use super::{Confinement, ENTRY, Layer, Layers, Trouble, failed, mounts};
+use super::{Confinement, ENTRY, Layer, Layers, Trouble, failed, landlock, mounts};
 use crate::memfd::CappedCapture;
 use crate::spawn::{CoreDumps, Launch, Limits, Supervisor};
 
@@ -128,7 +128,8 @@ fn attempt(layer: Layer, directory: &Path) -> Result<(), Trouble> {
             .fold(Layers::default(), Layers::with);
         isolate(layers.with(layer))?;
         match layer {
-            Layer::User | Layer::Network => Ok(()),
+            Layer::User | Layer::Network | Layer::Ipc => Ok(()),
+            Layer::Landlock => landlock::try_to_deny(),
             Layer::Pid => apart(first),
             Layer::Mount => {
                 mounts::separate()?;

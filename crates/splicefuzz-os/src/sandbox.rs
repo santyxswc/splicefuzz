@@ -25,20 +25,26 @@
 //! [`probe()`] finds out which layers this machine allows, and [`enter`] is the
 //! launcher, which a program calls before anything else in its `main`.
 //!
-//! What a layer does not do is in `docs/threat-model.md`. The most important: a
-//! target can still write wherever the user can and nothing is hidden.
+//! Landlock is one more layer, which needs no namespace. With it C can write only in
+//! its temporary directories and in what the user names. Where nothing can be mounted
+//! it hides files too, and C gets one temporary directory of its own.
+//!
+//! What a layer does not do is in `docs/threat-model.md`.
 //!
 //! [`Supervisor::within`]: crate::spawn::Supervisor::within
 
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
+pub(crate) mod landlock;
 mod launcher;
 mod link;
 mod mounts;
 mod order;
+pub(crate) mod scratch;
 mod trial;
 
+pub use landlock::{Denial, Landlock};
 pub use launcher::enter;
 pub(crate) use link::{Ending, Link, Message};
 pub(crate) use order::Order;
@@ -95,17 +101,25 @@ pub enum Layer {
     /// @brief A limit on the number of processes that counts only the ones of the
     /// namespace.
     Processes,
+    /// @brief An IPC namespace: the target finds none of the System V objects and of
+    /// the message queues of the host.
+    Ipc,
+    /// @brief [`Landlock`]: the target writes only where it is allowed, and is denied
+    /// what [`Landlock::denials`] lists. It needs no other layer.
+    Landlock,
 }
 
 impl Layer {
     /// @brief Every layer. A layer comes after the ones that it needs.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::User,
         Self::Pid,
         Self::Network,
         Self::Mount,
         Self::Proc,
         Self::Processes,
+        Self::Ipc,
+        Self::Landlock,
     ];
 
     /// @brief Gives the bit of the layer in a set.
@@ -121,8 +135,10 @@ impl Layer {
     #[must_use]
     pub const fn needs(self) -> Layers {
         Layers(match self {
-            Self::User => 0,
-            Self::Pid | Self::Network | Self::Mount | Self::Processes => Self::User.bit(),
+            Self::User | Self::Landlock => 0,
+            Self::Pid | Self::Network | Self::Mount | Self::Processes | Self::Ipc => {
+                Self::User.bit()
+            }
             Self::Proc => Self::User.bit() | Self::Pid.bit() | Self::Mount.bit(),
         })
     }
@@ -182,7 +198,21 @@ impl Layers {
     }
 }
 
+/// @brief What hides files from a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hiding {
+    /// @brief Mounts: what is hidden is an empty directory, and the temporary
+    /// directories are new.
+    Mounts,
+    /// @brief Landlock, where nothing can be mounted. What is hidden cannot be read, but
+    /// that it exists can be found out. The temporary directories of the host are
+    /// hidden too, and the target gets one of its own, which `TMPDIR` names.
+    Landlock,
+}
+
 /// @brief What a target can use and see.
+///
+/// @invariant Nothing that is hidden or shown is in something that can be written.
 ///
 /// @invariant Every path is absolute, exists, and has no symbolic link, as
 /// [`std::fs::canonicalize`] gives it. The launcher follows no link in them, so one
@@ -201,6 +231,11 @@ pub struct Sandbox {
     hidden: Vec<PathBuf>,
     /// @brief What is there again, read-only, although it is in a hidden directory.
     shown: Vec<PathBuf>,
+    /// @brief What the target can write, besides its temporary directories.
+    writable: Vec<PathBuf>,
+    /// @brief What the kernel had when this was made. `None` without
+    /// [`Layer::Landlock`].
+    landlock: Option<Landlock>,
     /// @brief Most processes and threads of the target at the same time.
     processes: Option<u64>,
 }
@@ -242,6 +277,10 @@ impl Sandbox {
             temporary_size,
             hidden: Vec::new(),
             shown: Vec::new(),
+            writable: Vec::new(),
+            landlock: Some(Layer::Landlock)
+                .filter(|layer| layers.has(*layer))
+                .and_then(|_| Landlock::of_this_kernel()),
             processes,
         }
     }
@@ -254,10 +293,10 @@ impl Sandbox {
     ///
     /// @retval `Err(_)` It does not exist, or with the kind
     /// [`io::ErrorKind::InvalidInput`] it is the root or in `/proc`, which cannot be
-    /// hidden.
+    /// hidden, or in something that can be written.
     pub fn hide(&mut self, path: &Path) -> io::Result<()> {
         let path = path.canonicalize()?;
-        if path == Path::new("/") || path.starts_with("/proc") {
+        if is_special(&path) || self.is_writable(&path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         if !self.hidden.contains(&path) {
@@ -274,15 +313,60 @@ impl Sandbox {
     ///
     /// @return Nothing.
     ///
-    /// @retval `Err(_)` It does not exist.
+    /// @retval `Err(_)` It does not exist, or with the kind
+    /// [`io::ErrorKind::InvalidInput`] it is in something that can be written.
     pub fn show(&mut self, path: &Path) -> io::Result<()> {
         let path = path.canonicalize()?;
+        if self.is_writable(&path) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         self.hidden.retain(|hidden| *hidden != path);
         self.temporary.retain(|temporary| *temporary != path);
         if !self.shown.contains(&path) {
             self.shown.push(path);
         }
         Ok(())
+    }
+
+    /// @brief Lets the target write in something, and puts it back if it is hidden.
+    ///
+    /// @param path A file or a directory. Links in it are followed now, and never
+    /// again. What was hidden, temporary or shown with the same path is no longer that.
+    ///
+    /// @return Nothing.
+    ///
+    /// @retval `Err(_)` It does not exist, or with the kind
+    /// [`io::ErrorKind::InvalidInput`] it is the root, in `/proc`, or has something in
+    /// it that is hidden, temporary or shown.
+    ///
+    /// @note Without [`Layer::Landlock`] the target can write in everything that is
+    /// not hidden, and this only puts it back.
+    pub fn allow_writing(&mut self, path: &Path) -> io::Result<()> {
+        let path = path.canonicalize()?;
+        let shown = self.shown.iter().map(PathBuf::as_path);
+        let holds_another = self
+            .covering()
+            .chain(shown)
+            .any(|other| other != path && other.starts_with(&path));
+        if is_special(&path) || holds_another {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for list in [&mut self.hidden, &mut self.temporary, &mut self.shown] {
+            list.retain(|other| *other != path);
+        }
+        if !self.writable.contains(&path) {
+            self.writable.push(path);
+        }
+        Ok(())
+    }
+
+    /// @brief Tells whether a path is in something that can be written.
+    ///
+    /// @param path The path.
+    ///
+    /// @return Whether it is, or is that itself.
+    fn is_writable(&self, path: &Path) -> bool {
+        self.writable.iter().any(|other| path.starts_with(other))
     }
 
     /// @brief Gives the layers.
@@ -293,24 +377,63 @@ impl Sandbox {
         self.layers
     }
 
+    /// @brief Gives what the kernel has, if it is used.
+    ///
+    /// @return `None` without [`Layer::Landlock`].
+    #[must_use]
+    pub const fn landlock(&self) -> Option<Landlock> {
+        self.landlock
+    }
+
+    /// @brief Tells what hides files.
+    ///
+    /// @return `None` if nothing does.
+    #[must_use]
+    pub const fn hiding(&self) -> Option<Hiding> {
+        if self.layers.has(Layer::Mount) {
+            Some(Hiding::Mounts)
+        } else if self.layers.has(Layer::Landlock) {
+            Some(Hiding::Landlock)
+        } else {
+            None
+        }
+    }
+
+    /// @brief Tells whether a target that is started again finds something new.
+    ///
+    /// @return Whether its processes or its temporary files are its own.
+    #[must_use]
+    pub const fn is_renewable(&self) -> bool {
+        self.layers.has(Layer::Pid) || self.hiding().is_some()
+    }
+
     /// @brief Gives what is hidden, apart from the temporary directories.
     ///
-    /// @return The paths. Nothing without [`Layer::Mount`].
+    /// @return The paths. Nothing if [`Sandbox::hiding`] is nothing.
     #[must_use]
     pub fn hidden(&self) -> &[PathBuf] {
-        if self.layers.has(Layer::Mount) {
+        if self.hiding().is_some() {
             &self.hidden
         } else {
             &[]
         }
     }
 
-    /// @brief Gives the directories for temporary files.
+    /// @brief Gives what the target can write besides its temporary directories.
     ///
-    /// @return The paths. Nothing without [`Layer::Mount`].
+    /// @return The paths.
+    #[must_use]
+    pub fn writable(&self) -> &[PathBuf] {
+        &self.writable
+    }
+
+    /// @brief Gives the directories for temporary files, in which the target does not
+    /// find what the host has there.
+    ///
+    /// @return The paths. Nothing if [`Sandbox::hiding`] is nothing.
     #[must_use]
     pub fn temporary(&self) -> &[PathBuf] {
-        if self.layers.has(Layer::Mount) {
+        if self.hiding().is_some() {
             &self.temporary
         } else {
             &[]
@@ -325,8 +448,44 @@ impl Sandbox {
     /// hidden or a temporary one.
     #[must_use]
     pub fn hides(&self, path: &Path) -> bool {
-        self.layers.has(Layer::Mount)
-            && mounts::is_covered(path, &self.temporary, &self.hidden, &self.shown)
+        self.hiding().is_some() && mounts::is_covered(path, self)
+    }
+
+    /// @brief Lists what is hidden, with the temporary directories.
+    ///
+    /// @return The paths, whatever the layers are.
+    fn covering(&self) -> impl Iterator<Item = &Path> {
+        let all = self.temporary.iter().chain(&self.hidden);
+        all.map(PathBuf::as_path)
+    }
+
+    /// @brief Lists the directories above what is hidden.
+    ///
+    /// @return Each one as often as there is something hidden below it, always in the
+    /// same order.
+    fn above(&self) -> impl Iterator<Item = &Path> {
+        self.covering().flat_map(|path| path.ancestors().skip(1))
+    }
+
+    /// @brief Gives the number of a directory above something hidden.
+    ///
+    /// @param directory The directory.
+    ///
+    /// @return What [`Sandbox::path`] reads, or zero if it is not one.
+    fn number_of(&self, directory: &Path) -> u16 {
+        let place = self.above().position(|path| path == directory);
+        let number = place.map(|place| self.named().count() + place + 1);
+        number
+            .and_then(|number| u16::try_from(number).ok())
+            .unwrap_or(0)
+    }
+
+    /// @brief Lists the paths that somebody asked for.
+    ///
+    /// @return The paths. The first one has the number 1.
+    fn named(&self) -> impl Iterator<Item = &Path> {
+        let all = self.temporary.iter().chain(&self.hidden).chain(&self.shown);
+        all.chain(&self.writable).map(PathBuf::as_path)
     }
 
     /// @brief Gives the program of the launcher.
@@ -343,9 +502,17 @@ impl Sandbox {
     /// @return The path, or `None` if it is about no path.
     pub(crate) fn path(&self, index: u16) -> Option<&Path> {
         let index = usize::from(index).checked_sub(1)?;
-        let all = self.temporary.iter().chain(&self.hidden).chain(&self.shown);
-        all.map(PathBuf::as_path).nth(index)
+        self.named().chain(self.above()).nth(index)
     }
+}
+
+/// @brief Tells whether a path can be neither hidden nor written.
+///
+/// @param path An absolute path without links.
+///
+/// @return Whether it is the root or in `/proc`.
+fn is_special(path: &Path) -> bool {
+    path == Path::new("/") || path.starts_with("/proc")
 }
 
 /// @brief A step of the launcher.
@@ -388,11 +555,25 @@ pub enum Confinement {
     Fork,
     /// @brief Preparing to wait for the target.
     Wait,
+    /// @brief Putting back a path that can be written.
+    Writable,
+    /// @brief Finding a Landlock that can be used.
+    Landlock,
+    /// @brief Creating the rules of Landlock.
+    Rules,
+    /// @brief Allowing something in the rules.
+    Allow,
+    /// @brief Allowing one by one what is next to something hidden.
+    Crowded,
+    /// @brief Applying the rules.
+    Restrict,
+    /// @brief Creating the temporary directory of a target where nothing is mounted.
+    Scratch,
 }
 
 impl Confinement {
     /// @brief Every step. The position is its number in a message.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 25] = [
         Self::Order,
         Self::Alone,
         Self::Namespaces,
@@ -411,6 +592,13 @@ impl Confinement {
         Self::Processes,
         Self::Fork,
         Self::Wait,
+        Self::Writable,
+        Self::Landlock,
+        Self::Rules,
+        Self::Allow,
+        Self::Crowded,
+        Self::Restrict,
+        Self::Scratch,
     ];
 }
 
@@ -440,6 +628,13 @@ impl fmt::Display for Confinement {
             Self::Processes => "limit the number of processes",
             Self::Fork => "create a process",
             Self::Wait => "prepare to wait for the target",
+            Self::Writable => "make a path writable",
+            Self::Landlock => "find Landlock with ABI 3, the first that denies truncating a file",
+            Self::Rules => "create the rules of Landlock",
+            Self::Allow => "allow a path with Landlock",
+            Self::Crowded => "hide a path with Landlock in a directory with more than 4096 entries",
+            Self::Restrict => "apply the rules of Landlock",
+            Self::Scratch => "create a temporary directory for the target",
         })
     }
 }
@@ -498,8 +693,10 @@ mod tests {
     fn a_layer_is_only_used_with_what_it_needs() {
         let none = Layers::default();
         assert!(none.is_empty());
-        for layer in &Layer::ALL[1..] {
-            assert_eq!(none.with(*layer), none, "{layer:?}");
+        for layer in Layer::ALL {
+            // Landlock and the namespace of the user need nothing.
+            let alone = matches!(layer, Layer::User | Layer::Landlock);
+            assert_eq!(none.with(layer) != none, alone, "{layer:?}");
         }
         let user = none.with(Layer::User);
         assert!(user.has(Layer::User) && !user.is_empty());
@@ -508,7 +705,9 @@ mod tests {
         assert!(Layer::ALL.into_iter().all(|layer| all.has(layer)));
         // Of all the numbers, only the sets that can be used are read.
         let read = (0..=u8::MAX).filter_map(Layers::from_bits).count();
-        assert_eq!(read, 1 + 2 * 2 * 2 * 2 + 2 * 2);
+        // Without a user namespace, Landlock or nothing. With one, `proc` needs both
+        // `pid` and `mount`, and the other three are free.
+        assert_eq!(read, 2 + (3 + 2) * 2 * 2 * 2 * 2);
     }
 
     #[test]
@@ -547,12 +746,57 @@ mod tests {
         assert_eq!(sandbox.path(0), None);
         assert_eq!(sandbox.path(count + 1), Some(Path::new("/usr")));
         assert_eq!(sandbox.path(count + 2), Some(Path::new("/usr/share")));
-        assert_eq!(sandbox.path(count + 4), None);
+        // What follows are the directories above them, as often as they are above one.
+        assert_eq!(sandbox.path(count + 4), Some(Path::new("/")));
+        assert_eq!(
+            sandbox.path(sandbox.number_of("/var".as_ref())),
+            Some(Path::new("/var"))
+        );
+        assert_eq!(sandbox.number_of("/srv".as_ref()), 0);
+        assert_eq!(sandbox.path(u16::MAX), None);
 
         // Without the layer it hides nothing, and does not say that it does.
         sandbox.layers = Layers::default().with(Layer::User);
         assert!(!sandbox.hides("/usr".as_ref()));
         assert!(sandbox.hidden().is_empty() && sandbox.temporary().is_empty());
+        assert_eq!(sandbox.hiding(), None);
+        // Landlock hides the same.
+        sandbox.layers = Layers::default().with(Layer::Landlock);
+        assert_eq!(sandbox.hiding(), Some(Hiding::Landlock));
+        assert!(sandbox.hides("/usr".as_ref()));
+    }
+
+    #[test]
+    fn what_can_be_written_has_nothing_in_it_that_is_hidden_or_shown() {
+        let layers = Layers::default().with(Layer::User).with(Layer::Mount);
+        let mut sandbox = Sandbox::new("/proc/self/exe".into(), layers, 1 << 20, None);
+        sandbox.hide("/usr/share".as_ref()).unwrap();
+        sandbox.show("/etc/passwd".as_ref()).unwrap();
+        for path in ["/", "/usr/..", "/proc", "/proc/sys", "/usr", "/etc"] {
+            let error = sandbox.allow_writing(path.as_ref()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{path}");
+        }
+        assert!(sandbox.allow_writing("/nonexistent".as_ref()).is_err());
+        assert_eq!(sandbox.writable(), [] as [PathBuf; 0]);
+        for _ in 0..2 {
+            sandbox.allow_writing("/usr/share".as_ref()).unwrap();
+        }
+        sandbox.allow_writing("/etc/passwd".as_ref()).unwrap();
+        assert!(sandbox.hidden().is_empty() && sandbox.shown.is_empty());
+        assert_eq!(sandbox.writable().len(), 2);
+        assert!(!sandbox.hides("/usr/share".as_ref()));
+        for inside in ["/usr/share", "/etc/passwd"] {
+            let error = sandbox.hide(inside.as_ref()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            let error = sandbox.show(inside.as_ref()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+        // Above it is no problem: it is put back.
+        sandbox.hide("/usr".as_ref()).unwrap();
+        assert!(!sandbox.hides("/usr/share/x".as_ref()));
+        assert!(sandbox.hides("/usr/lib".as_ref()));
+        let last = u16::try_from(sandbox.named().count()).unwrap();
+        assert_eq!(sandbox.path(last), Some(Path::new("/etc/passwd")));
     }
 
     #[test]

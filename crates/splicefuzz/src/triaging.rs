@@ -411,8 +411,8 @@ fn list(output: &OutputDirectory) -> Result<Listed, StoreError> {
 /// @retval `Err(Error::Report(_))` A part of the report was not written.
 ///
 /// @warning Without the sandbox of the options, or where the system allows none, the
-/// target can do whatever this process can. In it, it can still write in every file that
-/// this process can write and that is not hidden.
+/// target can do whatever this process can. In it, it can still read every file that
+/// this process can read and that is not hidden.
 pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
     let run = &options.run;
     let max_input_len = u32::try_from(run.max_len)
@@ -425,6 +425,8 @@ pub fn triage(options: &TriageOptions) -> Result<TriagedCampaign, Error> {
             timeout: run.timeout,
         });
     }
+    let kept = options.report.iter().chain([&run.input]);
+    run.sandbox.keep_from(kept)?;
     let command = find_command(run)?;
     let output = open_output(&run.input, max_input_len)?;
     let Listed { cases, left_out } = list(&output).map_err(Error::NotSaved)?;
