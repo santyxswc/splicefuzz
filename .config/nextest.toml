@@ -1,5 +1,15 @@
 # Profile used by CI: every test runs even after a failure, and the output of
 # the failed ones is repeated at the end.
+#
+# A test that hangs is ended and named, so that the job fails with the name of
+# the test and not at its own limit without a word. Ten minutes is several
+# times what the slowest test needs on a hosted runner with coverage.
 [profile.ci]
 fail-fast = false
 failure-output = "immediate-final"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The gates of the roadblocks run campaigns that need minutes each.
+[[profile.ci.overrides]]
+filter = 'test(/^roadblocks::/)'
+slow-timeout = { period = "5m", terminate-after = 10 }
