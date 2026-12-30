@@ -435,7 +435,7 @@ It does not aim to beat them. For finding bugs in production today, use one of t
 
 What this project wants to contribute is a set of measurements: how much each mechanism is worth when it is switched off, which obstacles stop the fuzzer, and how far it is from AFL++ and why.
 
-These are goals for 1.0. O1 and O4 have been measured. O1 is reached on the two small targets of the measurement, on one of them by little in persistent mode ([the numbers](docs/performance.md#the-goal)). **On libxml2 it is not reached**: 77 % with the forkserver and 45 % in persistent mode ([the numbers](docs/performance.md#what---cmp-costs-a-campaign)). O4 is reached on eleven planted bugs and nine CVEs: no group with two bugs, two groups at most for one bug with a median of one, and no input that changed its group in 396 minimizations. **Those bugs could hardly have shown two in one group** ([the numbers and their limits](docs/triage.md#how-good-the-grouping-is)).
+These are goals for 1.0. O1 and O4 have been measured, and [how O2 and O3 will be](docs/evaluation.md) was written down before the first run. O1 is reached on the two small targets of the measurement, on one of them by little in persistent mode ([the numbers](docs/performance.md#the-goal)). **On libxml2 it is not reached**: 77 % with the forkserver and 45 % in persistent mode ([the numbers](docs/performance.md#what---cmp-costs-a-campaign)). O4 is reached on eleven planted bugs and nine CVEs: no group with two bugs, two groups at most for one bug with a median of one, and no input that changed its group in 396 minimizations. **Those bugs could hardly have shown two in one group** ([the numbers and their limits](docs/triage.md#how-good-the-grouping-is)).
 
 | Goal | Threshold |
 | --- | --- |

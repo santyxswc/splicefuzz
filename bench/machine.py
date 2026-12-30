@@ -32,9 +32,19 @@ def load():
     return [round(value, 2) for value in os.getloadavg()]
 
 
+def governor(cpu):
+    """Returns the frequency governor of a CPU, or None."""
+    policy = Path(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor")
+    return policy.read_text().strip() if policy.exists() else None
+
+
+def moment(cpu):
+    """Returns what can change between two runs on the same machine."""
+    return {"kernel": os.uname().release, "governor": governor(cpu), "load_average": load()}
+
+
 def describe(cpus):
     """Returns what a result has to say about where it was measured."""
-    policy = Path(f"/sys/devices/system/cpu/cpu{cpus[0]}/cpufreq/scaling_governor")
     siblings = Path(f"/sys/devices/system/cpu/cpu{cpus[0]}/topology/thread_siblings_list")
     return {
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -42,7 +52,7 @@ def describe(cpus):
         "logical_cpus": os.cpu_count(),
         "cpus_used": cpus,
         "threads_of_the_same_core": siblings.read_text().strip() if siblings.exists() else None,
-        "governor": policy.read_text().strip() if policy.exists() else None,
+        "governor": governor(cpus[0]),
         "kernel": os.uname().release,
         "load_average": load(),
         "clang": first_match(r"version (\S+)", output("clang", "--version")),

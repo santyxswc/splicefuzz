@@ -100,3 +100,5 @@ What these records say about the inside of AFL++ comes from reading its source. 
 **Note of 0.6.0 (2026-12-27).** Comparisons are used [as in REDQUEEN, without its transformations and without colorization](../architecture.md#input-to-state), and give a dictionary. Both are off by default, for what [the ablation](../ablation.md#comparisons) says. The stage was written from the paper, and nothing was taken from CMPLOG of AFL++. The bounds are of this project. There is no value profile and comparisons are not split.
 
 **Note of 0.8.0 (2026-12-28).** Which limit on memory a target gets is decided as AFL++ does: by the names that the runtimes of the sanitizers leave in the file of the program. The idea is taken and no code. The search reads the file in pieces and does not map it, and there is an option, `--memory-limit none`, for the programs that it gets wrong.
+
+**Note of 0.9.0 (2026-12-30).** [The evaluation](../evaluation.md) runs AFL++ 5.05c, which came out on 2026-12-27, and not the 5.03c that was planned. The [tables of speed](../performance.md) and the [pilot of the bug bench](../../bench/cves/README.md) were measured with 5.03c.

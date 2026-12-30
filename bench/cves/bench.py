@@ -54,8 +54,8 @@ SPLICEFUZZ = HERE.parents[1] / "target/x86_64-unknown-linux-musl/release/splicef
 COMPILERS = Path("/tmp/splicefuzz-compilers")
 
 # How each engine compiles the library and links the harness, both with
-# AddressSanitizer. splicefuzz is built here for the ablation, and has no
-# function in RUNNERS: the comparison with the others is planned for v0.9.0.
+# AddressSanitizer. splicefuzz is built here for the ablation and for the
+# evaluation, and has no function in RUNNERS: bench/eval runs it next to the others.
 ENGINES = {
     "libfuzzer": {
         "CC": "clang",
@@ -105,16 +105,16 @@ def descriptions():
     }
 
 
-def fetch(name, target):
+def fetch(name, target, sources=SOURCES):
     """Downloads the sources of a target and unpacks them."""
     for source in target["source"]:
-        place = SOURCES / name / source["name"]
-        stamp = SOURCES / name / f".{source['name']}.sha256"
+        place = sources / name / source["name"]
+        stamp = sources / name / f".{source['name']}.sha256"
         if place.exists() and stamp.exists() and stamp.read_text() == source["sha256"]:
             print(f"{name}: {source['name']} is there")
             continue
-        partial = SOURCES / name / ".partial"
-        shutil.rmtree(SOURCES / name / ".unpacked", ignore_errors=True)
+        partial = sources / name / ".partial"
+        shutil.rmtree(sources / name / ".unpacked", ignore_errors=True)
         partial.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["curl", "--proto", "=https", "--tlsv1.2", "-fsSL", "--retry", "5",
@@ -127,7 +127,7 @@ def fetch(name, target):
             sys.exit(f"{name}: {source['url']} has the sha256 {found}, not {source['sha256']}")
         remove(place)
         if source["url"].endswith(".tar.gz"):
-            unpacked = SOURCES / name / ".unpacked"
+            unpacked = sources / name / ".unpacked"
             with tarfile.open(partial) as archive:
                 archive.extractall(unpacked, filter="data")
             (top,) = unpacked.iterdir()
@@ -148,23 +148,24 @@ def remove(path):
         path.unlink(missing_ok=True)
 
 
-def name_compilers():
+def name_compilers(splicefuzz):
     """Gives splicefuzz the two names under which it takes the place of a
     compiler."""
-    if not SPLICEFUZZ.exists():
+    if not splicefuzz.exists():
         sys.exit("bench: splicefuzz is not built, see bench/README.md")
     COMPILERS.mkdir(exist_ok=True)
     for link in ("splicefuzz-cc", "splicefuzz-c++"):
         remove(COMPILERS / link)
-        (COMPILERS / link).symlink_to(SPLICEFUZZ)
+        (COMPILERS / link).symlink_to(splicefuzz)
 
 
-def build(name, target, engine):
-    """Builds a target for an engine, from a copy of its sources."""
+def build(name, target, engine, builds=BUILDS, splicefuzz=SPLICEFUZZ):
+    """Builds a target for an engine, from a copy of its sources. The evaluation has
+    its own place for the builds, and the splicefuzz of a release."""
     settings = ENGINES[engine]
     if engine.startswith("splicefuzz"):
-        name_compilers()
-    directory = BUILDS / name / engine
+        name_compilers(splicefuzz)
+    directory = builds / name / engine
     remove(directory)
     work = directory / "work"
     out = directory / "out"
@@ -245,13 +246,13 @@ def identify(target, crash):
     return None
 
 
-def replay(name, path):
+def replay(name, path, builds=BUILDS):
     """Runs an input alone, and returns what the sanitizer said. The build of
     libFuzzer copies the input to memory of its exact length, so a read after
     the end is seen as such; the driver of AFL++ is the second attempt."""
     crash = {"error": None, "access": None, "frames": []}
     for engine in ("libfuzzer", "aflpp"):
-        out = BUILDS / name / engine / "out"
+        out = builds / name / engine / "out"
         if not (out / "target").exists():
             continue
         try:
