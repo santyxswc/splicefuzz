@@ -141,7 +141,7 @@ Practices of [SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) version 1
 | PS.3 Archive and protect each release | Bill of materials and provenance kept with each release |
 | PW.4 Reuse well-secured software | Admission rules, audits, waiting period |
 | PW.6 Configure the build to improve security | `unsafe` forbidden outside one crate, overflow checks in release builds, position-independent static binary |
-| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, fuzzing, static analysis of the C runtime, tests against hostile programs, and a [list of the unsafe code](unsafe.md) with its reasons |
+| PW.7 and PW.8 Review and test the code | CodeQL, clippy, tests with a coverage threshold, [mutation testing](mutation-testing.md) of the code that decides without a crash, fuzzing, static analysis of the C runtime, tests against hostile programs, and a [list of the unsafe code](unsafe.md) with its reasons |
 | RV.1 Identify vulnerabilities on an ongoing basis | Weekly check of advisories, [private reports](../SECURITY.md) |
 
 ### OpenSSF Scorecard

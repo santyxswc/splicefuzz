@@ -1,0 +1,89 @@
+# @file mutants.yml
+# @brief Changes the code one line at a time and fails if no test notices: the
+#        lines of a pull request, and all of them once a week.
+# @author Santiago Caicedo
+# @date 2026-12-30
+# @since 0.9.0
+# @copyright Apache-2.0
+
+name: Mutants
+
+on:
+  pull_request:
+    # The files of .cargo/mutants.toml. A test of xtask compares the two lists.
+    paths:
+      - "crates/splicefuzz-core/src/coverage.rs"
+      - "crates/splicefuzz-core/src/coverage/*.rs"
+      - "crates/splicefuzz-engine/src/feedback.rs"
+      - "crates/splicefuzz-engine/src/scheduler.rs"
+      - "crates/splicefuzz-engine/src/scheduler/*.rs"
+      - "crates/splicefuzz-proto/src/channel.rs"
+      - "crates/splicefuzz-proto/src/channel/*.rs"
+      - "crates/splicefuzz-proto/src/error.rs"
+      - "crates/splicefuzz-proto/src/header.rs"
+      - "crates/splicefuzz-proto/src/layout.rs"
+      - "crates/splicefuzz-proto/src/read.rs"
+      - "crates/splicefuzz-proto/src/table.rs"
+      - "crates/splicefuzz-triage/src/report.rs"
+      - "crates/splicefuzz-triage/src/signature.rs"
+      - "crates/splicefuzz-triage/src/signature/*.rs"
+  schedule:
+    - cron: "41 3 * * 2" # Tuesdays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.event_name }}-${{ github.ref }}
+  # A new commit makes the run of the one before useless. A whole run is not.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Named explicitly, GitHub runs bash with `-o pipefail`.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changed:
+    name: Mutants of the changed lines
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      # The commit is the pull request merged into its base, which is its first
+      # parent. So the difference with that one is what the pull request changes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      - name: Test the mutants of the changed lines
+        run: |
+          git diff --no-ext-diff HEAD^1 HEAD -- '*.rs' > mutants.diff
+          ./dev.sh cargo xtask mutants --in-diff mutants.diff | tee -a "$GITHUB_STEP_SUMMARY"
+
+  all:
+    name: All the mutants
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the development image
+        run: ./dev.sh images stable
+      - name: Download dependencies
+        run: ./dev.sh fetch
+      - name: Test every mutant
+        run: ./dev.sh cargo xtask mutants | tee -a "$GITHUB_STEP_SUMMARY"

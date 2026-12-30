@@ -422,6 +422,7 @@ This is the design of 1.0. 0.8.0 has all of this paragraph: a campaign confirms 
 - **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. The process that reads it has no permission to start the target, and the one that starts it reads nothing from it ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). The engine never judges memory that the target can still change: it judges a copy.
 - **The engine cannot look at the clock.** It is built without the standard library, and receives the time and the seed from outside. That is what lets a campaign be repeated ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
 - **`unsafe` lives in one crate**, and [every block is listed](docs/unsafe.md) with the reason why it is correct.
+- **The tests are tested.** In the code that decides what is new, what comes next and which crashes are the same, the lines are changed one at a time to see whether a test notices. [`docs/mutation-testing.md`](docs/mutation-testing.md) has the results, and what they do not say.
 - **Each edge has its own byte.** The map has the size the program needs, so that there are no collisions and a small program does not pay for a large map ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).
 - **Linux first, with the seams for other systems left open** ([ADR 0010](docs/adr/0010-one-platform-now-seams-for-the-others.md)).
 

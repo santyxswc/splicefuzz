@@ -1,7 +1,7 @@
 # @file fuzz.yml
 # @brief Fuzzes the parsers of hostile input and the mutations: briefly on every
-#        change to them, longer once a week. It also has the check with Miri,
-#        which needs the same nightly image.
+#        change to them, and longer once a week, with a job for each target. It
+#        also has the check with Miri, which needs the same nightly image.
 # @author Santiago Caicedo
 # @date 2026-12-25
 # @since 0.1.0
@@ -51,7 +51,8 @@ permissions:
 
 concurrency:
   group: fuzz-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A new commit makes the run of the one before useless. A long run is not.
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 # Named explicitly, GitHub runs bash with `-o pipefail`.
 defaults:
@@ -97,30 +98,159 @@ jobs:
         run: |
           ./dev.sh fetch
           ./dev.sh nightly cargo miri test --locked --package splicefuzz-os --lib shared
+      # For each target. Thirteen of them and the build have to take minutes, not
+      # tens of them, when somebody waits for a pull request. The jobs below do it
+      # for longer.
       - name: Run the fuzz targets
-        env:
-          EVENT: ${{ github.event_name }}
-          REQUESTED_SECONDS: ${{ inputs.seconds }}
-        run: |
-          # For each target. Twelve of them and the build have to take minutes, not
-          # tens of them, when somebody waits for a pull request.
-          case $EVENT in
-            schedule) seconds=600 ;;
-            workflow_dispatch) seconds=$REQUESTED_SECONDS ;;
-            *) seconds=45 ;;
-          esac
-          case $seconds in
-            '' | *[!0-9]*)
-              echo "::error::seconds must be a whole number"
-              exit 1
-              ;;
-          esac
-          ./dev.sh nightly sh fuzz/run.sh "$seconds"
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: ./dev.sh nightly sh fuzz/run.sh 45
+      # Also when the job is stopped at its limit, which is not a failure.
       - name: Keep the reproducers
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-reproducers
           path: fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Which targets there are and how long a job may take. The names come from the
+  # files, so a new target is fuzzed without a change here.
+  plan:
+    name: Plan the long run
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      seconds: ${{ steps.plan.outputs.seconds }}
+      minutes: ${{ steps.plan.outputs.minutes }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: List the targets and compute the limit
+        id: plan
+        env:
+          # Empty on a schedule.
+          REQUESTED_SECONDS: ${{ inputs.seconds }}
+        run: |
+          seconds=${REQUESTED_SECONDS:-600}
+          case $seconds in
+            '' | *[!0-9]* | ??????*)
+              echo "::error::seconds must be a whole number"
+              exit 1
+              ;;
+          esac
+          # A hosted runner stops every job after six hours.
+          if [ "$seconds" -lt 1 ] || [ "$seconds" -gt 18000 ]; then
+            echo "::error::seconds must be between 1 and 18000"
+            exit 1
+          fi
+          targets=$(sh fuzz/run.sh --list | jq --raw-input --slurp --compact-output 'split("\n") | map(select(. != ""))')
+          [ "$targets" != '[]' ]
+          {
+            echo "targets=$targets"
+            echo "seconds=$seconds"
+            # The images, the dependencies, the build and the smallest corpus take
+            # about five minutes.
+            echo "minutes=$((seconds / 60 + 20))"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # One target in each job, so that no one takes the time of another and a failure
+  # has its name.
+  long:
+    name: Fuzz ${{ matrix.target }} for longer
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.minutes) }}
+    permissions:
+      contents: read
+      actions: read # find and download the corpus of an earlier run
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        run: ./dev.sh images stable nightly
+      - name: Download dependencies
+        run: |
+          ./dev.sh fetch
+          ./dev.sh fetch fuzz
+      # The newest corpus that a run on main of this repository kept. A pull request
+      # can upload an artifact with any name, and its branch can be called main too,
+      # so the repository of the branch has to be this one. Without a corpus the run
+      # starts from the seeds.
+      - name: Get the corpus of an earlier run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "fuzz/kept/$TARGET"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fuzz-corpus-$TARGET&per_page=100" --jq '
+            [.artifacts[]
+              | select(.expired | not)
+              | select(.workflow_run.head_branch == "main")
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)
+            ] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -z "$run" ]; then
+            echo "there is no corpus of an earlier run"
+            exit 0
+          fi
+          echo "the corpus is the one of run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+            --name "fuzz-corpus-$TARGET" --dir "fuzz/kept/$TARGET"
+      # What was kept is hostile input, like all that a target reads. The script takes
+      # it only as files with a hash for a name, and it is read in a container without
+      # network and without a token. No step after this one runs a program of the
+      # checkout, which that container can write.
+      - name: Fuzz it and keep the smallest corpus
+        env:
+          SECONDS_EACH: ${{ needs.plan.outputs.seconds }}
+        run: ./dev.sh nightly sh fuzz/run.sh --kept fuzz/kept "$SECONDS_EACH" "$TARGET"
+      - name: Keep the corpus
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: fuzz/kept/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 60
+      - name: Keep the reproducers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-reproducers-${{ matrix.target }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 60
+
+  # A job that reaches its limit is cancelled, and a run that was cancelled is not one
+  # that failed. The first weekly run ended like that. This makes it a failure.
+  long-result:
+    name: Every target was fuzzed for its time
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [fuzz, plan, long]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - name: Fail unless every job succeeded
+        env:
+          RESULTS: ${{ needs.fuzz.result }} ${{ needs.plan.result }} ${{ needs.long.result }}
+        run: |
+          echo "checks, plan, targets: $RESULTS"
+          [ "$RESULTS" = "success success success" ]

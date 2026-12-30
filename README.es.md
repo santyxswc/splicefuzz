@@ -422,6 +422,7 @@ Este es el diseño de la 1.0. La 0.8.0 tiene todo lo que describe este párrafo:
 - **El target se trata como hostil.** Lo que escribe se lee con límites y se escapa antes de mostrarlo. El proceso que lo lee no tiene permisos para lanzar el target, y el que lo lanza no lee nada de él ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). El motor nunca juzga memoria que el target todavía pueda cambiar: juzga una copia.
 - **El motor no puede mirar el reloj.** Se construye sin la biblioteca estándar y recibe de fuera la hora y la semilla de azar. Por eso se puede repetir una campaña ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
 - **`unsafe` vive en un solo crate**, y [cada bloque está registrado](docs/unsafe.md) con la razón por la que es correcto.
+- **Las pruebas también se prueban.** En el código que decide qué es nuevo, qué va después y qué fallos son el mismo, se cambian las líneas una a una para ver si alguna prueba lo nota. En [`docs/mutation-testing.md`](docs/mutation-testing.md) (en inglés) están los resultados, y lo que no dicen.
 - **Cada arista tiene su propio byte.** El mapa mide lo que el programa necesita, para que no haya colisiones y un programa pequeño no pague por un mapa grande ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).
 - **Linux primero, con las costuras para otros sistemas abiertas** ([ADR 0010](docs/adr/0010-one-platform-now-seams-for-the-others.md)).
 

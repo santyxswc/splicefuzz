@@ -138,6 +138,8 @@ fn frames_that_are_not_of_the_program_are_left_out() {
         "in __memmove_avx_unaligned_erms (/lib/libc.so.6+0x2)",
         "in __memmove_avx_unaligned_erms memmove.o",
         "in helper (/usr/lib/libc.so.6+0x2)",
+        "in clock (linux-vdso.so.1+0x2)",
+        "in clock ([vdso]+0x2)",
         "in anything (/lib/ld-linux-x86-64.so.2+0x2)",
         "in x (/lib/libclang_rt.asan-x86_64.so+0x2)",
         "in __wrap_memcmp /src/runtime.c:3",
@@ -156,6 +158,10 @@ fn frames_that_are_not_of_the_program_are_left_out() {
         "in aborted /a.c:1",
     ];
     assert_eq!(frames(&own), ["memcpy_fast", "readline", "aborted"]);
+    // So are a version for a processor of something else, and what is only called like
+    // the versions of glibc at its start.
+    let own = ["in decode_avx2 /a.c:1", "in __memory_pool_get /a.c:1"];
+    assert_eq!(frames(&own), ["decode_avx2", "__memory_pool_get"]);
 }
 
 #[test]
@@ -192,15 +198,19 @@ fn repeated_frames_and_recursion() {
         frames(&["in f /a.c:1", "in f /a.c:2", "in g /a.c:3", "in f /a.c:2"]),
         ["f", "g", "f"]
     );
-    // Where the stack ended does not matter if two functions call each other.
-    let deep = |first: &str, second: &str| {
-        let mut stack = vec!["in leaf /a.c:9"];
-        stack.extend([first, second].repeat(20));
-        sign(report("stack-overflow", &stack))
-    };
-    let signature = deep("in even /a.c:1", "in odd /a.c:2");
-    assert_eq!(signature.frames(), ["even", "odd"]);
-    assert_eq!(signature, deep("in odd /a.c:2", "in even /a.c:1"));
+    // Where the stack ended does not matter if two functions call each other, whichever
+    // sanitizer says that it was exhausted.
+    for tool in ["AddressSanitizer", "UndefinedBehaviorSanitizer"] {
+        let deep = |first: &str, second: &str| {
+            let mut stack = vec!["in leaf /a.c:9"];
+            stack.extend([first, second].repeat(20));
+            sign(report("stack-overflow", &stack).replace("AddressSanitizer", tool))
+        };
+        let signature = deep("in even /a.c:1", "in odd /a.c:2");
+        assert_eq!(signature.kind(), "stack-overflow", "{tool}");
+        assert_eq!(signature.frames(), ["even", "odd"], "{tool}");
+        assert_eq!(signature, deep("in odd /a.c:2", "in even /a.c:1"), "{tool}");
+    }
     // Without a recursion, the frames are the usual ones.
     let large = sign(report(
         "stack-overflow",
@@ -316,6 +326,9 @@ fn hostile_names_are_escaped_and_cut() {
         "{}",
         found[0]
     );
+    // One that ends after the limit is whole, and then nothing is missing.
+    let found = frames(&[&format!("in {}\u{1b} /a.c:1", "A".repeat(198))]);
+    assert_eq!(found, ["A".repeat(198) + "\\x1b"]);
     let found = frames(&[&format!("in {}\\\\\\ /a.c:1", "A".repeat(199))]);
     assert!(
         found[0].ends_with("A\\\\\\[4 bytes omitted]"),

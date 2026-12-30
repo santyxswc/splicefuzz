@@ -18,8 +18,9 @@ use splicefuzz_core::coverage::{
 };
 use splicefuzz_core::rng::{Rng, Streams};
 use splicefuzz_engine::{
-    Candidate, Choice, Configured, Cost, Cycles, Event, Execution, Executor, Favored, PathCounts,
-    Ports, Power, Schedule, Scheduler, campaign,
+    Candidate, Choice, Configured, Cost, Cycles, Event, Execution, Executor, Expected, Favored,
+    MementoError, PathCounts, Ports, Power, Reader, Resumable as _, Schedule, Scheduler, Writer,
+    campaign,
 };
 use splicefuzz_synthetic::{ManualClock, SyntheticTarget, ports, scheduled, without_times};
 
@@ -400,6 +401,57 @@ fn a_better_entry_has_more_energy() {
     }
 }
 
+/// @brief Gives the energy of the last entry of a queue, after a turn of each one.
+///
+/// @param others How many others there are, which are all the same.
+///
+/// @param other One of them.
+///
+/// @param last The last entry.
+///
+/// @return The energy of its second turn, with [`Power::Explore`].
+fn energy_among(others: usize, other: Candidate, last: Candidate) -> u32 {
+    let stable = Positions::new(MAP);
+    let mut cycles = Cycles::new(Power::Explore, false);
+    cycles.begin(MAP);
+    let mut rng = Streams::from_seed(1).selection;
+    for candidate in std::iter::repeat_n(other, others).chain([last]) {
+        cycles.add(&candidate, &trace([1]), &stable).unwrap();
+    }
+    let entries = NonZeroUsize::new(others + 1).unwrap();
+    let choices = (0..entries.get() * 2).map(|_| cycles.choose(entries, &mut rng));
+    choices.last().unwrap().energy.get()
+}
+
+#[test]
+fn the_energy_changes_exactly_at_the_limits_of_its_table() {
+    let slow = |other, last| energy_among(9, candidate(other), candidate(last));
+    // One of each two is at the limit, and the other one is next to it. The averages at the
+    // limits are 1200, 1800, 1125 and 1500.
+    for (other, last, expected) in [
+        (1300, 300, 512),
+        (1300, 301, 256),
+        (1900, 900, 256),
+        (1900, 901, 128),
+        (1000, 2249, 128),
+        (1000, 2250, 64),
+        (1000, 5999, 64),
+        (1000, 6000, 32),
+    ] {
+        assert_eq!(slow(other, last), expected, "{last} among {other}");
+    }
+    let reaches = |reached| Candidate {
+        reached,
+        ..candidate(1000)
+    };
+    for (other, last, expected) in [(19, 9, 64), (19, 10, 128), (4, 8, 128), (4, 9, 256)] {
+        let energy = energy_among(9, reaches(other), reaches(last));
+        assert_eq!(energy, expected, "{last} among {other}");
+    }
+    // Without coverage no entry reaches anything, and none is better for that.
+    assert_eq!(energy_among(9, reaches(0), reaches(0)), 128);
+}
+
 #[test]
 fn the_rare_path_gets_more_than_the_common_one() {
     let stable = Positions::new(MAP);
@@ -505,6 +557,86 @@ fn a_path_is_counted_up_to_the_end() {
         [5, 1, 0]
     );
     assert_eq!(counts.count(PathId::default()), 0);
+}
+
+#[test]
+fn a_configured_scheduler_is_told_all_that_the_one_behind_it_needs() {
+    // A campaign talks to it, and the tests above to the scheduler itself.
+    for (schedule, power) in [
+        (Schedule::Explore, Power::Explore),
+        (Schedule::Fast, Power::Fast),
+    ] {
+        let mut config = executions(1, 1);
+        config.schedule = schedule;
+        let mut configured = Configured::new(&config);
+        let mut direct = Cycles::new(power, config.favored);
+        configured.begin(MAP);
+        direct.begin(MAP);
+        let mut draws = Rng::from_seed(9);
+        let mut selections = [(); 2].map(|()| Rng::from_seed(4));
+        let mut unstable = Positions::new(MAP);
+        let mut favored = Vec::new();
+        for turn in 0..300 {
+            if turn % 10 == 0 {
+                let (cost, reached) = entry(&mut draws);
+                let (candidate, trace) = (candidate(cost + 1), trace(reached));
+                for scheduler in [&mut configured as &mut dyn Scheduler, &mut direct] {
+                    scheduler.add(&candidate, &trace, &unstable).unwrap();
+                }
+            }
+            if turn % 50 == 49 {
+                let noisy = trace((0..5).map(|_| draw(&mut draws, MAP)));
+                let mut changed = Positions::new(MAP);
+                changed.add_differences(&noisy, &trace([])).unwrap();
+                unstable.add_all(&changed).unwrap();
+                configured.mark_unstable(&changed).unwrap();
+                direct.mark_unstable(&changed).unwrap();
+            }
+            let seen = trace([draw(&mut draws, 3)]);
+            configured.observe(&seen, &unstable).unwrap();
+            direct.observe(&seen, &unstable).unwrap();
+            let entries = NonZeroUsize::new(turn / 10 + 1).unwrap();
+            let [one, other] = &mut selections;
+            assert_eq!(
+                configured.choose(entries, one),
+                direct.choose(entries, other),
+                "{schedule:?} in turn {turn}"
+            );
+            assert_eq!(configured.state(), direct.state());
+            favored.push(direct.state().favored);
+        }
+        assert!(!favored.is_sorted(), "some entry stopped being the best");
+    }
+}
+
+#[test]
+fn a_place_in_the_cycle_that_is_not_in_the_queue_is_refused() {
+    // What a checkpoint says after its only entry: the cycle, the two places and the
+    // entry that catches up. A place can be the one after the last entry.
+    let restore = |favored: usize, other: usize, behind: Option<u64>| {
+        let mut writer = Writer::default();
+        for number in [1; 7] {
+            writer.number(number);
+        }
+        writer.number(1);
+        writer.size(favored);
+        writer.size(other);
+        writer.option(behind);
+        let bytes = writer.into_bytes();
+        let mut cycles = Cycles::new(Power::Explore, false);
+        let expected = Expected {
+            map_len: MAP,
+            parents: 1,
+        };
+        cycles.restore(&mut Reader::new(&bytes, "scheduler"), &expected)
+    };
+    for good in [(0, 0, None), (1, 1, None), (1, 0, Some(0))] {
+        assert_eq!(restore(good.0, good.1, good.2), Ok(()), "{good:?}");
+    }
+    for wrong in [(2, 0, None), (0, 2, None), (0, 0, Some(1)), (0, 0, Some(2))] {
+        let refused = Err(MementoError::Invalid { part: "scheduler" });
+        assert_eq!(restore(wrong.0, wrong.1, wrong.2), refused, "{wrong:?}");
+    }
 }
 
 #[test]

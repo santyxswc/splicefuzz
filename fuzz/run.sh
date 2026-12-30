@@ -2,7 +2,8 @@
 # @file run.sh
 # @brief Runs the fuzz targets for a fixed time each. Those of the parsers
 #        start from the fixtures of their tests. Run it in the nightly image:
-#        ./dev.sh nightly sh fuzz/run.sh <seconds> [target...]
+#        ./dev.sh nightly sh fuzz/run.sh [--kept DIR] <seconds> [target...]
+#        With --list it prints the names of the targets, and needs no image.
 # @author Santiago Caicedo
 # @date 2026-12-25
 # @since 0.1.0
@@ -12,11 +13,57 @@ set -eu
 fuzz=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # The prebuilt cargo-fuzz is a musl binary and would take its own target.
 triple=x86_64-unknown-linux-gnu
+# Most inputs of an earlier run that are taken. A corpus has some thousands.
+most_kept=20000
 
 # Prints the usage and stops.
 usage() {
-    echo "usage: run.sh <seconds> [target...]" >&2
+    echo "usage: run.sh [--kept DIR] <seconds> [target...] | --list" >&2
     exit 2
+}
+
+# Prints the name of every target. Each file is one, so none is forgotten.
+targets() {
+    for file in "$fuzz"/fuzz_targets/*.rs; do
+        basename "$file" .rs
+    done
+}
+
+# Adds the inputs that an earlier run kept to the corpus. They can come from
+# anywhere, so only what libFuzzer writes is taken: files, no links, with a hash as
+# their name and not larger than an input can be. They are only read by the target.
+#
+# $1: the directory with them
+# $2: the corpus
+# $3: the most bytes of one
+admit() {
+    [ -d "$1" ] || { echo "kept: none"; return 0; }
+    find "$1" -maxdepth 1 -type f -size "-$(($3 + 1))c" |
+        grep -E '/[0-9a-f]{40}$' | head -n "$most_kept" >"$log" || true
+    while IFS= read -r file; do
+        cp -- "$file" "$2/"
+    done <"$log"
+    echo "kept: $(wc -l <"$log") inputs of an earlier run"
+}
+
+# Replaces the inputs that are kept by the smallest set that covers what the corpus
+# does. The seeds that it needs are in it under the names that libFuzzer gives them.
+#
+# $1: the target
+# $2: the corpus
+# $3: the directory for them
+keep() {
+    # The ones of before stay until the new set is complete.
+    rm -rf "$3.new"
+    mkdir -p "$3.new"
+    cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$1" "$3.new" "$2" -- \
+        -merge=1 -max_len="$max_len" >"$log" 2>&1 || {
+        tail -n 80 "$log"
+        return 1
+    }
+    rm -rf "$3"
+    mv "$3.new" "$3"
+    echo "keeps: $(find "$3" -type f | wc -l) of $(find "$2" -type f | wc -l) inputs"
 }
 
 # Turns the text of a fixture of the protocol into its bytes. The format is in
@@ -31,6 +78,17 @@ unhex() {
         END { binmode STDOUT; print $bytes }' "$1"
 }
 
+if [ "${1:-}" = --list ]; then
+    [ $# -eq 1 ] || usage
+    targets
+    exit
+fi
+kept=
+if [ "${1:-}" = --kept ]; then
+    [ $# -ge 3 ] || usage
+    kept=$2
+    shift 2
+fi
 [ $# -ge 1 ] || usage
 seconds=$1
 shift
@@ -39,9 +97,11 @@ case $seconds in
 esac
 # libFuzzer reads 0 as no limit.
 [ "$seconds" -gt 0 ] || usage
-[ $# -gt 0 ] ||
-    set -- asan_report channel checkpoint comparison_log coverage_map crash_signature \
-        dictionary favored_set lineage_record mutation_replay protocol symbols ubsan_report
+if [ $# -eq 0 ]; then
+    # The names are of Rust, so they have no spaces.
+    # shellcheck disable=SC2046
+    set -- $(targets)
+fi
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -108,7 +168,7 @@ for target in "$@"; do
             dictionary=$fuzz/dictionaries/asan.dict
             mkdir -p "$fuzz/corpus/$target"
             for tool in asan ubsan; do
-                for fixture in "$fuzz"/../crates/splicefuzz-triage/tests/fixtures/$tool/*.txt; do
+                for fixture in "$fuzz"/../crates/splicefuzz-triage/tests/fixtures/"$tool"/*.txt; do
                     { printf '\5' && cat "$fixture"; } \
                         >"$fuzz/corpus/$target/$tool-$(basename "$fixture" .txt)"
                 done
@@ -124,6 +184,8 @@ for target in "$@"; do
                 { printf '\1' && cat "$fixture"; } \
                     >"$fuzz/corpus/$target/$(basename "$fixture" .txt)"
             done
+            # The target refuses a text of more than 300 bytes.
+            max_len=400
             ;;
         favored_set)
             # Binary too. A step has at most 42 bytes, so there is room for many
@@ -182,6 +244,7 @@ for target in "$@"; do
     mkdir -p "$corpus"
     [ -z "$seeds" ] || cp "$seeds"/*.txt "$corpus"
     echo "== $target: ${seconds}s"
+    [ -z "$kept" ] || admit "$kept/$target" "$corpus" "$max_len"
     if cargo fuzz run --fuzz-dir "$fuzz" --target "$triple" "$target" "$corpus" -- \
         -max_total_time="$seconds" -max_len="$max_len" ${dictionary:+-dict="$dictionary"} >"$log" 2>&1; then
         grep -E '^#[0-9]+.*cov:' "$log" | tail -n 1
@@ -190,6 +253,8 @@ for target in "$@"; do
         tail -n 80 "$log"
         failed="$failed $target"
     fi
+    # Also after a failure: the input that made it fail is not in the corpus.
+    [ -z "$kept" ] || keep "$target" "$corpus" "$kept/$target" || failed="$failed $target(corpus)"
 done
 
 if [ -n "$failed" ]; then

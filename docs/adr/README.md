@@ -22,6 +22,7 @@ Decisions that shape splicefuzz, written in the [MADR](https://adr.github.io/mad
 | [0016](0016-landlock-for-the-target.md) | Deny files, the network and signals to the target with Landlock |
 | [0017](0017-confined-engine-and-auxiliary-process.md) | Confine the fuzzer itself, and start the target from another process |
 | [0018](0018-checkpoint-as-a-memento.md) | Go on with a campaign from a memento of the engine, and take back what came after it |
+| [0019](0019-missed-mutants-fail.md) | Fail a change when no test notices a mutant of it |
 
 A record is not edited once accepted, except to fix errors. A dated note at its end can say how a version built what the record left open, or what it does not have yet. A decision that changes gets a new record that supersedes the old one.
 

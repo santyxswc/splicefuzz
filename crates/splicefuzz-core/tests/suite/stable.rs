@@ -132,6 +132,24 @@ fn paths_that_differ_a_little_have_other_names() {
 }
 
 #[test]
+fn the_names_of_some_paths_are_known() {
+    // The schedule `fast` counts by them, so with other names a seed gives another
+    // campaign. That can happen before 1.0, and must not be an accident.
+    let stable = Positions::new(20);
+    let name = |reached: &[(usize, u8)]| {
+        let mut counts = [0; 20];
+        for (position, count) in reached {
+            counts[*position] = *count;
+        }
+        let trace = classified(&counts, Buckets::Classic);
+        trace.path(&stable).unwrap().number()
+    };
+    assert_eq!(name(&[]), 0);
+    assert_eq!(name(&[(0, 1)]), 0x1120_a20c_a3dc_c613);
+    assert_eq!(name(&[(0, 1), (9, 3), (19, 200)]), 0x036a_94f0_8c87_b77d);
+}
+
+#[test]
 fn another_map_is_refused() {
     let trace = classified(&[1, 0, 1], Buckets::Classic);
     let error = LengthMismatch {

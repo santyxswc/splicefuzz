@@ -134,12 +134,15 @@ fn a_header_that_is_wrong_is_refused() {
 fn a_table_that_is_cut_short_is_refused_at_every_length() {
     let whole = table();
     for len in 0..whole.len() {
-        assert!(
-            matches!(
-                AddressTable::decode(&whole[..len], GUARDS),
-                Err(ProtoError::Short { len: found, .. }) if found == len
-            ),
-            "{len}"
+        // The header says how long the rest is, so with one the error knows.
+        let needed = if len < TABLE_HEADER_LEN {
+            TABLE_HEADER_LEN
+        } else {
+            whole.len()
+        };
+        assert_eq!(
+            AddressTable::decode(&whole[..len], GUARDS),
+            Err(ProtoError::Short { len, needed })
         );
     }
     // More modules than there are bytes for, within the limit.
