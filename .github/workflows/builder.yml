@@ -51,7 +51,7 @@ jobs:
       - name: Lint Dockerfiles
         run: '"$RUNNER_TEMP/bin/hadolint" builder/dev.Dockerfile builder/bench.Dockerfile'
       - name: Lint shell scripts
-        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh bench/cves/*/build.sh'
+        run: '"$RUNNER_TEMP/bin/shellcheck" dev.sh builder/*.sh bench/cves/*/build.sh bench/eval/targets/*/build.sh'
 
   images:
     name: Build images

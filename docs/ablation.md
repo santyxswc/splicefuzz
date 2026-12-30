@@ -71,10 +71,10 @@ By time it is not mixed. The medians are 562 executions per second against 19 94
 
 It ran on 2026-12-27 on a Ryzen 7 5700G with the governor `powersave`, clang 23.1.9 and Linux 7.3.9, with four campaigns at a time, each on one of the CPUs 4 to 7. The first table took 3 hours and 34 minutes, with the campaigns that were thrown away. The second one took 1 hour and 14 minutes, with three at a time. **The machine was busy with other programs.** The load average of the last minute before a campaign was between 6 and 51 for the first table, with a median of 13, and between 8 and 61 for the second one, with a median of 15, on 16 threads. That matters for the executions per second and for `--cost time`, and for nothing else.
 
-The statistics are [`stats.py`](../bench/ablation/stats.py), and [its tests](../bench/ablation/test_stats.py) compare them with values worked by hand and with a printed table. Each campaign is one line of [`2026-12-27.json`](../bench/ablation/results/2026-12-27.json) and [`2026-12-27-million.json`](../bench/ablation/results/2026-12-27-million.json). [`bench/README.md`](../bench/README.md#ablation) says how to build the targets first.
+The statistics are [`stats.py`](../bench/stats.py), and [its tests](../bench/test_stats.py) compare them with values worked by hand and with a printed table. Each campaign is one line of [`2026-12-27.json`](../bench/ablation/results/2026-12-27.json) and [`2026-12-27-million.json`](../bench/ablation/results/2026-12-27-million.json). [`bench/README.md`](../bench/README.md#ablation) says how to build the targets first.
 
 ```sh
-./dev.sh bench python3 -B bench/ablation/test_stats.py
+./dev.sh bench python3 -B bench/test_stats.py
 ./dev.sh bench bench/ablation/ablation.py run --cpus 4,5,6,7 \
     --output bench/ablation/results/2026-12-27.json
 ./dev.sh bench bench/ablation/ablation.py run md4c oniguruma libxml2 --cpus 4,5,7 \

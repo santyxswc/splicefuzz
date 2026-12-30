@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The protocol of the evaluation next to AFL++ and libFuzzer, written before its first run.** [`docs/evaluation.md`](docs/evaluation.md) has what is asked, how it is measured, what can be wrong with it, and the list of a published study of such evaluations, answered point by point. Every number, version and command line is in `bench/eval/protocol.toml`. **Nothing has been measured with it yet.**
+- `bench/eval/`: the scripts that follow the protocol, from the download of the sources to the tables and figures. Nothing of it is part of the program.
+
+### Changed
+
+- The image of the bench has AFL++ 5.05c in place of 5.03c. The tables of `docs/performance.md` and the pilot of `bench/cves/` were measured with 5.03c, say so, and were not measured again.
+
 ## [0.8.0] - 2026-12-29
 
 **The target runs in a sandbox, splicefuzz gives up its own rights before it runs it, and a campaign that was killed goes on.** The sandbox is on by default and uses what the system allows to a normal user: namespaces and Landlock. Where namespaces are denied, as in most containers, Landlock is what is left, and more is open. The output of every command says what was in place.

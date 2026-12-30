@@ -64,6 +64,7 @@ A third image, `splicefuzz-bench`, has AFL++ and what the measurements need. Onl
 ```sh
 ./dev.sh images bench           # on top of the stable image
 ./dev.sh bench-fetch            # download the libraries of the bug bench, by checksum
+./dev.sh bench-fetch --eval     # and what the evaluation needs
 ./dev.sh bench CMD...           # a command in that image, offline
 ```
 

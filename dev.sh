@@ -49,8 +49,11 @@ usage: ./dev.sh <command> [arguments]
                          process may create user namespaces (sandbox tests)
   bench CMD...           run a command in the bench image, without network,
                          with the volume of the bench at /bench
-  bench-fetch [NAME...]  download the sources of the bug bench into that
-                         volume, with network: all, or only those named
+  bench-fetch [--eval] [NAME...]
+                         download the sources of the bug bench into that
+                         volume, with network: all, or only those named; with
+                         --eval what the evaluation needs, which is the release
+                         of splicefuzz, its targets and the bug bench
   disk                   show the disk used by images and volumes
   clean [--all | --bench]
                          remove the build volume of this checkout; with --all
@@ -60,6 +63,7 @@ usage: ./dev.sh <command> [arguments]
   help                   show this text
 
 SPLICEFUZZ_CPUS (default 4) and SPLICEFUZZ_MEMORY (default 6g) limit each container.
+SPLICEFUZZ_TMP (default 1g) is the size of its /tmp, which is in that memory.
 USAGE
 }
 
@@ -113,7 +117,7 @@ sandbox() {
     docker run --rm --init --interactive ${tty:+"$tty"} --pull=never \
         --user "$(id -u):$(id -g)" --read-only --cap-drop=ALL \
         --security-opt=no-new-privileges --pids-limit 4096 \
-        --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 \
+        --tmpfs /tmp:rw,exec,nosuid,nodev,size="${SPLICEFUZZ_TMP:-1g}",mode=1777 \
         --cpus "${SPLICEFUZZ_CPUS:-4}" --memory "${SPLICEFUZZ_MEMORY:-6g}" \
         --volume "$root:/work" ${git_dir:+--volume "$git_dir"} --workdir /work \
         --volume "$target_volume:/work/target" --volume "$cargo_volume:/cargo" \
@@ -156,9 +160,15 @@ bench() {
     bench_sandbox --network=none "$bench_image" "$@"
 }
 
-# Downloads the sources of the bug bench. Each one is named by its commit and
-# checked against the checksum in its description before it is kept.
+# Downloads the sources of the bug bench, or with --eval what the evaluation needs.
+# Each one is named by its commit or its version, and checked against the checksum
+# in its description before it is kept.
 bench_fetch() {
+    if [ "${1:-}" = --eval ]; then
+        shift
+        bench_sandbox "$bench_image" bench/eval/eval.py fetch "$@"
+        return
+    fi
     bench_sandbox "$bench_image" bench/cves/bench.py fetch "$@"
 }
 

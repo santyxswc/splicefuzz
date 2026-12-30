@@ -1,0 +1,653 @@
+# How splicefuzz 0.8.0 is measured next to AFL++ and libFuzzer. It is written and
+# merged before the first run, and not changed after one: a new measurement is a new
+# file. bench/eval/eval.py reads it, and docs/evaluation.md says it in words.
+
+schema = "splicefuzz.bench.eval.protocol/1"
+name = "0.8.0"
+date = 2026-12-30
+
+# What was seen before this was written:
+#
+# - The pilot of the bug bench (bench/cves/results/2026-12-27-pilot.json): one run of
+#   30 minutes of AFL++ and of libFuzzer on each target. splicefuzz was not in it.
+# - The campaigns of splicefuzz alone on some of the same libraries, for the ablation
+#   (docs/ablation.md) and for the triage (docs/triage.md). In those of the triage
+#   splicefuzz found all nine CVEs of the bug bench. They had budgets in executions, and
+#   libxml2 had --max-len 64.
+# - The tables of speed (docs/performance.md): splicefuzz runs fewer inputs per second
+#   than AFL++, on libxml2 less than half as many in persistent mode.
+# - The trial of these scripts, by trial.toml: two fuzzers on two targets, and three on
+#   two libraries of the bug bench, a few minutes each. Besides it, one minute of each
+#   fuzzer on each target of both kinds, and a minute of some of them with a disk in place
+#   of the memory and with --sandbox off. All with seeds that are not used here. The
+#   numbers were seen, and they are not evidence of anything. What the trial changed is
+#   in [trial] at the end. It was done twice, the second time with the level
+#   `disk` in it, and parts of it again after libFuzzer had got its fork mode.
+# - One run of 25 minutes of splicefuzz, AFL++ and libFuzzer on libxml2, and two of 3
+#   minutes, with other seeds. They were made to know why the first ran several times more
+#   inputs per second than the other two, against what the tables of speed say. It is no mistake of the builds or the commands:
+#   on the same inputs the program of AFL++ is the fastest of the three. 15 of the 307 seeds
+#   take from 1 ms to most of a second, and the other two give those more of their time.
+#   The coverage of these runs was not measured. Nothing was changed for it. libFuzzer had
+#   its defaults then; with the ones of [fuzzer.libfuzzer] it is not slower there any more.
+#
+# No run of 6 hours, and no run of this file, was seen.
+
+# ---------------------------------------------------------------- what is claimed
+
+# The words of the goals are the ones of the table in README.md, from before any of
+# this was measured. The result of each one is published, met or not.
+[claims]
+O2 = "After 6 hours, with 10 repetitions on five targets from FuzzBench: a median of at least 85 % of the coverage of AFL++ in four of the five, measured on a neutral binary"
+O3 = "At least three out of four known CVEs in pinned versions, each found in more than half of 10 one-hour repetitions, with the time of AFL++ next to it. Every planted bug found in 10 of 10, within its budget"
+
+# What they mean in numbers.
+[claims.coverage]
+# "AFL++" is aflpp, with its defaults. The same ratio to aflpp-cmplog is printed next
+# to it and decides nothing.
+level = "main"
+ours = "splicefuzz"
+reference = "aflpp"
+# The median of the branches at the end of ours, divided by the one of the reference.
+# The branches that the seeds reach are in both, as the words of the goal say. The
+# ratio of what each one added to the seeds is printed too, because the first one is
+# always the kinder number.
+ratio = 0.85
+targets = 4
+
+[claims.bugs]
+# "Three out of four" is a share of the CVEs that the pilot kept for the comparison
+# (bench/cves/README.md). It left c-ares, cJSON and libplist outside of it, because
+# everything finds them at once. Those three are run and printed, and do not count.
+level = "bugs"
+ours = "splicefuzz"
+reference = "aflpp"
+counted = ["CVE-2014-0160", "CVE-2015-8317", "CVE-2017-9226", "CVE-2018-11545", "CVE-2018-11546", "CVE-2018-11547"]
+# Three quarters of six is 4.5, so five of them.
+needed = 5
+# A CVE is found if more than this share of the repetitions found it in the hour.
+share = 0.5
+# The sentence about planted bugs is not measured again here. CI runs those campaigns
+# with the budgets of targets/manifest.toml for each change, and docs/roadblocks.md has
+# the table. Two of the planted programs, decimal and checksum-word, are found by no
+# configuration. So that sentence is not met as it is written, and this is known today.
+
+# ---------------------------------------------------------------- the levels
+
+# A run is one fuzzer on one target once, alone on one core. A batch is one repetition of
+# everything in a level. In a batch the runs of one target are next to each other: they
+# are the group that is compared.
+#
+# The random seed of a run is `seed` of its level plus the number of the repetition,
+# from 1. The fuzzers of a group get the same number, which means something else to each of
+# them. libFuzzer gets none, for the reason in [fuzzer.libfuzzer].
+#
+# core_hours is targets x fuzzers x repetitions x hours. `eval.py cost` computes it, and
+# a test compares it with the number here. For the bugs it is the most it can be: a run
+# ends when it has found every bug of its target.
+
+[level.main]
+order = 1
+kind = "coverage"
+targets = ["libpng", "libxml2", "lcms", "libjpeg-turbo", "re2"]
+fuzzers = ["splicefuzz", "aflpp", "aflpp-cmplog", "libfuzzer"]
+repetitions = 10
+seconds = 21600
+seed = 1000
+core_hours = 1200
+
+[level.bugs]
+order = 1
+kind = "bugs"
+targets = ["c-ares", "cjson", "libplist", "libxml2-2.9.2", "md4c", "oniguruma", "openssl"]
+fuzzers = ["splicefuzz", "aflpp", "libfuzzer"]
+repetitions = 10
+seconds = 3600
+seed = 2000
+core_hours = 210
+
+# The second level is run in this order, batch by batch, as far as the machine goes. What
+# was not run is said in the document.
+
+# Klees and others saw rankings that turn over between 6 and 24 hours. One target reads
+# text and the other reads a binary format, both have seeds and a dictionary, and they
+# were chosen by that and not by a result.
+[level.day]
+order = 2
+kind = "coverage"
+targets = ["libxml2", "libpng"]
+fuzzers = ["splicefuzz", "aflpp"]
+repetitions = 10
+seconds = 86400
+seed = 3000
+core_hours = 960
+
+# The same two from one seed that says nothing about the format: the two letters that
+# FuzzBench writes when a benchmark has no seed. They keep their dictionary.
+[level.uninformed]
+order = 3
+kind = "coverage"
+targets = ["libxml2", "libpng"]
+fuzzers = ["splicefuzz", "aflpp"]
+repetitions = 10
+seconds = 21600
+seed = 4000
+seeds = "uninformed"
+core_hours = 240
+
+# splicefuzz with the comparisons of the target, which the ablation left off by default.
+# It has splicefuzz without them next to it again, because runs of another week are not
+# neighbours.
+[level.cmp]
+order = 4
+kind = "coverage"
+targets = ["libxml2", "libpng"]
+fuzzers = ["splicefuzz-cmp", "splicefuzz"]
+repetitions = 10
+seconds = 21600
+seed = 5000
+core_hours = 240
+
+# What the memory where the others write is worth to splicefuzz, over 6 hours. The two
+# fuzzers of the claim write on the disk of the volume here. They are not run again in
+# memory next to it: what is compared is a ratio, splicefuzz by AFL++, on the disk and in
+# the level `main`, and in each of the two the runs are neighbours. That would cost 120
+# hours more.
+#
+# What else happens on that disk does not reach both alike. splicefuzz waits until each input
+# is on it, and at each checkpoint until the whole file system is, with one syncfs. So it also
+# waits behind the other runs of the moment, behind the archives that the harness writes into
+# the same volume, and behind other programs. AFL++ does not wait for the disk. All of this
+# is against splicefuzz, and how much of the difference it makes is not measured.
+[level.disk]
+order = 5
+kind = "coverage"
+targets = ["libxml2"]
+fuzzers = ["splicefuzz", "aflpp"]
+repetitions = 10
+seconds = 21600
+seed = 6000
+on = "disk"
+core_hours = 120
+
+[cost]
+first = 1410
+second = 1560
+
+# ---------------------------------------------------------------- the machine
+
+[machine]
+# One physical core for each run. The machine has 8 with two threads each, where CPU n
+# and CPU n + 8 are one core. The second thread of a core that runs a fuzzer is left idle
+# by the harness, which cannot forbid it to others, so it measures it.
+cores = [2, 3, 4, 5, 6, 7]
+sibling = 8
+# The harness itself, with everything that it does during a run, and the rest of the
+# machine.
+harness = [0, 1, 8, 9]
+# Where the fuzzers write is a file system in memory. splicefuzz waits for the disk at
+# each input that it saves and the others do not, so on a disk that other work keeps busy
+# the comparison would be about that other work. This is in favour of splicefuzz, and
+# docs/evaluation.md says so; the level `disk` measures it. In MiB for each run at the
+# same time.
+memory_directory = 1024
+# With less than this left there, in MiB, all the runs of that moment are cut and the harness
+# ends. Their records say why, and they are done again.
+spare = 512
+# A run whose wall clock and monotonic clock disagree by more than so many seconds is named
+# in the tables, and counts all the same. The time of a bug is the difference of two readings
+# of the wall clock.
+clocks = 5
+# The container needs a CPU for each run and one for each CPU of the harness, so ten for six
+# runs. With less the kernel would stop the fuzzers while the harness works.
+
+[order]
+# In each batch the targets, and in each target the fuzzers, are sorted by the SHA-256
+# of "SEED/LEVEL/REPETITION/NAME", with this seed. They are run in waves of one run on each
+# core, which start together, and the next wave waits for the last run of the one before.
+#
+# A group is whole in a wave if it fits. Of a group of four that does not, `ours` and
+# `reference` of [claims.coverage] go into that wave and the other two into the next one,
+# 6 hours later. On six cores that is 17 of the 50 groups of the level `main`, and none of
+# any other level. So O2 compares neighbours. The record of a run has its wave and says
+# whether its group was split, and the comparisons are also made without the split ones.
+#
+# There is one more way to split a group, in any level: the harness is stopped when a run of
+# it has ended and another one has not. The one that ended is kept, the other one is done
+# again without it, and the records of both say that the group was split.
+#
+# A run that did not end is done again from its start, with the others of its group that did
+# not, before the ones that have not begun. Its record says how often it was cut, after how
+# long and why. It is never continued and never left out.
+seed = 20261230
+
+[states]
+# Every `look` seconds the harness lists the directory where the fuzzer saves its corpus,
+# and gives each new file a second name in a directory of its own. So the content stays when
+# the fuzzer removes the file or puts another one in its place, as AFL++ does when it trims
+# one. splicefuzz and libFuzzer in its fork mode do neither. What is missed is a file that
+# was there for less than one look.
+#
+# libFuzzer has what a job found in a directory of the job, and adds to its corpus what is
+# new when the job ends: the first job has 1 second, each one has 1 more, and none more
+# than 5 minutes. Most of that is seen at the next look. So that a state has what was found
+# until then, the directory of the job that runs is looked at when a state is taken, and
+# not in between: a job finds again much of what the others have. What it removed from there
+# before that is missed.
+#
+# Every `every` seconds it stores the contents that are new since the last time: a state. All
+# of it is done from other cores, in the same way for every fuzzer, and the fuzzer is not
+# stopped and not told. The last state is taken before the fuzzer is asked to end. The state
+# at 0 is the seeds.
+look = 5
+every = 900
+# In the levels of coverage the inputs that crashed or hung are kept too, each content once,
+# up to so many bytes for each run. How many files there were is always written. They are not
+# looked at: this protocol does not say what they are.
+crash_bytes = 16777216
+# How a run ends: SIGINT for all of them, and SIGKILL after so many seconds.
+grace = 60
+
+[noise]
+# Each time a state is taken, the harness writes the pressure (/proc/pressure) of CPU,
+# memory and IO, how long the CPU of the run was busy with other programs, and how long
+# the other thread of its core was busy with anything, and how long the container was
+# throttled. The time from one state to the
+# next is disturbed if one of these is above its limit, as a share of that time:
+others = 0.05
+sibling = 0.25
+memory_full = 0.01
+# How long the kernel stopped the threads of the container because it had used up its CPU, all
+# of them together.
+throttled = 0.01
+# A time that is shorter than this, in seconds, is not disturbed: the start of a fuzzer
+# alone would be more than those shares. Only a bug that is found at once makes one.
+shortest = 60
+# The pressure of CPU and IO of the whole machine is written down and decides nothing:
+# the first one counts the waits of programs on other cores, and where the fuzzers write in
+# memory they do not wait for the disk. In the level `disk` splicefuzz does, and the pressure
+# of IO in its records says how busy the disk was.
+#
+# A group is noisy if in one of its runs the disturbed part is longer than this share.
+part = 0.25
+# Nothing is dropped and nothing is run again because of it. All the runs are in the main
+# table. A second table leaves out the noisy groups, whole, so that every fuzzer loses the
+# same repetitions. A target with fewer groups than `least` left has no line in it.
+#
+# The result of a claim comes from both, and begins with the weakest of these that is true:
+#   "not decided"    runs are missing, or the two tables disagree. Runs are missing until
+#                    every target or CVE that the claim counts has all the planned repetitions
+#                    of `ours` and of `reference`, also if the ones that are there would be
+#                    enough. What they say follows;
+#   "not confirmed"  the second table cannot say it, because too few quiet groups are left of
+#                    a target that the claim needs. What all the runs say follows, and how
+#                    many groups were noisy;
+#   "met", "not met" both say the same.
+least = 5
+
+# ---------------------------------------------------------------- what is measured
+
+[coverage]
+# The number that counts is the branches of llvm-cov, where each outcome of a condition is
+# one, in the files of the library. The harness, the headers of the system and the C++
+# library are left out. Regions and lines are in the records and decide nothing.
+measure = "branches"
+# What counts at a time is everything that was seen in the corpus of the fuzzer until then,
+# also what it removed later, and the seeds. See [states] for what is not seen. Inputs that
+# crash or hang are not in the corpus of any of them, and do not count.
+flags = ["-O3", "-gline-tables-only", "-fprofile-instr-generate", "-fcoverage-mapping", "-fprofile-continuous"]
+# An input that needs longer than this is stopped. What its counters had until then counts.
+timeout = 10
+
+[statistics]
+# At the end of a level: the two-sided test of Mann-Whitney, exact also with ties, of
+# splicefuzz against each of the others on each target, corrected by the method of Holm
+# over all the comparisons of the table. The effect is the A12 of Vargha and Delaney.
+# A fuzzer is called better only if the corrected p is below `significant` and its A12
+# is at least `effect`, which is usually called large. The correction is over the comparisons
+# that are planned, also while some are missing. A fuzzer that died keeps what it had.
+significant = 0.05
+effect = 0.71
+# The band around a median: the narrowest pair of order statistics that has it with this
+# confidence, for any distribution. With 10 runs that is the second and the ninth. With
+# fewer than 6 there is none, and the band is the range.
+band = 0.95
+# The interval of the ratio of two medians, by the percentiles of a bootstrap.
+interval = 0.95
+resamples = 10000
+seed = 8
+# The bugs: the estimate of Kaplan and Meier, where a repetition that did not find the
+# bug is censored at the hour; the mean time restricted to the hour; and the log-rank
+# test, with its exact p from all the ways to divide the repetitions, corrected by Holm
+# over all the comparisons that are planned. "Faster" and "slower" need only the test: the
+# rule with the effect is about coverage. A run that ended early without the bug, because its
+# fuzzer died, is censored at the hour too, and the deaths have a column. The median is never
+# shown alone, and crashes are never counted as bugs.
+
+# ---------------------------------------------------------------- the fuzzers
+
+# {seeds}, {out}, {seed}, {dictionary} and {target} are filled in by the harness. Every
+# command also has `taskset -c CPU` and `prlimit --core=1:1` in front, because this
+# machine gives core dumps to a program. None has a limit of time of its own: the harness
+# ends all of them by the same clock, from the start of the process.
+#
+# Dictionaries: a target that has one in FuzzBench gives it to every fuzzer.
+
+[release]
+# splicefuzz is the archive of the release, as a user downloads it.
+version = "0.8.0"
+name = "release"
+url = "https://github.com/santyxswc/splicefuzz/releases/download/v0.8.0/splicefuzz-0.8.0-x86_64-unknown-linux-musl.tar.gz"
+sha256 = "f93953dd0b2df1763ed4ef2a0ce2a51c7e6c0a5212fd030ae6be0cee9ff1a311"
+
+[tools]
+# What the image of the bench has to have. A run is refused with others.
+clang = "23.1.9"
+aflpp = "5.05c"
+
+[fuzzer.splicefuzz]
+# The defaults. The sandbox is what works in the container, where namespaces are denied:
+# Landlock alone.
+build = "splicefuzz"
+command = ["{splicefuzz}", "fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "--seed", "{seed}", "--quiet"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+corpus = "campaign/queue"
+crashes = ["campaign/crashes", "campaign/hangs"]
+
+[fuzzer.splicefuzz-cmp]
+build = "splicefuzz-cmp"
+command = ["{splicefuzz}", "fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "--seed", "{seed}", "--quiet", "--cmp"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+corpus = "campaign/queue"
+crashes = ["campaign/crashes", "campaign/hangs"]
+
+[fuzzer.aflpp]
+# The defaults: persistent mode with the input in shared memory, which is what its driver
+# for libFuzzer harnesses does, PCGUARD, and the power schedule and the trimming that it
+# comes with. The variables only make it run in a container without a terminal, on the CPU
+# that it is given.
+build = "aflpp"
+command = ["afl-fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "-s", "{seed}"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+corpus = "campaign/default/queue"
+crashes = ["campaign/default/crashes", "campaign/default/hangs"]
+environment = { AFL_NO_UI = "1", AFL_NO_AFFINITY = "1", AFL_SKIP_CPUFREQ = "1", AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES = "1" }
+
+[fuzzer.aflpp-cmplog]
+# instrumentation/README.cmplog.md: a second program built with AFL_LLVM_CMPLOG, given with
+# -c, and -m none.
+build = "aflpp"
+second = "aflpp-cmplog"
+command = ["afl-fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "-s", "{seed}", "-m", "none", "-c", "{second}"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+corpus = "campaign/default/queue"
+crashes = ["campaign/default/crashes", "campaign/default/hangs"]
+environment = { AFL_NO_UI = "1", AFL_NO_AFFINITY = "1", AFL_SKIP_CPUFREQ = "1", AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES = "1" }
+
+[fuzzer.libfuzzer]
+# As FuzzBench runs it: the flags of its fuzzers/libfuzzer/fuzzer.py, all of them and in
+# its order. In the fork mode one process hands out jobs, one after another, and goes on
+# after an input that crashes, hangs or takes too much memory. Without it libFuzzer ends at
+# each crash, and spent most of its time on MD4C starting again. FuzzBench sets four more
+# that are off by default: -ignore_crashes, -keep_seed, and two that libFuzzer calls
+# experimental, -cross_over_uniform_dist and -entropic_scale_per_exec_time. The last one
+# gives slow inputs fewer turns.
+#
+# It takes no random seed, as in FuzzBench. In the fork mode every job would get the same
+# number, and so begin in the same way while there are few inputs: re2, lcms and most targets
+# of the bugs have one seed file. Without it each job takes its own from the clock and its
+# process. So a run of libFuzzer cannot be told from another by a number, and its record has
+# none.
+#
+# One flag is not of FuzzBench: -timeout=25, as in the pilot. FuzzBench leaves the 1200
+# seconds of the default, with which one input that hangs costs 20 minutes, a third of a run
+# of the bugs. It favours libFuzzer.
+# The limit on memory is the default, 2048 MiB, as in FuzzBench. The pilot had 2560.
+build = "libfuzzer"
+command = ["{target}", "-print_final_stats=1", "-close_fd_mask=3", "-fork=1", "-ignore_ooms=1", "-ignore_timeouts=1", "-ignore_crashes=1", "-entropic=1", "-keep_seed=1", "-cross_over_uniform_dist=1", "-entropic_scale_per_exec_time=1", "-detect_leaks=0", "-artifact_prefix={out}/crashes/", "-timeout=25"]
+dictionary = ["-dict={dictionary}"]
+target = ["{out}/corpus", "{seeds}"]
+corpus = "corpus"
+crashes = ["crashes"]
+directories = ["corpus", "crashes", "tmp"]
+# What the job that runs has found. It goes to the corpus when the job ends, after 5 minutes
+# at most, so it is looked at when a state is taken.
+unfinished = "tmp/*/C*/*"
+# The first process ignores SIGINT while a job runs, so the job gets it too, as from a
+# terminal.
+interrupt = "group"
+# Only if the first process ends by itself, which it should not. The record has how often.
+restart = true
+# FuzzBench turns the symbolizer off too. The jobs write in TMPDIR, which is with the rest
+# of the run and counts for its room.
+environment = { ASAN_OPTIONS = "symbolize=0", TMPDIR = "{out}/tmp" }
+
+[bugs]
+# In the level of the bugs splicefuzz saves up to this many inputs for each signal. Its
+# default is 8, and with AddressSanitizer every crash has the same signal, so in a target
+# with more than one bug the ninth crash would not be saved, whatever it shows. It
+# changes what is stored and not what is searched. A record says if a run reached it.
+#
+# The other two have no such option, and this goes against AFL++: it saves a crash only if
+# its trace, where the counts are left out, has an edge that no crash before it had, or lacks
+# one that all of them had. So it can find a second bug on edges that crashed already and
+# not save it. MD4C has three of
+# the six CVEs that count. libFuzzer saves every crash that has another content.
+more = { splicefuzz = ["--max-findings", "1000"] }
+# How often the harness looks for new crashes, in seconds. The time of a bug is the one of
+# the file, not the one of the look. What an input shows is decided by running it again on
+# the builds of bench/cves, by the rule of its cve.toml: first on the one of libFuzzer, and
+# on the one of AFL++ only if that one reports nothing. After the last bug of a target
+# nothing more is looked at.
+look = 1
+
+# ---------------------------------------------------------------- the builds
+
+[build]
+# The flags of FuzzBench for a benchmark of coverage, without -stdlib=libc++: the image has
+# the C++ library of GCC, and all the builds use it.
+flags = ["-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION", "-pthread", "-Wl,--no-as-needed", "-Wl,-ldl", "-Wl,-lm", "-Wno-unused-command-line-argument"]
+optimization = "-O3"
+
+[build.compiler.splicefuzz]
+CC = "splicefuzz-cc"
+CXX = "splicefuzz-c++"
+flags = []
+link = "-fsanitize=fuzzer"
+environment = { SPLICEFUZZ_CMP = "0" }
+
+[build.compiler.splicefuzz-cmp]
+CC = "splicefuzz-cc"
+CXX = "splicefuzz-c++"
+flags = []
+link = "-fsanitize=fuzzer"
+environment = { SPLICEFUZZ_CMP = "1" }
+
+[build.compiler.aflpp]
+CC = "afl-clang-fast"
+CXX = "afl-clang-fast++"
+flags = []
+link = "{no_core} /opt/aflpp/lib/afl/libAFLDriver.a"
+environment = { AFL_QUIET = "1" }
+
+[build.compiler.aflpp-cmplog]
+CC = "afl-clang-fast"
+CXX = "afl-clang-fast++"
+flags = []
+link = "{no_core} /opt/aflpp/lib/afl/libAFLDriver.a"
+environment = { AFL_QUIET = "1", AFL_LLVM_CMPLOG = "1" }
+
+[build.compiler.libfuzzer]
+CC = "clang"
+CXX = "clang++"
+flags = ["-fsanitize=fuzzer-no-link"]
+link = "-fsanitize=fuzzer"
+
+[build.compiler.neutral]
+# Its flags are the ones of [coverage].
+CC = "clang"
+CXX = "clang++"
+flags = []
+link = "{neutral}"
+
+# ---------------------------------------------------------------- the targets
+
+# Five benchmarks of FuzzBench, with the commit that its benchmark.yaml names. The
+# archives of GitHub are named by commit and checked by hash. The seeds are what the
+# scripts of FuzzBench give to its fuzzers, without the empty ones and the ones above
+# 1 MiB; `seeds` has how many there are, how many bytes, and the SHA-256 of the sorted
+# list of their SHA-256, one on each line. bench/eval/targets has how each one is built.
+# `outside` names what is in the repository of the library and is not the library.
+[fuzzbench]
+url = "https://github.com/google/fuzzbench"
+commit = "1e6f3398cb31b0dfb423c9c76ad086fea95e843d"
+
+[target.libpng]
+benchmark = "libpng_libpng_read_fuzzer"
+commit = "cd0ea2a7f53b603d3d9b5b891c779c430047b39a"
+outside = ["contrib/"]
+dictionary = "png.dict"
+seeds = { files = 156, bytes = 134811, sha256 = "6812d756be791e5c2d0cf558b213ae77f6c61d9f3329d8a8ef0ba10beaf387f9" }
+
+[[target.libpng.source]]
+name = "library"
+url = "https://github.com/pnggroup/libpng/archive/cd0ea2a7f53b603d3d9b5b891c779c430047b39a.tar.gz"
+sha256 = "aaf3b337bc96e0a788bea8f3ceb31351ae7228ee43c24421dc82d8b052f359de"
+
+[[target.libpng.source]]
+name = "png.dict"
+url = "https://raw.githubusercontent.com/google/fuzzing/734e55f3cfed1adbb51bf6cb5c65b4c1197b7089/dictionaries/png.dict"
+sha256 = "0884f5b8194cfe386e997fe84bb8bb123948d42aea17b17cd1269310273e92b6"
+
+[target.libxml2]
+benchmark = "libxml2_xml"
+commit = "c7260a47f19e01f4f663b6a56fbdc2dafd8a6e7e"
+outside = ["fuzz/"]
+dictionary = "library/fuzz/xml.dict"
+seeds = { files = 307, bytes = 1399727, sha256 = "43184156b0d1a03d74d8435f08afe7ab318326b06ac88a10ba0569a6525976f7" }
+
+[[target.libxml2.source]]
+name = "library"
+url = "https://github.com/GNOME/libxml2/archive/c7260a47f19e01f4f663b6a56fbdc2dafd8a6e7e.tar.gz"
+sha256 = "082fdf8d09c08e069de6d6bc3651a441229863fe8b4c2aeeb65067f85dc94c9c"
+
+[target.lcms]
+benchmark = "lcms_cms_transform_fuzzer"
+commit = "f0d963261b28253999e239a844ac74d5a8960f40"
+outside = []
+dictionary = "icc.dict"
+seeds = { files = 1, bytes = 800, sha256 = "89f1ff53acb495276619f55b4716e5289c1c9f76b85f0b5cecc291a9bd530149" }
+
+[[target.lcms.source]]
+name = "library"
+url = "https://github.com/mm2/Little-CMS/archive/f0d963261b28253999e239a844ac74d5a8960f40.tar.gz"
+sha256 = "d7fed18cd9dc07f6b6553ff7a250fe671951534eb91ef63aab63702c772faf6c"
+
+[[target.lcms.source]]
+name = "cms_transform_fuzzer.cc"
+url = "https://raw.githubusercontent.com/google/fuzzbench/1e6f3398cb31b0dfb423c9c76ad086fea95e843d/benchmarks/lcms_cms_transform_fuzzer/cms_transform_fuzzer.cc"
+sha256 = "5f0f203ae4659cc1ee9300d1f2b47377537af49eb9e59180864f944275813708"
+
+[[target.lcms.source]]
+name = "seed"
+url = "https://raw.githubusercontent.com/google/fuzzbench/1e6f3398cb31b0dfb423c9c76ad086fea95e843d/benchmarks/lcms_cms_transform_fuzzer/seeds/seed"
+sha256 = "532fb222673f2f688570586f98a9550dcab222a0353d3978481334449c0dfd84"
+
+[[target.lcms.source]]
+name = "icc.dict"
+url = "https://raw.githubusercontent.com/google/fuzzing/734e55f3cfed1adbb51bf6cb5c65b4c1197b7089/dictionaries/icc.dict"
+sha256 = "5b84a373a1163ebc66a26cf4429688c7e062e19a233ad37b36c60a44fe2e64a9"
+
+[target.libjpeg-turbo]
+# The benchmark has no dictionary.
+benchmark = "libjpeg-turbo_libjpeg_turbo_fuzzer"
+commit = "3b19db4e6e7493a748369974819b4c5fa84c7614"
+outside = ["fuzz/"]
+seeds = { files = 3066, bytes = 6902995, sha256 = "26744ec5602dc57c0fd6836805c4357f328b305f60dcd2f79e1c82d07f705a91" }
+
+[[target.libjpeg-turbo.source]]
+name = "library"
+url = "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/3b19db4e6e7493a748369974819b4c5fa84c7614.tar.gz"
+sha256 = "6155ccb053518142504c597d41e07030bdf2592346b64dcd5e74c67434cf9a45"
+
+[[target.libjpeg-turbo.source]]
+name = "corpora"
+url = "https://github.com/libjpeg-turbo/seed-corpora/archive/7c9ea5ffaac76ef618657978c9fdfa845d310b93.tar.gz"
+sha256 = "0b946b597bb57aab03a33a57200971f8e4cc67d4b320fdeea7437b347991cbfb"
+
+[target.re2]
+benchmark = "re2_fuzzer"
+commit = "b025c6a3ae05995660e3b882eb3277f4399ced1a"
+outside = []
+dictionary = "regexp.dict"
+seeds = { files = 1, bytes = 2, sha256 = "be7e92e42c9046611d779530980e8cb4c9e78f594edd5add7883e8a62049086d" }
+
+[[target.re2.source]]
+name = "library"
+url = "https://github.com/google/re2/archive/b025c6a3ae05995660e3b882eb3277f4399ced1a.tar.gz"
+sha256 = "ea71a7ea0780e6f414a6851422678ed47dda4dd70530f8ae815a40534f7bb886"
+
+[[target.re2.source]]
+name = "target.cc"
+url = "https://raw.githubusercontent.com/google/fuzzbench/1e6f3398cb31b0dfb423c9c76ad086fea95e843d/benchmarks/re2_fuzzer/target.cc"
+sha256 = "caf6235712588f0fce5e9a784982f21bacfe01723de1fa0a76a71f08ea4fae42"
+
+[[target.re2.source]]
+name = "regexp.dict"
+url = "https://raw.githubusercontent.com/google/fuzzing/734e55f3cfed1adbb51bf6cb5c65b4c1197b7089/dictionaries/regexp.dict"
+sha256 = "7bce490bf37beac310bee2577d8e66f4a1f5d5929a11ca985a564dbdba937854"
+
+# The libraries of the bug bench are described in bench/cves, by commit and hash, with
+# their seeds and dictionaries. The version of libxml2 there is not the one of above, so it
+# has another name here.
+[cves]
+"c-ares" = "c-ares"
+"cjson" = "cjson"
+"libplist" = "libplist"
+"libxml2-2.9.2" = "libxml2"
+"md4c" = "md4c"
+"oniguruma" = "oniguruma"
+"openssl" = "openssl"
+
+# ---------------------------------------------------------------- the trial
+
+[trial]
+# What the trial changed, of what was written before it. No target, fuzzer, seed, time,
+# threshold or test was chosen or changed because of a number of it.
+changed = [
+    "The profile of the neutral program is written while it runs (%c). Without it, what an input that crashes had reached was lost.",
+    "libFuzzer runs in its fork mode with the flags of FuzzBench. It had been started again after each crash, and spent most of its time on MD4C with that.",
+    "The time of a crash is when its file was made, and not when it was changed.",
+    "The crashes are looked at in another thread.",
+    "libFuzzer has symbolize=0, as the other two set it by themselves.",
+    "The log of afl-fuzz is cut in the middle. On a fast target it would have filled the memory where the fuzzers write in a few hours.",
+    "A run stops with an error if that memory is almost full.",
+    "A time below `shortest` is not judged by the rule about noise.",
+]
+# Then the scripts were reviewed, before any run of this file. That changed: AFL++ is 5.05c
+# and not 5.03c, the level `disk`, the waves with whole groups, the looks every few seconds
+# at what a fuzzer saves, the crashes that are kept, the CPU of the container, what a record
+# says about the machine and the scripts, and the words of an answer in [noise].
+#
+# The second trial changed one thing: the record of a cut has how long the run had been. It
+# also showed that libFuzzer spent 90 % of its time on MD4C starting again, because each
+# start ran the whole corpus. So it runs in the fork mode now, as FuzzBench runs it, on every
+# target of both kinds. A short trial of libFuzzer alone followed, on the same four targets.
+# Since then the time of a crash is when its file was made, and not its last change: a crash
+# that is found again is written into the same file.
+#
+# A second review changed the last things: libFuzzer takes no random seed, a claim is not
+# answered while runs are missing, a record has the digest of the scripts that Python had
+# loaded and the stamps of the builds, and the records say when a stop split a group.
+#
+# What the first trial showed and changed nothing, because the words of the goal were there
+# before: the seeds of libjpeg-turbo reach almost everything that a short run reaches, so its
+# ratio in O2 can hardly be below the threshold. The ratio of what was added to the seeds
+# is in the same table for this. And the memory where the fuzzers write matters more than
+# was thought for splicefuzz: on a disk it ran several times fewer inputs per second in the
+# first minute of libxml2, and the other two did not lose like that. It stays, for the
+# reason in [machine].

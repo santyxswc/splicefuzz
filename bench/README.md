@@ -5,14 +5,18 @@ What splicefuzz is compared with, and on what. Nothing here is part of the progr
 - [`speed/`](speed): two small harnesses and a script that measures executions per second. The figures are in [`docs/performance.md`](../docs/performance.md).
 - [`cves/`](cves/README.md): known bugs in pinned versions of real libraries, and a script that fetches, builds and runs them.
 - [`ablation/`](ablation): splicefuzz against itself, with one thing changed at a time, on the roadblocks and on four of the libraries of `cves/`. The table is in [`docs/ablation.md`](../docs/ablation.md).
+- [`eval/`](eval): splicefuzz next to AFL++ and libFuzzer, on five libraries of FuzzBench and on the bugs of `cves/`, by a protocol that was written first. It is explained in [`docs/evaluation.md`](../docs/evaluation.md).
 - [`triage/`](triage/README.md): how good the groups of `splicefuzz triage` are, on bugs whose truth is known, next to CASR. The tables are in [`docs/triage.md`](../docs/triage.md#how-good-the-grouping-is).
 - `machine.py`: what the scripts write about the machine.
+- `stats.py`: the statistics of the ablation and of the evaluation, with their tests in `test_stats.py`.
 
-The fuzzers here are AFL++ 5.03c, the libFuzzer of clang 23, and splicefuzz. The bug bench builds its libraries for splicefuzz, which the ablation uses, and does not run it on them next to the others yet.
+The fuzzers here are AFL++ 5.05c, the libFuzzer of clang 23, and splicefuzz. The evaluation runs libFuzzer in its fork mode, with the flags of FuzzBench; the pilot of `cves/` started it again after each crash. `cves/` builds its libraries for splicefuzz too, which the ablation and the evaluation use, and does not run it on them itself.
+
+**The older measurements were made with AFL++ 5.03c**, which the image had until 0.8.0: the ones of [the speed](../docs/performance.md) and the [pilot of the bugs](cves/README.md). They were not made again. The ablation and the triage do not run AFL++.
 
 ## The image
 
-Everything runs in the image `splicefuzz-bench`, which is the development image with AFL++, CASR and a few build tools on top. AFL++ is compiled from the commit of its tag `v5.03c`, and the archive is checked against a SHA-256 in [`builder/bench.Dockerfile`](../builder/bench.Dockerfile). It is AGPL-3.0, so it runs as a separate program and nothing of it is copied here ([ADR 0003](../docs/adr/0003-aflpp-as-design-reference.md)).
+Everything runs in the image `splicefuzz-bench`, which is the development image with AFL++, CASR and a few build tools on top. AFL++ is compiled from the commit of its tag `v5.05c`, and the archive is checked against a SHA-256 in [`builder/bench.Dockerfile`](../builder/bench.Dockerfile). It is AGPL-3.0, so it runs as a separate program and nothing of it is copied here ([ADR 0003](../docs/adr/0003-aflpp-as-design-reference.md)).
 
 [CASR](https://github.com/ispras/casr) 2.13.1 is what the triage is compared with. It is the program that its project releases, checked against a SHA-256 in the same file. It is Apache-2.0, and its license is next to it in the image. Only `casr-san`, `casr-ubsan` and `casr-cluster` are installed, which add about 10 MB. It runs as a separate program too, and nothing of it is copied or linked. The image has no GDB, so CASR can only be asked about crashes with a report of a sanitizer.
 
@@ -86,14 +90,14 @@ Without names, each command takes all the targets. A run ends when it has found 
 ./dev.sh bench bench/cves/bench.py build splicefuzz-cmp c-ares md4c oniguruma libxml2
 ```
 
-It takes the place of the compiler under its names `splicefuzz-cc` and `splicefuzz-c++`, as in [any build system](../docs/cli.md#in-a-build-system). There is no function for it in `RUNNERS` yet.
+It takes the place of the compiler under its names `splicefuzz-cc` and `splicefuzz-c++`, as in [any build system](../docs/cli.md#in-a-build-system). There is no function for it in `RUNNERS`: [the evaluation](#evaluation) runs it next to the others.
 
 ## Ablation
 
 It needs the program and the four libraries that the two sections above build:
 
 ```sh
-./dev.sh bench python3 -B bench/ablation/test_stats.py       # the statistics, against values worked by hand
+./dev.sh bench python3 -B bench/test_stats.py       # the statistics, against values worked by hand
 ./dev.sh bench bench/ablation/ablation.py run --cpus 4,5,6,7 --output bench/ablation/results/DATE.json
 ./dev.sh bench bench/ablation/ablation.py table bench/ablation/results/DATE.json
 ```
@@ -113,6 +117,47 @@ The second one runs 800 campaigns, one at a time on each of the CPUs, which take
 `table` prints the tables of any of them.
 
 **To add a configuration,** write an entry in `SWITCHES` or `COMPARISONS` of `ablation.py`. **To add a target,** write its budget in `BUDGETS` or its name in `COMPARED`: the name is the one of a roadblock or of a directory of `cves/`.
+
+## Evaluation
+
+[`docs/evaluation.md`](../docs/evaluation.md) says what is measured and why. [`eval/protocol.toml`](eval/protocol.toml) decides everything, and the scripts only follow it.
+
+**The protocol is not changed after a run.** Every record has its hash, and the scripts refuse to go on with, or to report, runs of another one. A new measurement is a new file.
+
+```sh
+./dev.sh bench-fetch --eval                    # the only step with network
+./dev.sh bench bench/eval/eval.py build        # every target for every fuzzer, and the neutral programs
+./dev.sh bench bench/eval/eval.py cost         # what each level costs in hours of a core
+```
+
+splicefuzz is not built here. It is the archive of the release, checked against the hash of the protocol.
+
+**To run a level,** give the container more than it has by default. The fuzzers write to its `/tmp`, which is in its memory. The level `main` takes 8.5 days on six cores, so detach it:
+
+```sh
+SPLICEFUZZ_CPUS=10 SPLICEFUZZ_MEMORY=24g SPLICEFUZZ_TMP=6g \
+    nohup ./dev.sh bench bench/eval/eval.py run main --cores 2-7 >main.log 2>&1 &
+```
+
+Fewer `--cores` need less of all three: a CPU for each core and four for the harness, which refuses to run with less. With other than six cores the groups are divided in another way. The level `disk` writes in the volume and not in `/tmp`. `--batches 1-3` does only those repetitions. To stop it, send SIGTERM to its container (`docker stop`). The same command goes on. What was running is done again from its start, and its record says so. The runs of a level can be done on several days.
+
+**The coverage is measured afterwards,** on any cores and at any time:
+
+```sh
+./dev.sh bench bench/eval/eval.py replay main --cores 2-4
+./dev.sh bench bench/eval/eval.py collect main bench/eval/results/DATE-main.json
+./dev.sh bench bench/eval/eval.py report bench/eval/results/DATE-*.json --document docs/evaluation.md
+```
+
+The level `bugs` needs no `replay`. `report` takes one file for each level, refuses records that other scripts or other builds made unless it has `--mixed`, and fills the places of the document. The ones of a level that it was not given say "not measured yet". Every table has the number of repetitions, and one with fewer than planned stands out.
+
+**To try the scripts,** write `--trial` after `eval.py` in each command. It uses `trial.toml`: minutes, other seeds, and a place of its own in the volume. Its numbers are no result, and `report` refuses to write them into the document.
+
+```sh
+./dev.sh bench python3 -B bench/eval/test_eval.py     # what the scripts compute
+```
+
+What it leaves is in `/bench/eval` of the volume. Each run has a directory with its record, the log of the fuzzer, and an archive with the new inputs of each quarter of an hour. `crashes.tar.xz` has the inputs that crashed or hung in a level of coverage. How much that is depends on what the fuzzers find, so look at it after the first batch: `./dev.sh bench du -sh /bench/eval`.
 
 ## Triage
 

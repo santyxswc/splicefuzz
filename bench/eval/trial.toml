@@ -1,0 +1,43 @@
+# A trial of the scripts of the evaluation, in minutes. It takes everything from
+# protocol.toml but what is here: fewer runs, shorter, and with seeds that the protocol
+# does not use. What it measures is no result, eval.py keeps it apart, and it refuses to
+# write it into docs/evaluation.md.
+
+base = "protocol.toml"
+name = "trial"
+is_trial = true
+levels = ["main", "bugs", "disk"]
+
+[level.main]
+targets = ["libpng", "libxml2"]
+repetitions = 2
+seconds = 135
+seed = 900000
+core_hours = 0.6
+
+[level.bugs]
+targets = ["cjson", "md4c"]
+repetitions = 1
+seconds = 120
+seed = 910000
+core_hours = 0.2
+
+[level.disk]
+repetitions = 1
+seconds = 90
+seed = 920000
+core_hours = 0.05
+
+[cost]
+first = 0.8
+second = 0.05
+
+[states]
+every = 60
+look = 2
+
+[noise]
+shortest = 30
+
+[machine]
+memory_directory = 200
