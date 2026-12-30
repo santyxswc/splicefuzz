@@ -10,7 +10,7 @@
 //! @brief The library, called as another program would.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use splicefuzz::repro::Symbolizer;
 use splicefuzz::triage::ErrorKind;
@@ -19,6 +19,7 @@ use splicefuzz::{
     ReproReport, Verdict,
 };
 use splicefuzz_e2e::program;
+use splicefuzz_store::StoreError;
 
 use crate::cmin::Never;
 use crate::support::{LONG, completed, crashed};
@@ -200,9 +201,20 @@ fn nothing_of_a_checkpoint_is_read_before_the_engine_is_confined() {
         options
     };
     splicefuzz::fuzz(options(false), Never, ()).unwrap();
+    // With the other tests in one process, the directory can be in use for a moment
+    // after its campaign ended. A child that another test starts has the descriptor
+    // of the lock from when it was forked until it executes its program.
     let resume = |confine_engine| {
-        let resumed = splicefuzz::resume(options(confine_engine), &[], Never, ());
-        resumed.unwrap_err()
+        let start = Instant::now();
+        loop {
+            let resumed = splicefuzz::resume(options(confine_engine), &[], Never, ());
+            let error = resumed.unwrap_err();
+            let in_use = matches!(error, Error::Output(StoreError::InUse { .. }));
+            if !in_use || start.elapsed() > LONG {
+                return error;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     };
     // Whoever reads one of these finds an error. An engine with the threads of this
     // process cannot be confined, so that is the error of one that is confined first.
