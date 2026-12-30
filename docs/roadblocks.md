@@ -2,25 +2,27 @@
 
 A roadblock is a place in a program that random changes of an input do not get through. Each one here is a small program with one obstacle and a bug behind it, in [`targets/`](../targets/README.md). A campaign has solved it when it finds the bug.
 
-This table says what each configuration of splicefuzz solves with a budget of executions, over **50 campaigns of each kind, with the seeds 1 to 50** for the random decisions. All the other options have their defaults, except for `--max-len 48`.
+This table says what each configuration solves with a budget of executions. **The first five columns are splicefuzz, over 50 campaigns of each kind, with the seeds 1 to 50** for the random decisions. All the other options have their defaults, except for `--max-len 48`. **The last five are AFL++ 5.05c and the libFuzzer of clang 23, over 10 campaigns of each kind, with the seeds 1 to 10.** What they show is [below](#next-to-afl-and-libfuzzer).
 
-| Roadblock | `--blind` | Coverage | Coverage, `--no-splice` | Coverage and a dictionary | Coverage and comparisons |
-| --- | --- | --- | --- | --- | --- |
-| `magic-bytes`: a word of four bytes, compared one byte at a time | 0 of 50 | **50 of 50** | 50 of 50 | has none | **50 of 50** |
-| `whole-word`: a word of eight bytes, compared all at once | 0 of 50 | 0 of 50 | not tried | **50 of 50** | **50 of 50** |
-| `two-halves`: two marks of eight bytes, each compared all at once, and each in another seed | 0 of 50 | **50 of 50** | 0 of 50 | has none | **50 of 50** |
-| `magic-32`: a number of 32 bits, compared all at once | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `magic-64`: a number of 64 bits, most significant byte first | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `long-block`: 20 bytes, compared by `memcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `string`: a word of twelve letters, compared by `strcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `many-cases`: a `switch` with forty numbers of 32 bits, and one leads to the bug | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `checksum`: a checksum of the rest of the input | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** |
-| `decimal`: a number that the input has in decimal | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** |
-| `checksum-word`: a word of four bytes, in what a checksum protects | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** |
+| Roadblock | `--blind` | Coverage | Coverage, `--no-splice` | Coverage and a dictionary | Coverage and comparisons | AFL++ | AFL++ with CmpLog | AFL++ with CmpLog at `-l 3AT` | libFuzzer | libFuzzer with a value profile |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `magic-bytes`: a word of four bytes, compared one byte at a time | 0 of 50 | **50 of 50** | 50 of 50 | has none | **50 of 50** | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** |
+| `whole-word`: a word of eight bytes, compared all at once | 0 of 50 | 0 of 50 | not tried | **50 of 50** | **50 of 50** | 0 of 10 | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** |
+| `two-halves`: two marks of eight bytes, each compared all at once, and each in another seed | 0 of 50 | **50 of 50** | 0 of 50 | has none | **50 of 50** | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** | 0 of 10 |
+| `magic-32`: a number of 32 bits, compared all at once | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** |
+| `magic-64`: a number of 64 bits, most significant byte first | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** |
+| `long-block`: 20 bytes, compared by `memcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | **10 of 10** | **10 of 10** | **10 of 10** | **10 of 10** |
+| `string`: a word of twelve letters, compared by `strcmp` | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | **10 of 10** | **10 of 10** | **6 of 10** | **9 of 10** |
+| `many-cases`: a `switch` with forty numbers of 32 bits, and one leads to the bug | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | 0 of 10 | 0 of 10 | **1 of 10** | **2 of 10** |
+| `checksum`: a checksum of the rest of the input | 0 of 50 | 0 of 50 | not tried | has none | **50 of 50** | 0 of 10 | 0 of 10 | **10 of 10** | 0 of 10 | 0 of 10 |
+| `decimal`: a number that the input has in decimal | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** | 0 of 10 | 0 of 10 | **10 of 10** | 0 of 10 | 0 of 10 |
+| `checksum-word`: a word of four bytes, in what a checksum protects | 0 of 50 | 0 of 50 | not tried | has none | **0 of 50** | 0 of 10 | 0 of 10 | 0 of 10 | 0 of 10 | 0 of 10 |
 
-"Coverage and comparisons" is a target that was built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) and a campaign with `--cmp --auto-dictionary`. They are off by default. **The last two rows are not solved by anything here**, and [below](#what-comparisons-do-not-buy) is why, and what to do.
+"Coverage and comparisons" is a target that was built with [`splicefuzz cc --cmp`](cli.md#what-a-target-compares) and a campaign with `--cmp --auto-dictionary`. They are off by default. **The last two rows are not solved by any configuration of splicefuzz**, and [below](#what-comparisons-do-not-buy) is why, and what to do. AFL++ solves one of them, `decimal`.
 
-These are the executions until the first crash, and the budget of the campaigns that did not find it:
+The fuzzers have no dictionary in these columns. With the one of `whole-word`, all five get through it in 10 of 10.
+
+These are the executions until the first crash, and the budget of the campaigns that did not find it. The rows of AFL++ and libFuzzer are the last ones, and only the ones where a campaign got through. **[They do not count executions in the same way](#how-each-one-counts).** Ten campaigns are too few for the column "45 of 50".
 
 | Roadblock and configuration | Budget | Half need less than | 45 of 50 | Slowest | The seeds 1 to 10 |
 | --- | --- | --- | --- | --- | --- |
@@ -47,15 +49,117 @@ These are the executions until the first crash, and the budget of the campaigns 
 | The six from `magic-32` to `checksum`, coverage | 20 000 | none | none | none | none |
 | `decimal` and `checksum-word`, coverage | 50 000 | none | none | none | none |
 | All these eight, `--blind` | 10 000 | none | none | none | none |
+| `magic-bytes`, AFL++ | 750 000 | 11 572 | — | 63 445 | 12 943, 1 966, 12 274, 1 627, 5 607, 18 423, 25 654, 10 869, 3 890, 63 445 |
+| `magic-bytes`, AFL++ with CmpLog | 750 000 | 8 542 | — | 41 808 | 2 467, 18 829, 2 923, 9 163, 7 922, 15 294, 12 550, 41 808, 2 064, 2 770 |
+| `magic-bytes`, AFL++ with CmpLog at `-l 3AT` | 750 000 | 9 965 | — | 37 713 | 15 836, 9 248, 5 592, 2 670, 12 043, 11 188, 5 394, 9 409, 37 713, 10 521 |
+| `magic-bytes`, libFuzzer | 750 000 | 46 902 | — | 159 175 | 4 281, 96 769, 98 605, 17 980, 32 026, 159 175, 7 640, 48 824, 62 934, 44 979 |
+| `magic-bytes`, libFuzzer with a value profile | 750 000 | 29 931 | — | 55 739 | 32 835, 28 663, 31 199, 35 231, 23 431, 20 087, 7 078, 55 739, 17 305, 33 372 |
+| `whole-word`, AFL++ with CmpLog | 100 000 | 88 | — | 251 | 75, 251, 173, 27, 136, 61, 101, 31, 44, 138 |
+| `whole-word`, AFL++ with CmpLog at `-l 3AT` | 100 000 | 44 | — | 44 | 44, 44, 28, 44, 44, 44, 44, 28, 44, 44 |
+| `whole-word`, libFuzzer | 100 000 | 3 150 | — | 15 361 | 1 346, 15 361, 578, 4 345, 1 629, 3 256, 418, 5 824, 3 045, 13 285 |
+| `whole-word`, libFuzzer with a value profile | 100 000 | 1 490 | — | 9 260 | 1 799, 3 064, 541, 9 260, 1 181, 22, 590, 2 002, 787, 1 981 |
+| `whole-word` and its dictionary, AFL++ | 100 000 | 415 | — | 3 350 | 3 350, 490, 367, 359, 76, 293, 652, 221, 463, 959 |
+| `whole-word` and its dictionary, AFL++ with CmpLog | 100 000 | 516 | — | 1 355 | 1 355, 382, 1 153, 598, 248, 518, 330, 514, 106, 938 |
+| `whole-word` and its dictionary, AFL++ with CmpLog at `-l 3AT` | 100 000 | 36 | — | 44 | 44, 28, 44, 44, 28, 44, 28, 44, 28, 28 |
+| `whole-word` and its dictionary, libFuzzer | 100 000 | 674 | — | 1 523 | 366, 1 523, 761, 587, 1 204, 44, 389, 1 319, 492, 844 |
+| `whole-word` and its dictionary, libFuzzer with a value profile | 100 000 | 352 | — | 820 | 632, 355, 348, 34, 500, 112, 316, 819, 820, 249 |
+| `two-halves`, AFL++ | 100 000 | 20 122 | — | 72 989 | 8 481, 5 605, 72 989, 3 416, 31 762, 53 451, 63 190, 5 849, 56 835, 3 208 |
+| `two-halves`, AFL++ with CmpLog | 100 000 | 88 | — | 98 | 77, 85, 88, 89, 92, 89, 98, 87, 84, 76 |
+| `two-halves`, AFL++ with CmpLog at `-l 3AT` | 100 000 | 184 | — | 230 | 161, 217, 172, 173, 194, 221, 230, 171, 216, 160 |
+| `two-halves`, libFuzzer | 100 000 | 15 740 | — | 69 992 | 15 077, 10 881, 42 948, 12 003, 55 346, 2 332, 16 403, 60 058, 2 022, 69 992 |
+| `magic-32`, AFL++ with CmpLog | 20 000 | 8 | — | 8 | 8, 8, 8, 8, 8, 8, 8, 8, 8, 8 |
+| `magic-32`, AFL++ with CmpLog at `-l 3AT` | 20 000 | 28 | — | 36 | 20, 20, 36, 36, 20, 36, 36, 20, 36, 20 |
+| `magic-32`, libFuzzer | 20 000 | 757 | — | 1 754 | 1 575, 872, 642, 1 754, 485, 346, 1 568, 1 040, 65, 383 |
+| `magic-32`, libFuzzer with a value profile | 20 000 | 1 008 | — | 3 174 | 3 174, 3 082, 878, 809, 1 138, 1 380, 2 074, 587, 766, 127 |
+| `magic-64`, AFL++ with CmpLog | 20 000 | 90 | — | 191 | 155, 101, 155, 73, 55, 61, 144, 67, 79, 191 |
+| `magic-64`, AFL++ with CmpLog at `-l 3AT` | 20 000 | 45 | — | 45 | 45, 29, 29, 45, 45, 45, 45, 45, 45, 45 |
+| `magic-64`, libFuzzer | 20 000 | 4 889 | — | 10 907 | 6 905, 5 993, 4 441, 2 059, 10 907, 5 337, 4 112, 2 490, 969, 5 710 |
+| `magic-64`, libFuzzer with a value profile | 20 000 | 1 564 | — | 7 282 | 1 334, 768, 1 118, 335, 1 060, 2 030, 1 793, 4 705, 4 074, 7 282 |
+| `long-block`, AFL++ with CmpLog | 20 000 | 75 | — | 457 | 154, 29, 130, 79, 71, 247, 457, 61, 32, 57 |
+| `long-block`, AFL++ with CmpLog at `-l 3AT` | 20 000 | 74 | — | 176 | 74, 26, 170, 74, 128, 176, 26, 176, 26, 26 |
+| `long-block`, libFuzzer | 20 000 | 1 005 | — | 2 335 | 366, 1 059, 1 533, 951, 98, 1 799, 2 335, 791, 478, 1 827 |
+| `long-block`, libFuzzer with a value profile | 20 000 | 1 773 | — | 6 040 | 241, 6 040, 480, 966, 1 733, 1 813, 2 416, 230, 3 060, 5 509 |
+| `string`, AFL++ with CmpLog | 20 000 | 121 | — | 415 | 294, 415, 178, 30, 92, 64, 104, 282, 46, 138 |
+| `string`, AFL++ with CmpLog at `-l 3AT` | 20 000 | 206 | — | 348 | 196, 327, 123, 215, 348, 187, 336, 101, 254, 134 |
+| `string`, libFuzzer | 20 000 | 19 024 | — | none | 19 540, 707, 4 228, none, none, 2 443, none, 15 232, 18 509, none |
+| `string`, libFuzzer with a value profile | 20 000 | 11 840 | — | none | 13 045, 10 764, 16 540, 8 928, 14 308, 8 606, 12 589, 7 093, 11 091, none |
+| `many-cases`, libFuzzer | 20 000 | none | — | none | none, none, none, none, none, none, none, none, 8 082, none |
+| `many-cases`, libFuzzer with a value profile | 20 000 | none | — | none | none, 2 374, none, none, none, none, none, none, none, 4 065 |
+| `decimal`, AFL++ with CmpLog at `-l 3AT` | 50 000 | 10 | — | 12 | 7, 12, 7, 7, 12, 12, 7, 12, 12, 7 |
+| `checksum`, AFL++ with CmpLog at `-l 3AT` | 20 000 | 144 | — | 202 | 144, 143, 191, 143, 140, 141, 191, 138, 202, 187 |
 
-A row with "none" says that no campaign got through in that budget, and not that none ever would. The compiler is clang 23. The [executor](cli.md#how-an-input-is-run) is the default one: the forkserver with coverage, and a new process for each input with `--blind`. It takes no part in the result. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md). This prints them again, with the execution of each seed, and takes about two hours:
+A row with "none" says that no campaign got through in that budget, and not that none ever would. The compiler is clang 23. The rest of this paragraph is about splicefuzz. The [executor](cli.md#how-an-input-is-run) is the default one: the forkserver with coverage, and a new process for each input with `--blind`. It takes no part in the result. These numbers do not depend on the machine, because a campaign with a budget in executions [can be repeated](reproducibility.md). This prints them again, with the execution of each seed, and takes about two hours:
 
 ```sh
 ./dev.sh cargo nextest run --cargo-profile release --locked --package splicefuzz-cli \
     --run-ignored only --success-output final -E 'test(/^roadblock_seeds::/)'
 ```
 
-**The gates.** CI runs the first ten seeds of each cell with a number, in the job "Roadblocks", except for `magic-bytes` with `--no-splice`, and `magic-bytes` and `two-halves` with comparisons. It also runs `whole-word` with only one of the two uses of the comparisons, and with none. A configuration that solves a roadblock has to do it in all of the ten, and one that does not in none. Also the two that are not solved have a gate, so that this table is changed when that changes. [`roadblocks.rs`](../crates/splicefuzz-cli/tests/suite/roadblocks.rs) reads the budgets from [`manifest.toml`](../targets/manifest.toml). It also fails if one of the campaigns that find the bug needs more than a quarter of its budget, or more than the whole budget of a blind one. A blind campaign has a smaller budget because it always spends all of it, with a new process for each input. In the gates it also has `--sandbox off`, because a start in the sandbox takes about twice as long and [changes none of these numbers](performance.md#what-a-start-costs-and-what-was-saved). All the gates took 21 minutes on twelve of the 16 threads of a Ryzen 7 5700G, and the other checks of the project ran for part of that time.
+**The gates** are about splicefuzz only. CI runs the first ten seeds of each cell with a number, in the job "Roadblocks", except for `magic-bytes` with `--no-splice`, and `magic-bytes` and `two-halves` with comparisons. It also runs `whole-word` with only one of the two uses of the comparisons, and with none. A configuration that solves a roadblock has to do it in all of the ten, and one that does not in none. Also the two that are not solved have a gate, so that this table is changed when that changes. [`roadblocks.rs`](../crates/splicefuzz-cli/tests/suite/roadblocks.rs) reads the budgets from [`manifest.toml`](../targets/manifest.toml). It also fails if one of the campaigns that find the bug needs more than a quarter of its budget, or more than the whole budget of a blind one. A blind campaign has a smaller budget because it always spends all of it, with a new process for each input. In the gates it also has `--sandbox off`, because a start in the sandbox takes about twice as long and [changes none of these numbers](performance.md#what-a-start-costs-and-what-was-saved). All the gates took 21 minutes on twelve of the 16 threads of a Ryzen 7 5700G, and the other checks of the project ran for part of that time.
+
+## Next to AFL++ and libFuzzer
+
+**AFL++ solves `decimal`, and splicefuzz does not.** With `-l 3AT`, its CmpLog tries transformations: it takes a text without digits for the number 0, and writes the right number in its place, in decimal. Half of the campaigns need less than 10 executions. This is not on by default. With CmpLog as it is, and with the `-l 2AT` that its documentation advises for one of several instances, it gets through in none of ten. In this version the letters have an effect only at level 3.
+
+**AFL++ is also sooner in some that both solve**, although [the counts are not the same](#how-each-one-counts). With CmpLog, half of its campaigns need 121 executions for `string`, and splicefuzz 366. It takes the word together with the zero that ends it, so putting it at the start is enough. On `magic-bytes`, half need less than 11 572 without comparisons, and 28 960 with splicefuzz. It adds up to 35 to a byte, and no letter of the word is further than that from the `A` of the seed. The numbers of both go so far apart that ten campaigns do not settle this one. splicefuzz with comparisons needs 803.
+
+**`checksum-word` is solved by none of them, as the program is.** But the compiler of AFL++ always defines `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`, and this program has no checksum then. Whoever builds it with `afl-clang-fast` and nothing else gets through with CmpLog, in 12 executions with every seed. That is what is [advised below](#what-comparisons-do-not-buy) for splicefuzz, where it has to be asked for. What is found does not crash the program with its checksum. In the table AFL++ has the program with the checksum, like the others.
+
+**What splicefuzz solves and the others do not, in these budgets:**
+
+- **`many-cases`.** AFL++ with CmpLog gets through in none of ten. Its compiler splits the `switch` into comparisons of one byte before it adds the calls that log them. The program has 157 of those calls, and none has a whole number, so there is nothing to write. Five times the budget does not change it, nor does splitting the `switch` in the program that is fuzzed too. libFuzzer is told only the two cases next to the value of the input, and has to come near the right one first. **Ten times the budget is enough for it**: 10 of 10 then, and 9 of 10 with a value profile.
+- **`checksum`.** The log of CmpLog has the right sum. But AFL++ trims an entry before it looks at its comparisons, here to a few bytes, and the sum belongs in the bytes 20 to 23. **Without trimming it gets through in 10 of 10**, and half of the campaigns need less than 25 executions. Level 3 does not trim, and gets through too. splicefuzz does not trim by default. libFuzzer has the same trouble, because it puts a shorter input that does the same in the place of an entry. With a million executions it gets through in 5 of 10, and in 10 of 10 with a value profile.
+- **`string`, always.** libFuzzer gets through in 6 of 10, and half of the campaigns need nearly all of the budget. The word that it is told is only as long as the shorter of the two strings, so it has to make the first one longer before. With ten times the budget it is 10 of 10.
+- **`two-halves`** is solved by all, except by libFuzzer with a value profile. That one keeps more than 200 inputs that are closer to a mark, and the two seeds that have one are seldom joined among them. This is what the size of its corpus suggests, and was not tried by itself. With ten times the budget it is 5 of 10.
+
+**The budgets are the ones of splicefuzz**, and that decides some of these cells. They were chosen before this comparison, from what splicefuzz needs with comparisons. libFuzzer runs in one process and makes 100 000 executions in about half a second here. The 200 000 that `many-cases` takes are cheap for it. So a 0 in its columns says that it needs more executions than that, and nothing about time. `decimal` stays hard for it: with a million executions it is 0 of 10, and 3 of 10 with a value profile. `checksum-word` was not tried with more.
+
+**AFL++ without CmpLog gets through the same as splicefuzz without comparisons.** Both see only edges. splicefuzz is sooner in `two-halves`, with 1 322 executions for half of the campaigns and not 20 122. It has a stage that joins two entries. The one of AFL++ is off by default, and its random changes copy a part of another entry, seldom to the right place. With the dictionary of `whole-word` it is 90 and 415.
+
+### How each one counts
+
+An execution is what each fuzzer calls one. **No number was corrected.**
+
+| Fuzzer | What is in the number | What is not |
+| --- | --- | --- |
+| splicefuzz | Every run of the program: the seeds, five to see whether an entry is stable, and the one that asks what it compares | |
+| AFL++ | `execs` in the name of the crash. Every run of the program that is fuzzed: the seeds, the calibration, trimming, and the search for the bytes that may change | The runs of the second program, which CmpLog has for the comparisons: two for each entry that it looks at. Here the queue has at most eight |
+| libFuzzer | `number_of_executed_units`: every call of the function, with the empty input first and the seeds | |
+
+- **The small numbers are the ones that this changes.** 7 and 8 executions for `magic-32` are the same result. So are 9 with splicefuzz and 25 with AFL++ for `checksum`.
+- afl-fuzz looks at its limit from time to time, and went up to 0.5 % beyond it. A crash after the budget would count as none, and there was none.
+- **An execution of libFuzzer is another thing.** It is a call in the same process and not a process. The roadblocks are programs with a `main`, so it gets them through [`harness.c`](../bench/roadblocks/harness.c), which calls that `main` with a file in memory as its standard input. It also resets the variable of `two-halves` that a new process would have empty.
+- splicefuzz and libFuzzer do the same again with the same seed. afl-fuzz does not have to, because it also decides by how long an execution took. A seed is not the same thing in two fuzzers, and the columns cannot be compared seed by seed.
+
+### What was expected
+
+The expectations, the budgets, the versions and the command lines are in [`protocol.toml`](../bench/roadblocks/protocol.toml), and the expectations were written before the first campaign. Of 60 cells, 48 came out as expected. These did not:
+
+| Roadblock and configuration | Expected | Came out |
+| --- | --- | --- |
+| `many-cases`, AFL++ with CmpLog, and at `-l 3AT` | 10 of 10 | 0 of 10, both |
+| `many-cases`, libFuzzer | 3 to 9 of 10 | 1 of 10 |
+| `many-cases`, libFuzzer with a value profile | 7 to 10 of 10 | 2 of 10 |
+| `two-halves`, libFuzzer with a value profile | 7 to 10 of 10 | 0 of 10 |
+| `checksum`, libFuzzer with a value profile | 1 to 5 of 10 | 0 of 10 |
+| `string`, libFuzzer | 0 to 2 of 10 | 6 of 10 |
+| `whole-word`, AFL++ with CmpLog | half in 100 to 2 000 | 88 |
+| `magic-32`, AFL++ with CmpLog | half in 20 to 200 | 8 |
+| `magic-64`, AFL++ with CmpLog | half in 100 to 2 000 | 90 |
+| `long-block`, AFL++ with CmpLog | half in 100 to 2 000 | 75 |
+| `decimal`, AFL++ with CmpLog at `-l 3AT` | half in 20 to 500 | 10 |
+
+**The campaigns were started three times.** The first two starts ended early, after 33 and 56 campaigns with the seed 1, and were thrown away. In the first one, the handler of the sanitizer in libFuzzer crashed while it printed the crash of `long-block`, and no count was left. In the second one, the macro of the compiler of AFL++ had turned a checksum off. The protocol says what was changed. No expectation was, also where those campaigns had shown it to be wrong.
+
+Every crash was tried again on the program without a fuzzer, and is the bug there too. The 600 campaigns took seven minutes on three CPUs of a Ryzen 7 5700G, with a load average between 1.5 and 8.4. That changes the times, and hardly the executions.
+
+```sh
+./dev.sh bench bench/roadblocks/roadblocks.py run --cpus 5,6,7 --output bench/roadblocks/results/DATE.json
+./dev.sh bench bench/roadblocks/roadblocks.py table bench/roadblocks/results/DATE.json
+./dev.sh bench bench/roadblocks/looks.py --cpus 5,6,7 --output bench/roadblocks/results/DATE-looks.json
+```
+
+The last one is where the numbers with another budget, without trimming, at `-l 2AT` and without the checksum come from. Those campaigns were chosen after the others were seen, to explain them. They have the seeds 301 to 310, and are not in the tables. [`results/`](../bench/roadblocks/results) has the numbers of all of them.
 
 ## Magic bytes: what coverage buys
 
@@ -99,9 +203,9 @@ The columns "Coverage" and "Coverage and comparisons" are of the same source. Fo
 
 ## What comparisons do not buy
 
-Two of the programs are here because nothing in this version gets through them. All the campaigns spend their whole budget and find nothing, with comparisons, without them and blind.
+Two of the programs are here because nothing in this version of splicefuzz gets through them. All the campaigns spend their whole budget and find nothing, with comparisons, without them and blind.
 
-**`decimal`: a value that is changed before it is compared.** The input has the ten digits of a number, and the program compares the number. The log has `3141592653` as four bytes, and those are nowhere in the input. REDQUEEN has *transformations* for this: it guesses how the value is written, and tries. splicefuzz does not. A number in hexadecimal, a sum of two fields and a length plus one are the same obstacle.
+**`decimal`: a value that is changed before it is compared.** The input has the ten digits of a number, and the program compares the number. The log has `3141592653` as four bytes, and those are nowhere in the input. REDQUEEN has *transformations* for this: it guesses how the value is written, and tries. AFL++ has them, and [gets through in about ten executions](#next-to-afl-and-libfuzzer) when they are turned on. splicefuzz does not have them. A number in hexadecimal, a sum of two fields and a length plus one are the same obstacle.
 
 *What to do:* start from a seed that has such a value, or give it in a dictionary, as the file has it:
 
@@ -127,7 +231,7 @@ The crash comes at the execution 122. The directory `target/seeds` is the one of
 
 Here it comes at the execution 7. What is found that way has to be tried on the real program, with its checksum repaired. A signature is the same case.
 
-Neither is an obstacle that only this fuzzer has. They are here so that the table does not only have what works.
+`checksum-word` is not solved by the other fuzzers either, and `decimal` only by one, with an option that is not its default. They are here so that the table does not only have what works.
 
 ## Two halves: what splicing buys
 
@@ -209,7 +313,7 @@ The rows "before the change" and the first two experiments need the code before 
 
 ## What these numbers do not say
 
-- **These are eleven programs that were made for this.** Each one has one obstacle, with the shape that one technique needs, or with one that none here can pass. The ones about comparisons compare the bytes of the input as they are, at a fixed place and right at the start. How often real programs have them is another question.
+- **These are eleven programs that were made for this.** Each one has one obstacle, with the shape that one technique needs, or with one that splicefuzz cannot pass. The ones about comparisons compare the bytes of the input as they are, at a fixed place and right at the start. How often real programs have them is another question.
 - The word and the seed file of `magic-bytes` were chosen among about a hundred combinations, so that the test was short with the seeds 1 to 10 and version 0.3.0. With the versions after it they are seeds like any others.
 - The targets read few bytes and have no loop before the bug, so they do not show what `--trim` is for: executions that take less time.
 - Executions are what is compared here, and not time. On `magic-bytes`, coverage costs about 8 % of the executions per second with a new process for each input: 1870 with it and 2030 without. Those are the medians of seven campaigns of each kind of 0.3.0, one at a time and in turns, on one processor of a Ryzen 7 5700G in the development container. With the forkserver, which needs coverage, there are 5100, so a campaign with coverage is faster than a blind one.

@@ -18,7 +18,7 @@ splicefuzz fuzz -i targets/out/seeds -o targets/out/campaign --seed 1 --max-len 
 
 These programs have bugs on purpose. Do not use their code for anything else.
 
-`whole-word.c` needs its dictionary, `-x targets/roadblocks/whole-word.dict`, or a build with `splicefuzz cc --cmp` and a campaign with `--cmp` or `--auto-dictionary`. So do `magic-32.c`, `magic-64.c`, `long-block.c`, `string.c`, `many-cases.c` and `checksum.c`, without a dictionary of their own. Nothing here gets through `decimal.c` and `checksum-word.c`. `two-halves.c` needs two files in the directory of seeds, with the `seed` and the `second-seed` of the manifest.
+`whole-word.c` needs its dictionary, `-x targets/roadblocks/whole-word.dict`, or a build with `splicefuzz cc --cmp` and a campaign with `--cmp` or `--auto-dictionary`. So do `magic-32.c`, `magic-64.c`, `long-block.c`, `string.c`, `many-cases.c` and `checksum.c`, without a dictionary of their own. splicefuzz does not get through `decimal.c` and `checksum-word.c`. `two-halves.c` needs two files in the directory of seeds, with the `seed` and the `second-seed` of the manifest.
 
 ## What a roadblock needs
 

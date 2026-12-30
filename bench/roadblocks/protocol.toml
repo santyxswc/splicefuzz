@@ -1,0 +1,324 @@
+# How AFL++ and libFuzzer are run on the roadblocks, and what is expected of them. The
+# expectations were written before the campaigns, and nothing here is changed after them: a
+# new measurement is a new file. bench/roadblocks/roadblocks.py reads it, and docs/roadblocks.md has what came
+# out, also where the expectation was wrong.
+
+schema = "splicefuzz.bench.roadblocks.protocol/1"
+date = 2026-12-30
+
+# What was known before this was written:
+#
+# - The columns of splicefuzz in docs/roadblocks.md, with 50 campaigns of each kind.
+# - The sources of the two fuzzers at the versions of the image: AFL++ at the tag v5.05c,
+#   and libFuzzer at the commit e3402e4cd501 of LLVM, which clang --version names. The
+#   expectations come from them, and from the calls that each compiler puts into the
+#   programs, which were looked at without running a fuzzer.
+#
+# The scripts are tried with [trial], on one roadblock and with other seeds. All the
+# expectations were written before that too. What the trial changed is said there.
+
+[tools]
+# What the image of the bench has to have. A run is refused with others.
+clang = "23.1.9"
+aflpp = "5.05c"
+
+[campaigns]
+# The random seeds. A number means something else to each fuzzer. splicefuzz and libFuzzer
+# do the same again with the same one. afl-fuzz does not have to: it also decides by how
+# long an execution took, and -s does not change that (its Changelog, ++5.03c).
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+# Every cell has its first seed before any has its second. One campaign at a time on each
+# CPU, on three at most. A campaign ends at its first crash or at its budget.
+
+# The cost, from the trial: afl-fuzz runs about 5000 inputs per second here, and libFuzzer
+# many more. If no campaign of AFL++ got through, the ten of every cell would take about
+# two hours of one core, so nothing had to be left out.
+
+# The first start of the campaigns was stopped and thrown away, after 33 of them, all with
+# the seed 1. The bug of long-block.c jumps to an address that comes from the input, and
+# the handler of the sanitizer that is linked with libFuzzer crashed itself while it
+# followed the stack to print it. libFuzzer then left no input and no count. With
+# fast_unwind_on_fatal=1 the handler follows the frame pointers, and that does not fail.
+# It changes nothing before the crash.
+#
+# The second start was thrown away too, after 56 campaigns with the seed 1. AFL++ with
+# CmpLog found a crash in checksum-word.c at the execution 12, and the plain program does
+# not crash with that input. The compiler of AFL++ had turned the checksum off: it defines a
+# macro that the program looks at. Every fuzzer has the same program now (as-it-is.h).
+# docs/roadblocks.md says what AFL++ does with the program that its compiler makes.
+#
+# All the campaigns were started again after each of the two. The expectations below are
+# the ones from before the first start, also where those campaigns had already shown them to
+# be wrong.
+
+[trial]
+# The first trial showed a mistake in harness.c: the compiler had put the roadblock inside
+# the function without instrumentation, so libFuzzer saw no edge and no comparison, and did
+# not get through. It was corrected, and a campaign where libFuzzer sees no coverage is an
+# error now. No expectation was changed.
+programs = ["whole-word"]
+seeds = [101]
+
+# ---------------------------------------------------------------- how executions count
+
+# The unit is what each fuzzer counts as an execution. It is not the same for all of them,
+# and no number is corrected.
+#
+# splicefuzz: every run of the program, also the ones of the seeds, the five that look
+#   whether an entry is stable, and the one that asks what an input compares.
+# AFL++: `execs_done`, every run of the program that is fuzzed: the seeds, the
+#   calibration, the trimming, FrameShift and the colorization of CmpLog are in it. The
+#   runs of the second program of CmpLog are not. They are two for each entry of the queue
+#   that CmpLog looks at, so at most twice `entries` of a record.
+#   The first crash is exact: its file name has `execs:N`, with the crash in it. The limit
+#   of -E is not: afl-fuzz looks at it from time to time. A crash after the budget counts
+#   as none.
+# libFuzzer: `stat::number_of_executed_units`, every call of the function: an empty input
+#   first, then the seeds, then its changes. It has no calibration and no trimming of its
+#   own. A shorter input that does the same as an entry takes its place, and was counted
+#   when it ran. It ends at the first crash and at -runs, and both are exact.
+
+# ---------------------------------------------------------------- the fuzzers
+
+# Every command has `taskset -c CPU` and `prlimit --core=1:1` in front. {seeds}, {seed},
+# {budget}, {max_len} and {dictionary} are the ones of targets/manifest.toml and of
+# [campaigns]. The variables of AFL++ make it run without a terminal, on the CPU that it is
+# given, and end at the first crash. None changes how it looks for one.
+
+[fuzzer.aflpp]
+# The defaults.
+build = "aflpp"
+reader = "aflpp"
+command = ["afl-fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "-s", "{seed}", "-E", "{budget}", "-G", "{max_len}"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+environment = { AFL_NO_UI = "1", AFL_NO_AFFINITY = "1", AFL_SKIP_CPUFREQ = "1", AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES = "1", AFL_BENCH_UNTIL_CRASH = "1" }
+
+[fuzzer.aflpp-cmplog]
+# instrumentation/README.cmplog.md: a second program, given with -c, and -m none.
+build = "aflpp"
+second = "aflpp-cmplog"
+reader = "aflpp"
+command = ["afl-fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "-s", "{seed}", "-E", "{budget}", "-G", "{max_len}", "-m", "none", "-c", "{second}"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+environment = { AFL_NO_UI = "1", AFL_NO_AFFINITY = "1", AFL_SKIP_CPUFREQ = "1", AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES = "1", AFL_BENCH_UNTIL_CRASH = "1" }
+
+[fuzzer.aflpp-transforms]
+# CmpLog with its transformations and its arithmetic, which are off by default. It is here
+# because `decimal` is the obstacle that they are for. docs/fuzzing_in_depth.md advises
+# `-l 2AT` for one of many instances. The level here is 3, because the source only looks at
+# T and A at that level (LVL3 in src/afl-fuzz-redqueen.c). Level 3 also turns the trimming
+# off, so this is not only one change against aflpp-cmplog.
+build = "aflpp"
+second = "aflpp-cmplog"
+reader = "aflpp"
+command = ["afl-fuzz", "-i", "{seeds}", "-o", "{out}/campaign", "-s", "{seed}", "-E", "{budget}", "-G", "{max_len}", "-m", "none", "-c", "{second}", "-l", "3AT"]
+dictionary = ["-x", "{dictionary}"]
+target = ["--", "{target}"]
+environment = { AFL_NO_UI = "1", AFL_NO_AFFINITY = "1", AFL_SKIP_CPUFREQ = "1", AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES = "1", AFL_BENCH_UNTIL_CRASH = "1" }
+
+[fuzzer.libfuzzer]
+# The defaults, in one process and without its fork mode: it ends at the first crash, which
+# is what is measured. bench/eval runs it with the flags of FuzzBench.
+build = "libfuzzer"
+reader = "libfuzzer"
+command = ["{target}", "-seed={seed}", "-runs={budget}", "-max_len={max_len}", "-artifact_prefix={out}/crashes/", "-print_final_stats=1"]
+dictionary = ["-dict={dictionary}"]
+target = ["{out}/corpus", "{seeds}"]
+environment = { UBSAN_OPTIONS = "fast_unwind_on_fatal=1" }
+
+[fuzzer.libfuzzer-value-profile]
+# With -use_value_profile=1, which is off by default. An input that comes closer in a
+# comparison is kept then, which is another answer to most of these obstacles than
+# writing the value. It costs little time here.
+build = "libfuzzer"
+reader = "libfuzzer"
+command = ["{target}", "-seed={seed}", "-runs={budget}", "-max_len={max_len}", "-artifact_prefix={out}/crashes/", "-print_final_stats=1", "-use_value_profile=1"]
+dictionary = ["-dict={dictionary}"]
+target = ["{out}/corpus", "{seeds}"]
+environment = { UBSAN_OPTIONS = "fast_unwind_on_fatal=1" }
+
+# ---------------------------------------------------------------- the builds
+
+# The roadblocks have a main and read standard input. splicefuzz and AFL++ take them as
+# they are and start a process for each input from a forkserver. libFuzzer cannot: it calls
+# a function. harness.c includes the same source and calls its main, with the input as
+# standard input. All of them have -O2, as the campaigns of splicefuzz.
+
+# as-it-is.h takes back a macro that afl-cc defines on its own, with which checksum-word.c
+# has no checksum. The file says more.
+[build.aflpp]
+command = ["afl-clang-fast", "-O2", "-include", "{as_it_is}", "{source}", "{no_core}"]
+environment = { AFL_QUIET = "1" }
+
+[build.aflpp-cmplog]
+command = ["afl-clang-fast", "-O2", "-include", "{as_it_is}", "{source}", "{no_core}"]
+environment = { AFL_QUIET = "1", AFL_LLVM_CMPLOG = "1" }
+
+[build.libfuzzer]
+command = ["clang", "-O2", "-fsanitize=fuzzer", "-DROADBLOCK=\"{file}\"", "-DFORGET={forget}", "-I{include}", "{harness}"]
+
+[build.plain]
+# Without a fuzzer. Every crash is run again on it, and has to be the bug here too.
+command = ["clang", "-O2", "{source}"]
+
+# ---------------------------------------------------------------- what is expected
+
+# For each fuzzer, how many of the ten campaigns get through (from, to), and in how many
+# executions half of them do. Where none is expected, there is no second number.
+#
+# Four things in the sources decide most of it:
+#
+# 1. afl-fuzz trims an entry before CmpLog looks at it, down to its first 4 bytes if they
+#    reach the same edges. A seed of `A` always does. Then a value of 8 bytes or more has
+#    no room to be written over the input. It goes into the dictionary of the campaign, and
+#    the random changes insert it. A checksum in the bytes 20 to 23 has no place at all.
+#    Level 3 of CmpLog does not trim.
+# 2. The deterministic stage of afl-fuzz only takes the bytes that reach something new
+#    when they are changed. In these programs no byte alone does, so it is skipped.
+# 3. libFuzzer keeps what the last comparisons of 4 and 8 bytes and the last calls of
+#    memcmp and strcmp had, in tables of 32, and writes one side over the other or anywhere.
+#    It does that by default, without a value profile. It puts a shorter input that does
+#    the same in the place of an entry, here down to one byte.
+# 4. A value profile keeps an input that is closer in a comparison: fewer bits that
+#    differ, a smaller distance, or a longer common start of two blocks.
+
+# The number of a campaign with coverage in targets/manifest.toml, for every fuzzer.
+# splicefuzz gets through in 28 960 for half of its campaigns.
+#
+# All of them see each letter as an edge. No letter of the word is more than 14 from an
+# `A`, and afl-fuzz adds up to 35 to a byte, so it should need fewer than splicefuzz. Its
+# CmpLog does not log comparisons of one byte. libFuzzer does not write those either, and
+# mostly has to guess each letter.
+[program.magic-bytes]
+budget = 750000
+[program.magic-bytes.expected]
+aflpp = { solved = [10, 10], half = [2000, 20000] }
+aflpp-cmplog = { solved = [10, 10], half = [2000, 20000] }
+aflpp-transforms = { solved = [10, 10], half = [2000, 30000] }
+libfuzzer = { solved = [10, 10], half = [10000, 100000] }
+libfuzzer-value-profile = { solved = [10, 10], half = [5000, 100000] }
+
+# One comparison of 8 bytes. aflpp has only the edges. CmpLog learns the word, by its
+# dictionary after trimming, and at once without it.
+[program.whole-word]
+budget = 100000
+[program.whole-word.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [100, 2000] }
+aflpp-transforms = { solved = [10, 10], half = [20, 300] }
+libfuzzer = { solved = [10, 10], half = [500, 10000] }
+libfuzzer-value-profile = { solved = [10, 10], half = [500, 15000] }
+[program.whole-word.expected-dictionary]
+aflpp = { solved = [10, 10], half = [50, 1500] }
+aflpp-cmplog = { solved = [10, 10], half = [50, 1500] }
+aflpp-transforms = { solved = [10, 10], half = [20, 300] }
+libfuzzer = { solved = [10, 10], half = [100, 3000] }
+libfuzzer-value-profile = { solved = [10, 10], half = [100, 5000] }
+
+# The -u of afl-fuzz, which joins two entries, is off by default, but its random changes
+# also copy a part of another entry over this one. The cross over of libFuzzer does too,
+# and seldom to the same place. No input can be trimmed, because a record has one length.
+# So CmpLog can write the second mark over the seed that has the first.
+[program.two-halves]
+budget = 100000
+# The marks that an input had stay in this variable of the program (harness.c).
+forget = "marks = 0"
+[program.two-halves.expected]
+aflpp = { solved = [10, 10], half = [2000, 40000] }
+aflpp-cmplog = { solved = [10, 10], half = [20, 500] }
+aflpp-transforms = { solved = [10, 10], half = [20, 500] }
+libfuzzer = { solved = [7, 10], half = [10000, 80000] }
+libfuzzer-value-profile = { solved = [7, 10], half = [5000, 80000] }
+
+# Four bytes fit in the trimmed seed.
+[program.magic-32]
+budget = 20000
+[program.magic-32.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [20, 200] }
+aflpp-transforms = { solved = [10, 10], half = [20, 300] }
+libfuzzer = { solved = [9, 10], half = [500, 8000] }
+libfuzzer-value-profile = { solved = [9, 10], half = [500, 10000] }
+
+# As whole-word, in the other byte order, which CmpLog and libFuzzer both try.
+[program.magic-64]
+budget = 20000
+[program.magic-64.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [100, 2000] }
+aflpp-transforms = { solved = [10, 10], half = [20, 300] }
+libfuzzer = { solved = [9, 10], half = [500, 8000] }
+libfuzzer-value-profile = { solved = [9, 10], half = [500, 10000] }
+
+# The build for CmpLog and the one of libFuzzer keep the call of memcmp. The one of aflpp
+# has wide registers in its place, with one edge.
+[program.long-block]
+budget = 20000
+[program.long-block.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [100, 2000] }
+aflpp-transforms = { solved = [10, 10], half = [20, 300] }
+libfuzzer = { solved = [10, 10], half = [100, 3000] }
+libfuzzer-value-profile = { solved = [9, 10], half = [100, 5000] }
+
+# CmpLog takes the word with the zero that ends it, so inserting it at the start is enough.
+# libFuzzer takes it without, and only as long as the shorter of the two strings. It has
+# to write the word and to end the line after it, and nothing says that the first half is
+# right. A value profile says it.
+[program.string]
+budget = 20000
+[program.string.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [100, 2000] }
+aflpp-transforms = { solved = [10, 10], half = [100, 3000] }
+libfuzzer = { solved = [0, 2] }
+libfuzzer-value-profile = { solved = [7, 10], half = [2000, 18000] }
+
+# CmpLog logs each case, and tries one after the other. libFuzzer only takes the two cases
+# next to the value of the input, so it has to come near the right one first.
+[program.many-cases]
+budget = 20000
+[program.many-cases.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [10, 10], half = [50, 1500] }
+aflpp-transforms = { solved = [10, 10], half = [50, 2000] }
+libfuzzer = { solved = [3, 9], half = [5000, 20000] }
+libfuzzer-value-profile = { solved = [7, 10], half = [2000, 18000] }
+
+# The transformations of CmpLog take a text without digits for the number 0, and write the
+# right number in decimal there. Nothing else here does. A value profile rewards a closer
+# number, and 50 000 executions are few for thirty steps of one bit.
+[program.decimal]
+budget = 50000
+[program.decimal.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [0, 0] }
+aflpp-transforms = { solved = [10, 10], half = [20, 500] }
+libfuzzer = { solved = [0, 0] }
+libfuzzer-value-profile = { solved = [0, 1] }
+
+# The surprise would be aflpp-cmplog getting through: the comparison has the right sum, and
+# the trimmed seed has no room for it. libFuzzer has the same problem with its short entry.
+# With a value profile it keeps inputs that are long enough.
+[program.checksum]
+budget = 20000
+[program.checksum.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [0, 0] }
+aflpp-transforms = { solved = [10, 10], half = [20, 500] }
+libfuzzer = { solved = [0, 0] }
+libfuzzer-value-profile = { solved = [1, 5] }
+
+# aflpp-transforms gets the sum right and keeps that input. Then every change of a byte
+# breaks the sum, so CmpLog finds no byte that it may change, and does not look at the word.
+# libFuzzer could do both in one chain of its five changes, with little chance.
+[program.checksum-word]
+budget = 50000
+[program.checksum-word.expected]
+aflpp = { solved = [0, 0] }
+aflpp-cmplog = { solved = [0, 0] }
+aflpp-transforms = { solved = [0, 0] }
+libfuzzer = { solved = [0, 0] }
+libfuzzer-value-profile = { solved = [0, 0] }
