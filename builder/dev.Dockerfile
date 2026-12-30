@@ -49,7 +49,8 @@ RUN rustup component add rustfmt clippy llvm-tools \
         x86_64-pc-windows-msvc aarch64-apple-darwin
 
 COPY install-tool.sh tools.lock /opt/splicefuzz/
-RUN /opt/splicefuzz/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable
+RUN /opt/splicefuzz/install-tool.sh cargo-nextest cargo-deny cargo-vet cargo-llvm-cov cargo-auditable \
+        cargo-mutants
 
 # The test of SARIF validates against the schema of OASIS, which is in the
 # repository (testing/schemas). It is the last layer, so the ones above stay.

@@ -124,6 +124,16 @@ Another job compiles and fuzzes a target with clang 14, the oldest supported one
 
 CI also fails when the tests cover less than 95% of the lines of the crates that ship.
 
+In the code that decides what is new, what is mutated next, what is accepted from a target and which crashes are the same bug, CI also changes the lines of a pull request one at a time, and fails if no test notices. After a change there, run it with the lines that you changed:
+
+```sh
+git diff main > mutants.diff
+./dev.sh cargo xtask mutants --in-diff mutants.diff
+./dev.sh cargo xtask mutants                        # all of them: about 20 minutes
+```
+
+A mutant that is missed needs a test that states what the program promises, and not one that repeats the line. If the mutant is the same program, it is excluded in `.cargo/mutants.toml`, with the reason next to it. [`docs/mutation-testing.md`](docs/mutation-testing.md) has the files, the results and what they do not say.
+
 A change in `builder/release.sh`, or in the code that starts processes, is also tried on the static binary that a release publishes. The build also checks that the unpacked archive works as a compiler. The variable makes the tests of the command use the binary:
 
 ```sh
@@ -169,7 +179,15 @@ The accesses to the memory that a target shares are also run in Miri, on ordinar
 ./dev.sh nightly cargo miri test --locked --package splicefuzz-os --lib shared
 ```
 
-`fuzz/run.sh` copies the fixtures of the parsers into `fuzz/corpus/` as seeds. The names of targets after the seconds run only those. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the code they test, and longer once a week; it attaches the reproducers to a failed run.
+`fuzz/run.sh` copies the fixtures of the parsers into `fuzz/corpus/` as seeds. The names of targets after the seconds run only those. A failing input is written to `fuzz/artifacts/<target>/`. CI runs the targets on every change to them or to the code they test, for 45 seconds each. Once a week, and on request, it runs each one for ten minutes in a job of its own, and fails if one did not get its time. The reproducers are attached to the run.
+
+The weekly run starts from the corpus of the one before. It keeps the smallest set of inputs that reaches the same, as the artifact `fuzz-corpus-<target>`. To go on from one here, unpack it in `fuzz/kept/<target>/`:
+
+```sh
+./dev.sh nightly sh fuzz/run.sh --kept fuzz/kept 600 <target>
+```
+
+An input of such a corpus is data without trust. The script takes only files with a hash for a name, and only the target reads them.
 
 To turn a reproducer into a regression test, replay it and make it smaller:
 

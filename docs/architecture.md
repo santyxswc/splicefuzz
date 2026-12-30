@@ -563,7 +563,7 @@ Inheriting the lints of the workspace means `unsafe_code = "forbid"`, which the 
 
 ## Checks
 
-They are subcommands of `xtask`, and CI runs them on every change.
+They are subcommands of `xtask`, and CI runs them on every change, except for the two that say otherwise.
 
 **`cargo xtask layers`** reads the description of the workspace from `cargo metadata`, and the lints and attributes from the files, and applies the rules above. `cargo xtask layers --list <layer>` prints the crates of a layer. CI uses it to build every `pure` crate for `x86_64-unknown-none`, a target without a standard library, and to type-check them for Windows and macOS.
 
@@ -574,6 +574,8 @@ They are subcommands of `xtask`, and CI runs them on every change.
 **`cargo xtask proto-header`** writes the C header of the runtime from the definitions in `splicefuzz-proto`. With `--check` it fails if the file is out of date.
 
 **`cargo xtask runtime`** compiles each file of the runtime with `-Wall -Wextra -Wconversion -Werror`, with and without optimizations, and runs the analyzer of clang and clang-tidy on it, with the rules in [`.clang-tidy`](../.clang-tidy). It needs the development image.
+
+**`cargo xtask mutants`** changes the code that decides without a crash, one line at a time, and fails if no test notices. It takes minutes, so CI only runs it for the lines that a pull request changes, and for all of them once a week. The files and the results are in [`mutation-testing.md`](mutation-testing.md).
 
 **`cargo xtask coverage-plot`** is not a check. It draws the positions that a campaign saw, from its log, as the picture in [`roadblocks.md`](roadblocks.md).
 

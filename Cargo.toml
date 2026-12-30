@@ -128,3 +128,12 @@ lto = true
 panic = "abort"
 overflow-checks = true
 strip = true
+
+# The tests of the mutants (.cargo/mutants.toml): each one is a build and a run of
+# them. Assertions and overflow checks stay, as in every test. The optimizer makes
+# the campaigns of testing/synthetic several times faster than it costs, and
+# nothing reads the debug information.
+[profile.mutants]
+inherits = "test"
+opt-level = 1
+debug = "none"

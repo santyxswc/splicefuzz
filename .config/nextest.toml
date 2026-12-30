@@ -13,3 +13,18 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 [[profile.ci.overrides]]
 filter = 'test(/^roadblocks::/)'
 slow-timeout = { period = "5m", terminate-after = 10 }
+
+# The tests of the mutants (.cargo/mutants.toml). Several mutants are tested at the
+# same time, so each one gets a thread. One test that fails is enough, and the
+# campaigns come last, because they take longer than all the others together.
+[profile.mutants]
+fail-fast = true
+test-threads = 1
+
+[[profile.mutants.overrides]]
+filter = 'package(splicefuzz-synthetic) & !test(/^schedules::/)'
+priority = -100
+
+[[profile.mutants.overrides]]
+filter = 'package(splicefuzz-synthetic) & test(/^schedules::/)'
+priority = -50

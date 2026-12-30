@@ -2,8 +2,10 @@
 /target/
 /tmp-smoke/
 /dist/
+/mutants.diff
 /fuzz/target/
 /fuzz/corpus/
+/fuzz/kept/
 /fuzz/artifacts/
 /fuzz/coverage/
 *.profraw

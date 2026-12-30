@@ -119,8 +119,12 @@ fn a_group_is_as_bad_as_its_worst_finding() {
         .add(b"wild", &aborted(read_in("f", "0x9000")))
         .unwrap();
     report.add(b"null", &aborted(read_in("f", "0x8"))).unwrap();
+    // As bad as the worst one, and later: the first one describes the group.
+    report
+        .add(b"again", &aborted(read_in("f", "0x9100")))
+        .unwrap();
     let groups = report.groups();
-    assert_eq!(groups.len(), 1);
+    assert_eq!((groups.len(), groups[0].findings.len()), (1, 4));
     assert_eq!(groups[0].class(), Class::InvalidRead);
     assert_eq!(groups[0].worst().unwrap().name.as_bytes(), b"wild");
 }

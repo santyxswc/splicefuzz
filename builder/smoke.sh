@@ -51,6 +51,7 @@ step "stable toolchain and tools"
 ./dev.sh run cargo llvm-cov --version
 ./dev.sh run cargo deny --version
 ./dev.sh run cargo vet --version
+./dev.sh run cargo mutants --version
 ./dev.sh run git --version
 
 step "check without a linker: no_std library and std program, Windows and macOS"

@@ -56,6 +56,9 @@ fn the_copies_of_the_compiler_are_the_function() {
         ("f(int) [clone .isra.0] [clone .cold]", "f"),
         ("f.coldest", "f.coldest"),
         ("f.party.0", "f.party.0"),
+        // What follows is not the number of a copy.
+        ("f.part.x", "f.part.x"),
+        ("f.part.", "f.part."),
     ]);
 }
 
@@ -111,8 +114,16 @@ fn operators_are_not_taken_for_brackets() {
             "A::operator unsigned long",
         ),
         ("A::operator[](int)", "A::operator[]"),
+        (
+            "A::operator Box<int> const&() const",
+            "A::operator Box<> const&",
+        ),
         ("my_operator(int)", "my_operator"),
         ("operators::f(int)", "operators::f"),
+        // Types with the word in their name, before the function that returns them.
+        ("my_operator<int> f<char>(int)", "f<>"),
+        ("operators<int> f<char>(int)", "f<>"),
+        ("operator_t<int> f<char>(int)", "f<>"),
     ]);
 }
 
@@ -122,6 +133,7 @@ fn what_cannot_be_understood_stays() {
         ("f(", "f("),
         ("f<int", "f<int"),
         ("f(<)", "f(<)"),
+        ("f<)>(int)", "f<)>(int)"),
         ("(int)", "(int)"),
         ("a< b> ", "a< b> "),
     ]);

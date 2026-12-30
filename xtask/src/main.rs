@@ -14,6 +14,7 @@ mod coverage_plot;
 mod doc_style;
 mod files;
 mod layers;
+mod mutants;
 mod proto_header;
 mod runtime;
 mod unsafe_ledger;
@@ -40,6 +41,9 @@ const USAGE: &str = "usage: cargo xtask <subcommand> [arguments]
   runtime
       check the C runtime: compile it with strict warnings, and run the static
       analyzer of clang and clang-tidy on it
+  mutants [ARGUMENTS]
+      change the lines that .cargo/mutants.toml names, one at a time, and say
+      which changes no test notices; cargo-mutants gets the arguments
   coverage-plot EVENTS SVG
       draw the positions that a campaign saw over its executions, from its
       events.jsonl";
@@ -60,6 +64,7 @@ fn subcommand(name: &str) -> Option<Subcommand> {
         "unsafe-ledger" => Some(unsafe_ledger::run),
         "proto-header" => Some(proto_header::run),
         "runtime" => Some(runtime::run),
+        "mutants" => Some(mutants::run),
         "coverage-plot" => Some(coverage_plot::run),
         _ => None,
     }

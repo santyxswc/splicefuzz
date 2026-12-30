@@ -1,0 +1,60 @@
+# Which lines cargo-mutants changes, and which tests have to notice. The whole run is
+#   ./dev.sh cargo xtask mutants
+# and docs/mutation-testing.md has its results.
+
+# The decisions that a wrong line changes without a crash. A pull request that
+# changes one of these files starts .github/workflows/mutants.yml, which has the same
+# list.
+examine_globs = [
+    # Novelty: when an execution is new. The buckets of the counts are in one of the
+    # files of the directory.
+    "crates/splicefuzz-core/src/coverage.rs",
+    "crates/splicefuzz-core/src/coverage/*.rs",
+    "crates/splicefuzz-engine/src/feedback.rs",
+    # Energy and the favored set.
+    "crates/splicefuzz-engine/src/scheduler.rs",
+    "crates/splicefuzz-engine/src/scheduler/*.rs",
+    # The decoder of the protocol of the target.
+    "crates/splicefuzz-proto/src/channel.rs",
+    "crates/splicefuzz-proto/src/channel/*.rs",
+    "crates/splicefuzz-proto/src/error.rs",
+    "crates/splicefuzz-proto/src/header.rs",
+    "crates/splicefuzz-proto/src/layout.rs",
+    "crates/splicefuzz-proto/src/read.rs",
+    "crates/splicefuzz-proto/src/table.rs",
+    # The signature of a crash and the groups.
+    "crates/splicefuzz-triage/src/signature.rs",
+    "crates/splicefuzz-triage/src/signature/*.rs",
+    "crates/splicefuzz-triage/src/report.rs",
+]
+
+# The tests of the four crates, and the campaigns on synthetic targets, which are
+# where the schedules are tested.
+test_package = [
+    "splicefuzz-core",
+    "splicefuzz-engine",
+    "splicefuzz-proto",
+    "splicefuzz-synthetic",
+    "splicefuzz-triage",
+]
+test_tool = "nextest"
+profile = "mutants"
+additional_cargo_args = ["--locked"]
+additional_cargo_test_args = ["--profile=mutants"]
+
+# A mutant whose tests do not end in this many seconds is a timeout, which fails the
+# run. All the tests take about 20 seconds with four mutants at a time, so a slow
+# machine has room, and what is left is a loop that does not end.
+minimum_test_timeout = 180
+
+# Mutants that are the same program. Each one has its reason, and a pattern names one
+# mutant, or several with the same reason. Lines are left out, because they change.
+exclude_re = [
+    # A mark is 0 or 255, and what is joined with it has at most one bit. So the two are
+    # never equal unless both are zero, and only "zero or not" is counted.
+    'seen\.rs:.* replace \| with \^ in Positions::count_with$',
+    # It is what the function says already.
+    'scheduler\.rs:.* replace Scheduler::state -> CycleState with Default::default\(\)$',
+    # The constants that join flags. No two flags have a bit in common.
+    'layout\.rs:.* replace \| with \^$',
+]

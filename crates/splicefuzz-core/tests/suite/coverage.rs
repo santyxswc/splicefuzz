@@ -135,7 +135,10 @@ fn the_buffer_is_used_again_and_nothing_stays_in_it() {
     for _ in 0..3 {
         trace = trace.classify(&Buckets::V5).recycle();
         assert_eq!(trace, Trace::new());
+        // If the buffer was given back, this gets it, or something else does.
+        let other = vec![1_u8; 100];
         trace.reset(100);
+        assert_eq!(other, [1; 100]);
         assert_eq!(trace.counts(), [0; 100]);
         assert_eq!(trace.counts().as_ptr(), place);
         trace.counts_mut().fill(3);
