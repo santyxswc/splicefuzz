@@ -10,7 +10,7 @@ The name comes from splicing, the mutation that joins the beginning of one input
 
 ## Status
 
-**splicefuzz 0.7.0 is guided by coverage and, if you ask for it, by what the target compares its input with. It keeps the target alive from one input to the next, chooses which inputs are worth more changes, and says which of the crashes it found are probably the same bug.** What works today:
+**splicefuzz 0.8.0 is guided by coverage and, if you ask for it, by what the target compares its input with. It keeps the target alive from one input to the next, chooses which inputs are worth more changes, says which of the crashes it found are probably the same bug, and runs the target in a sandbox.** What works today:
 
 - `splicefuzz cc` and `splicefuzz c++` compile a program, or a harness of libFuzzer, with stock clang, so that it reports which of its edges an input reaches. AddressSanitizer and UndefinedBehaviorSanitizer are options.
 - `splicefuzz fuzz` runs that program on random changes of some seeds, goes on from the inputs that reach something new, and saves the ones that make it crash or hang. It goes through its queue in cycles and changes the most promising inputs more often. With `--trim` it also makes each new one shorter. With `--deterministic`, the same seed and the same number of executions save the same inputs, byte by byte, if the program depends only on its input and nothing times out ([`docs/reproducibility.md`](docs/reproducibility.md)). With `--blind` it takes any program and does not look at the coverage.
@@ -375,7 +375,7 @@ On two small targets and one processor, the forkserver of splicefuzz has 89 % of
 
 ### Versions
 
-The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md), and the code that exists in [`docs/architecture.md`](docs/architecture.md). Everything beyond 0.7.0 is a design and a plan, described below.
+The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), the threats it has to withstand in [`docs/threat-model.md`](docs/threat-model.md), and the code that exists in [`docs/architecture.md`](docs/architecture.md). Everything beyond 0.8.0 is a design and a plan, described below.
 
 | Version | What it adds |
 | --- | --- |
@@ -395,8 +395,8 @@ The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), t
 Each [release](https://github.com/santyxswc/splicefuzz/releases) has a static binary for Linux on x86-64. It needs no installation and no libraries, but `splicefuzz cc` needs [clang](#requirements). With the [GitHub CLI](https://cli.github.com), logged in:
 
 ```sh
-archive=splicefuzz-0.7.0-x86_64-unknown-linux-musl.tar.gz
-gh release download v0.7.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
+archive=splicefuzz-0.8.0-x86_64-unknown-linux-musl.tar.gz
+gh release download v0.8.0 --repo santyxswc/splicefuzz --pattern "$archive" --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$archive" --repo santyxswc/splicefuzz \
   --signer-workflow santyxswc/splicefuzz/.github/workflows/build-release.yml
@@ -417,7 +417,7 @@ The crates are on [crates.io](https://crates.io/crates/splicefuzz-cli) from 0.5.
 
 ## How it is designed
 
-This is the design of 1.0. 0.7.0 has all of this paragraph: a campaign confirms its crashes in a new process, and `triage` and `tmin` group and reduce them afterwards. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. If the target was built to say what it compares, that can be written in the input too. Crashes are confirmed in a new process, grouped by a signature and reduced to a small input that still triggers the same bug.
+This is the design of 1.0. 0.8.0 has all of this paragraph: a campaign confirms its crashes in a new process, and `triage` and `tmin` group and reduce them afterwards. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. If the target was built to say what it compares, that can be written in the input too. Crashes are confirmed in a new process, grouped by a signature and reduced to a small input that still triggers the same bug.
 
 - **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. The process that reads it has no permission to start the target, and the one that starts it reads nothing from it ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). The engine never judges memory that the target can still change: it judges a copy.
 - **The engine cannot look at the clock.** It is built without the standard library, and receives the time and the seed from outside. That is what lets a campaign be repeated ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
