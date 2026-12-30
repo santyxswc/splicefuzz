@@ -30,9 +30,9 @@ use crate::blocks::Blocks;
 use crate::memento::{Head, Reader, write_kind};
 use crate::policy::FindingPolicy;
 use crate::{
-    Calibration, CalibrationOutcome, CheckpointSink, Clock, Corpus, Doubts, EventSink, Executor,
-    Expected, Feedback, FindingKind, Memento, MementoError, Ports, Resumable, Scheduler, Stage,
-    StopSignal, Subject, Turn, Writer,
+    Calibration, CalibrationOutcome, CheckpointSink, Clock, Corpus, Deadline, Doubts, EventSink,
+    Executor, Expected, Feedback, FindingKind, Memento, MementoError, Ports, Resumable, Scheduler,
+    Stage, StopSignal, Subject, Turn, Writer,
 };
 
 /// @brief When a campaign writes down where it is, and what it says about itself then.
@@ -372,6 +372,15 @@ impl Restored {
                 });
         let last_progress = from.time()?;
         let deadline = from.option()?.map(Duration::from_nanos);
+        // A deadline is written down only if the seeds gave it, and then the rule of the
+        // configuration has its limits. A fixed one is of the executor, and a checkpoint
+        // names no limit.
+        from.require(match config.deadline {
+            Deadline::Fixed => deadline.is_none(),
+            Deadline::Calibrated(rule) => deadline.is_none_or(|deadline| {
+                rule.minimum.min(rule.maximum) <= deadline && deadline <= rule.maximum
+            }),
+        })?;
         let doubts = Doubts {
             confirmations: from.number()?,
             suspicious: from.number()?,

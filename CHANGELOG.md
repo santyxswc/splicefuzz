@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The protocol of the evaluation next to AFL++ and libFuzzer, written before its first run.** [`docs/evaluation.md`](docs/evaluation.md) has what is asked, how it is measured, what can be wrong with it, and the list of a published study of such evaluations, answered point by point. Every number, version and command line is in `bench/eval/protocol.toml`. **Nothing has been measured with it yet.**
 - `bench/eval/`: the scripts that follow the protocol, from the download of the sources to the tables and figures. Nothing of it is part of the program.
 - **What AFL++ and libFuzzer do with the roadblocks**, in ten campaigns of each kind, next to the columns of splicefuzz in [`docs/roadblocks.md`](docs/roadblocks.md#next-to-afl-and-libfuzzer). AFL++ gets through `decimal` with an option of its CmpLog, and splicefuzz does not. None gets through `checksum-word`. The scripts, the protocol and the results are in `bench/roadblocks/`.
-- **Mutation testing** of the code that decides without a crash: what is new, the buckets, the energy, the protocol of the target, and the signature of a crash. `cargo xtask mutants` changes it one line at a time and fails if no test notices. CI does it for the lines of a pull request, and for all of them once a week. Of 710 mutants, 33 were missed: 26 have a test now, and 7 are the same program. None showed an error. [`docs/mutation-testing.md`](docs/mutation-testing.md) has the tables.
+- **Mutation testing** of the code that decides without a crash: what is new, the buckets, the energy, the protocol of the target, the signature of a crash, and what is read back from a checkpoint. `cargo xtask mutants` changes it one line at a time and fails if no test notices. CI does it for the lines of a pull request, and for all of them once a week. Of 918 mutants, 48 were missed: 41 have a test now, and 7 are the same program. No mutant showed an error. Reading the code for them found one, which is under "Fixed". [`docs/mutation-testing.md`](docs/mutation-testing.md) has the tables.
 
 ### Changed
 
@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **A false checkpoint could replace the deadline of an execution.** `fuzz --resume` took the deadline that a checkpoint names without a limit, also when `--timeout` gives a fixed one, where an honest checkpoint names none. With an output directory that somebody else made, an input that hangs could wait for as long as that file said, and the campaign with it. The target stayed in its sandbox, and nothing else changed. Such a checkpoint is refused now, like any other that cannot be so: it may name a deadline only if the seeds give it, and within the limits of their rule. This is in 0.8.0.
 - **The weekly fuzzing of the parsers never ended.** It ran every target in one job with a limit of 60 minutes, and they need 130. The only scheduled run was cancelled at the limit, which GitHub does not count as a failure, so nothing said it. Each target has a job of its own now, a run in which one did not get its time fails, and the next week starts from the corpus of the one before.
 - `fuzz/run.sh` did not run the target `dictionary` alone: it took the longest input from the target before it.
 

@@ -129,7 +129,7 @@ In the code that decides what is new, what is mutated next, what is accepted fro
 ```sh
 git diff main > mutants.diff
 ./dev.sh cargo xtask mutants --in-diff mutants.diff
-./dev.sh cargo xtask mutants                        # all of them: about 20 minutes
+./dev.sh cargo xtask mutants                        # all of them: about 26 minutes
 ```
 
 A mutant that is missed needs a test that states what the program promises, and not one that repeats the line. If the mutant is the same program, it is excluded in `.cargo/mutants.toml`, with the reason next to it. [`docs/mutation-testing.md`](docs/mutation-testing.md) has the files, the results and what they do not say.

@@ -9,6 +9,7 @@
 
 //! @brief Tests of the rule that decides which findings are saved.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
@@ -105,4 +106,38 @@ fn what_reached_nothing_new_is_counted_apart() {
     let counts = policy.counts().get(&FindingKind::TimedOut).copied();
     assert_eq!(counts, Some(expected));
     assert_eq!(expected.dropped(), 2);
+}
+
+#[test]
+fn it_goes_on_with_the_findings_that_were_saved_and_with_no_others() {
+    let kind = FindingKind::TimedOut;
+    let restored = |recorded: u64, inputs: &[&[u8]]| {
+        let counts = FindingCounts {
+            recorded,
+            known_trace: 5,
+            ..FindingCounts::default()
+        };
+        let inputs = inputs.iter().map(|input| (kind, input.to_vec())).collect();
+        FindingPolicy::restored(TWO, &BTreeMap::from([(kind, counts)]), inputs)
+    };
+    let mut policy = restored(2, &[b"a", b"b"]);
+    let mut admit = |input| policy.as_mut().map(|policy| policy.admit(kind, input));
+    assert_eq!(admit(b"a"), Some(false), "it is saved");
+    assert_eq!(admit(b"c"), Some(false), "there is no room");
+    let expected = FindingCounts {
+        recorded: 2,
+        duplicates: 1,
+        over_limit: 1,
+        known_trace: 5,
+    };
+    let counts = policy.map(|policy| policy.counts());
+    assert_eq!(counts, Some(BTreeMap::from([(kind, expected)])));
+
+    assert!(restored(1, &[b"a", b"b"]).is_none(), "one too many");
+    assert!(restored(2, &[b"a"]).is_none(), "one is missing");
+    assert!(restored(2, &[b"a", b"a"]).is_none(), "one is there twice");
+    // As many as it says, and more than a campaign saves.
+    assert!(restored(3, &[b"a", b"b", b"c"]).is_none());
+    let unknown = [(kind, b"a".to_vec())].into();
+    assert!(FindingPolicy::restored(TWO, &BTreeMap::new(), unknown).is_none());
 }
