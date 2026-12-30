@@ -16,7 +16,7 @@ Two of the four goals of the project are answered here, with the words that [`RE
 
 > **O3.** At least three out of four known CVEs in pinned versions, each found in more than half of 10 one-hour repetitions, with the time of AFL++ next to it. Every planted bug found in 10 of 10, within its budget
 
-Both answers are published, met or not. The second sentence of O3 is about the planted programs of this repository, and is not measured again here. **It is not met as it is written**, and this is known today: two of those programs are found by [no configuration](roadblocks.md).
+Both answers are published, met or not. The second sentence of O3 is about the planted programs of this repository, and is not measured again here. **It is not met as it is written**, and this is known today: two of those programs are found by [no configuration](roadblocks.md). What AFL++ and libFuzzer do with the same programs, where AFL++ finds one of the two, is [measured there](roadblocks.md#next-to-afl-and-libfuzzer).
 
 ## Results
 

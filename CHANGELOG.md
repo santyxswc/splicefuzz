@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **The protocol of the evaluation next to AFL++ and libFuzzer, written before its first run.** [`docs/evaluation.md`](docs/evaluation.md) has what is asked, how it is measured, what can be wrong with it, and the list of a published study of such evaluations, answered point by point. Every number, version and command line is in `bench/eval/protocol.toml`. **Nothing has been measured with it yet.**
 - `bench/eval/`: the scripts that follow the protocol, from the download of the sources to the tables and figures. Nothing of it is part of the program.
+- **What AFL++ and libFuzzer do with the roadblocks**, in ten campaigns of each kind, next to the columns of splicefuzz in [`docs/roadblocks.md`](docs/roadblocks.md#next-to-afl-and-libfuzzer). AFL++ gets through `decimal` with an option of its CmpLog, and splicefuzz does not. None gets through `checksum-word`. The scripts, the protocol and the results are in `bench/roadblocks/`.
 
 ### Changed
 

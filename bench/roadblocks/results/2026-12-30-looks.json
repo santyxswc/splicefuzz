@@ -1,0 +1,385 @@
+{
+ "schema": "splicefuzz.bench.roadblocks.looks/1",
+ "date": "2026-12-30",
+ "seeds": [
+  301,
+  302,
+  303,
+  304,
+  305,
+  306,
+  307,
+  308,
+  309,
+  310
+ ],
+ "protocol": "4ebe6b38f97957090c3d965c65844ce5190733717f553618fb85b2514b07d289",
+ "looks": [
+  {
+   "question": "The check of the checksum is off, as the compiler of AFL++ does on its own",
+   "program": "checksum-word",
+   "fuzzer": "aflpp",
+   "change": {
+    "build": "unchecked"
+   },
+   "first_crash": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "The check of the checksum is off, as the compiler of AFL++ does on its own",
+   "program": "checksum-word",
+   "fuzzer": "aflpp-cmplog",
+   "change": {
+    "build": "unchecked"
+   },
+   "first_crash": [
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+   ]
+  },
+  {
+   "question": "The check of the checksum is off, as the compiler of AFL++ does on its own",
+   "program": "checksum-word",
+   "fuzzer": "aflpp-transforms",
+   "change": {
+    "build": "unchecked"
+   },
+   "first_crash": [
+    20,
+    20,
+    20,
+    20,
+    20,
+    20,
+    68,
+    68,
+    68,
+    68
+   ]
+  },
+  {
+   "question": "The check of the checksum is off, as the compiler of AFL++ does on its own",
+   "program": "checksum-word",
+   "fuzzer": "libfuzzer",
+   "change": {
+    "build": "unchecked"
+   },
+   "first_crash": [
+    7227,
+    1234,
+    2245,
+    4776,
+    587,
+    452,
+    4592,
+    821,
+    1594,
+    7183
+   ]
+  },
+  {
+   "question": "The check of the checksum is off, as the compiler of AFL++ does on its own",
+   "program": "checksum-word",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "build": "unchecked"
+   },
+   "first_crash": [
+    6422,
+    3261,
+    1806,
+    1439,
+    1112,
+    3681,
+    1819,
+    1493,
+    3023,
+    2689
+   ]
+  },
+  {
+   "question": "CmpLog without trimming",
+   "program": "checksum",
+   "fuzzer": "aflpp-cmplog",
+   "change": {
+    "environment": {
+     "AFL_DISABLE_TRIM": "1"
+    }
+   },
+   "first_crash": [
+    25,
+    23,
+    28,
+    27,
+    20,
+    26,
+    18,
+    25,
+    20,
+    24
+   ]
+  },
+  {
+   "question": "The transformations at level 2 of CmpLog",
+   "program": "decimal",
+   "fuzzer": "aflpp-cmplog",
+   "change": {
+    "options": [
+     "-l",
+     "2AT"
+    ]
+   },
+   "first_crash": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "Five times the budget",
+   "program": "many-cases",
+   "fuzzer": "aflpp-cmplog",
+   "change": {
+    "budget": 100000
+   },
+   "first_crash": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "Five times the budget, and the switch is split in the fuzzed program too",
+   "program": "many-cases",
+   "fuzzer": "aflpp-cmplog",
+   "change": {
+    "budget": 100000,
+    "build": "split"
+   },
+   "first_crash": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "Ten times the budget",
+   "program": "string",
+   "fuzzer": "libfuzzer",
+   "change": {
+    "budget": 200000
+   },
+   "first_crash": [
+    1646,
+    39388,
+    127978,
+    117398,
+    10369,
+    94712,
+    40572,
+    49005,
+    27377,
+    5985
+   ]
+  },
+  {
+   "question": "Ten times the budget",
+   "program": "string",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "budget": 200000
+   },
+   "first_crash": [
+    11894,
+    7712,
+    8041,
+    13539,
+    24207,
+    15644,
+    9281,
+    5225,
+    10575,
+    12272
+   ]
+  },
+  {
+   "question": "Ten times the budget",
+   "program": "many-cases",
+   "fuzzer": "libfuzzer",
+   "change": {
+    "budget": 200000
+   },
+   "first_crash": [
+    108136,
+    32319,
+    7081,
+    11358,
+    178990,
+    47710,
+    48183,
+    45087,
+    103065,
+    48061
+   ]
+  },
+  {
+   "question": "Ten times the budget",
+   "program": "many-cases",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "budget": 200000
+   },
+   "first_crash": [
+    7969,
+    62955,
+    10871,
+    60730,
+    37026,
+    19455,
+    49978,
+    48495,
+    822,
+    null
+   ]
+  },
+  {
+   "question": "Ten times the budget",
+   "program": "two-halves",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "budget": 1000000
+   },
+   "first_crash": [
+    992173,
+    null,
+    null,
+    null,
+    960107,
+    856219,
+    32971,
+    258927,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "A million executions",
+   "program": "checksum",
+   "fuzzer": "libfuzzer",
+   "change": {
+    "budget": 1000000
+   },
+   "first_crash": [
+    null,
+    607909,
+    null,
+    620687,
+    116112,
+    166743,
+    579686,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "A million executions",
+   "program": "checksum",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "budget": 1000000
+   },
+   "first_crash": [
+    353642,
+    425127,
+    10434,
+    79243,
+    10566,
+    151329,
+    163492,
+    91546,
+    160636,
+    291474
+   ]
+  },
+  {
+   "question": "A million executions",
+   "program": "decimal",
+   "fuzzer": "libfuzzer",
+   "change": {
+    "budget": 1000000
+   },
+   "first_crash": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "question": "A million executions",
+   "program": "decimal",
+   "fuzzer": "libfuzzer-value-profile",
+   "change": {
+    "budget": 1000000
+   },
+   "first_crash": [
+    905660,
+    674756,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    929180
+   ]
+  }
+ ]
+}
