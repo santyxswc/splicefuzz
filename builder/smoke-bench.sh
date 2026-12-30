@@ -2,8 +2,8 @@
 # @file smoke-bench.sh
 # @brief Smoke test of the bench image through dev.sh: isolation, AFL++,
 #        libFuzzer and splicefuzz, the ablation, one bug of the bench found by
-#        the first two, the arithmetic of the evaluation, and the triage next
-#        to CASR.
+#        the first two, the arithmetic of the evaluation, the roadblocks with
+#        the other fuzzers, and the triage next to CASR.
 # @author Santiago Caicedo
 # @date 2026-12-27
 # @since 0.4.0
@@ -61,6 +61,11 @@ bugs build splicefuzz cjson
 step "the evaluation: its arithmetic, and what its protocol costs"
 ./dev.sh bench python3 -B bench/eval/test_eval.py
 ./dev.sh bench bench/eval/eval.py cost
+
+step "the roadblocks: what is read from each fuzzer, and a trial"
+./dev.sh bench python3 -B bench/roadblocks/test_roadblocks.py
+./dev.sh bench sh -c 'bench/roadblocks/roadblocks.py run --trial --cpus 0 \
+    --output /tmp/roadblocks.json && bench/roadblocks/roadblocks.py table /tmp/roadblocks.json'
 
 step "the triage: its arithmetic, and a trial with the pinned CASR on two targets"
 ./dev.sh bench python3 -B bench/triage/test_agreement.py

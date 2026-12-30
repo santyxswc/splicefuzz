@@ -6,6 +6,7 @@ What splicefuzz is compared with, and on what. Nothing here is part of the progr
 - [`cves/`](cves/README.md): known bugs in pinned versions of real libraries, and a script that fetches, builds and runs them.
 - [`ablation/`](ablation): splicefuzz against itself, with one thing changed at a time, on the roadblocks and on four of the libraries of `cves/`. The table is in [`docs/ablation.md`](../docs/ablation.md).
 - [`eval/`](eval): splicefuzz next to AFL++ and libFuzzer, on five libraries of FuzzBench and on the bugs of `cves/`, by a protocol that was written first. It is explained in [`docs/evaluation.md`](../docs/evaluation.md).
+- [`roadblocks/`](roadblocks): AFL++ and libFuzzer on the roadblocks of `targets/`, counted in executions. What came out is in [`docs/roadblocks.md`](../docs/roadblocks.md#next-to-afl-and-libfuzzer).
 - [`triage/`](triage/README.md): how good the groups of `splicefuzz triage` are, on bugs whose truth is known, next to CASR. The tables are in [`docs/triage.md`](../docs/triage.md#how-good-the-grouping-is).
 - `machine.py`: what the scripts write about the machine.
 - `stats.py`: the statistics of the ablation and of the evaluation, with their tests in `test_stats.py`.
@@ -158,6 +159,27 @@ The level `bugs` needs no `replay`. `report` takes one file for each level, refu
 ```
 
 What it leaves is in `/bench/eval` of the volume. Each run has a directory with its record, the log of the fuzzer, and an archive with the new inputs of each quarter of an hour. `crashes.tar.xz` has the inputs that crashed or hung in a level of coverage. How much that is depends on what the fuzzers find, so look at it after the first batch: `./dev.sh bench du -sh /bench/eval`.
+
+## Roadblocks
+
+```sh
+./dev.sh bench bench/roadblocks/roadblocks.py run --cpus 5,6,7 --output bench/roadblocks/results/DATE.json
+./dev.sh bench bench/roadblocks/roadblocks.py table bench/roadblocks/results/DATE.json
+```
+
+The first command compiles the eleven programs for each fuzzer in the container, and runs ten campaigns of each kind, one at a time on each CPU. It takes about seven minutes on three. The same command goes on with a file that is not complete, if the protocol and the scripts are the same. The second one prints the tables, and what was expected next to what came out. splicefuzz is not run here: its numbers come from [its own tests](../docs/roadblocks.md).
+
+- `protocol.toml`: the versions, the command lines, the budgets, how each fuzzer counts, and the expectations, which were written before the campaigns.
+- `harness.c`: makes a target of libFuzzer from a program with a `main`.
+- `as-it-is.h`: takes back a macro that the compiler of AFL++ defines in every program, and that turns a checksum off.
+- `looks.py`: more campaigns with one thing changed, which were chosen after the results were seen, to explain them. It takes about six minutes.
+- `results/`: every campaign, with its seed and its first crash. The inputs that crash are not kept.
+
+**To try the scripts,** add `--trial`: it runs one roadblock with another seed.
+
+```sh
+./dev.sh bench python3 -B bench/roadblocks/test_roadblocks.py    # also that the document has these numbers
+```
 
 ## Triage
 
