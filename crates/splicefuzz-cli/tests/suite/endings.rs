@@ -127,13 +127,21 @@ fn no_descendant_survives() {
 
 #[test]
 fn a_killed_campaign_leaves_a_consistent_directory() {
+    const ROUNDS: u64 = 8;
     let mut saved = 0;
-    for round in 0..8_u64 {
+    for round in 0..ROUNDS {
         let place = Place::new(&format!("end-killed-{round}"), &SEEDS);
         let mut command = place.fuzz("--quiet --max-findings 100000");
         let mut child = start(on(&mut command, "planted-signal"));
         place.wait_for("started", &mut child);
-        sleep(Duration::from_millis(round * 23));
+        if round + 1 == ROUNDS {
+            // How soon a campaign finds something depends on the machine. The
+            // last one is killed after it did, so that not all of them were
+            // killed too early on a slow one.
+            place.wait_for("finding_saved", &mut child);
+        } else {
+            sleep(Duration::from_millis(round * 23));
+        }
         child.kill().unwrap();
         assert_eq!(finish(child).status.signal(), Some(9));
 
