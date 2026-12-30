@@ -697,8 +697,9 @@ struct Stamp {
     /// @brief The file system and the number.
     own: (u64, u64),
     /// @brief When a name was added, removed or changed for the last time, and when
-    /// anything else was: seconds and nanoseconds.
-    changed: [(i64, u64); 2],
+    /// anything else was: seconds and nanoseconds. The type of the nanoseconds is not
+    /// the same with every way to call the system, and this one holds each of them.
+    changed: [(i128, i128); 2],
 }
 
 impl Stamp {
@@ -711,8 +712,8 @@ impl Stamp {
         Self {
             own: (stat.st_dev, stat.st_ino),
             changed: [
-                (stat.st_mtime, stat.st_mtime_nsec),
-                (stat.st_ctime, stat.st_ctime_nsec),
+                (stat.st_mtime.into(), stat.st_mtime_nsec.into()),
+                (stat.st_ctime.into(), stat.st_ctime_nsec.into()),
             ],
         }
     }
