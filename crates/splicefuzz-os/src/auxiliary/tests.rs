@@ -18,7 +18,7 @@ use rustix::fs::{Mode, OFlags};
 use rustix::net::SendFlags;
 
 use super::message::{LEN, Message};
-use super::server::Server;
+use super::server::{Places, Server, errno};
 use super::*;
 use crate::memfd::CappedCapture;
 use crate::sandbox::template::Shape;
@@ -88,21 +88,29 @@ fn null() -> OwnedFd {
 fn serve(launcher: &str, test: impl FnOnce(&Hostile)) {
     let own = rustix::process::getpid();
     let own = rustix::process::pidfd_open(own, PidfdFlags::empty()).unwrap();
-    serve_for(own, launcher, test);
+    serve_for(own, launcher, Vec::new(), test);
 }
 
-/// @brief Does what [`serve`] does for a fuzzer that is another process.
-fn serve_for(engine: OwnedFd, launcher: &str, test: impl FnOnce(&Hostile)) {
+/// @brief Does what [`serve`] does for a fuzzer that is another process, with something
+/// that was started already.
+fn serve_for(
+    engine: OwnedFd,
+    launcher: &str,
+    alive: Vec<(u32, Running)>,
+    test: impl FnOnce(&Hostile),
+) {
     let (ours, theirs) = message::pair().unwrap();
+    let templates = vec![Template::from_parts(null(), Shape::from_number(1).unwrap())];
     let server = Server {
         socket: theirs,
         engine,
         launcher: launcher.into(),
         temporary: PathBuf::from("/nonexistent"),
         most: 2,
-        templates: vec![Template::from_parts(null(), Shape::from_number(1).unwrap())],
+        places: Places::of(&templates),
+        templates,
         supervisor: Supervisor::install().unwrap(),
-        alive: Vec::new(),
+        alive,
         next: u32::MAX,
     };
     std::thread::scope(|scope| {
@@ -202,7 +210,7 @@ fn it_ends_with_the_fuzzer_also_if_somebody_else_has_the_connection() {
     // One that no sweep of another test takes for an orphan.
     let fuzzer = start(STAYS);
     let engine = fuzzer.pidfd().try_clone().unwrap();
-    serve_for(engine, STAYS, |hostile| {
+    serve_for(engine, STAYS, Vec::new(), |hostile| {
         let (_, process) = hostile.start();
         // A target that was given the end of the fuzzer would keep it open like this.
         let _copy = hostile.0.try_clone().unwrap();
@@ -244,6 +252,49 @@ fn only_what_it_started_is_killed_and_few_are_alive() {
         assert!(matches!(answer, Answer::Swept { complete: true, .. }));
         assert!(!await_end(&two, Duration::ZERO).unwrap());
     });
+}
+
+#[test]
+fn a_number_that_is_still_alive_is_not_given_again() {
+    let own = rustix::process::pidfd_open(rustix::process::getpid(), PidfdFlags::empty());
+    let old = (u32::MAX, start(STAYS));
+    serve_for(own.unwrap(), STAYS, vec![old], |hostile| {
+        assert_eq!(hostile.start().0, 0);
+    });
+}
+
+#[test]
+fn an_error_travels_as_a_number_and_keeps_its_kind() {
+    for (error, number) in [
+        (io::Error::from_raw_os_error(libc::EPERM), libc::EPERM),
+        (io::ErrorKind::TimedOut.into(), libc::ETIMEDOUT),
+        (io::ErrorKind::Unsupported.into(), libc::EOPNOTSUPP),
+        (io::Error::other("no number"), libc::EIO),
+    ] {
+        assert_eq!(errno(&error), number);
+    }
+}
+
+#[test]
+fn an_auxiliary_process_that_cannot_begin_ends_without_a_word() {
+    use std::os::fd::IntoRawFd as _;
+    let begin = |reserved: &str, more: &[&str]| {
+        let (ours, theirs) = message::pair().unwrap();
+        let own = rustix::process::pidfd_open(rustix::process::getpid(), PidfdFlags::empty());
+        // It takes them, as a process does that has just been executed.
+        let numbers = [theirs, own.unwrap()].map(|own| own.into_raw_fd().to_string());
+        let mut args = vec![numbers[0].as_str(), &numbers[1], "/tmp", reserved, "4"];
+        args.extend(more);
+        let args: Vec<&std::ffi::OsStr> =
+            args.into_iter().map(std::convert::AsRef::as_ref).collect();
+        let code = run(&args);
+        assert!(message::receive::<Answer>(&ours).unwrap().is_none());
+        code
+    };
+    // The output that it has to remove is not there.
+    assert_eq!(begin("/nonexistent/output", &[]), Some(1));
+    // Half a template.
+    assert_eq!(begin("-", &["9"]), None);
 }
 
 #[test]
@@ -324,6 +375,7 @@ fn impostor(plans: Vec<Plan>) -> (Auxiliary, OwnedFd) {
             socket: Some(ours),
             ended: Vec::new(),
         }),
+        children: None,
         process: start(ENDS),
     };
     (Auxiliary(Arc::new(client)), theirs)
@@ -511,4 +563,95 @@ fn a_launcher_that_dies_with_its_auxiliary_process_is_not_blamed() {
             }
         });
     }
+}
+
+#[test]
+fn nobody_is_asked_if_a_target_is_the_only_child() {
+    let (mut auxiliary, _theirs) = impostor(Vec::new());
+    let target = start(STAYS);
+    let own = target.id();
+    // Without the list, or with one that is empty, only the process itself knows.
+    assert!(!auxiliary.has_only(&target));
+    let mut list = |text: &str| {
+        let flags = rustix::fs::MemfdFlags::CLOEXEC;
+        let file = File::from(rustix::fs::memfd_create("children", flags).unwrap());
+        file.write_all_at(text.as_bytes(), 0).unwrap();
+        Arc::get_mut(&mut auxiliary.0).unwrap().children = Some(file);
+        auxiliary.has_only(&target)
+    };
+    let many = format!("{own} {}", "77 ".repeat(100));
+    for other in [
+        "",
+        "77 ",
+        &format!("{own}"),
+        &format!("{own}7 "),
+        &format!("7{own} "),
+        &format!("{own} 77 "),
+        &format!("77 {own} "),
+        &many,
+    ] {
+        assert!(!list(other), "{other}");
+    }
+    let alone = format!("{own} ");
+    assert!(list(&alone));
+    // The number can be of somebody else then.
+    rustix::process::pidfd_send_signal(target.pidfd(), rustix::process::Signal::KILL).unwrap();
+    assert!(await_end(target.pidfd(), LONG).unwrap());
+    assert!(!auxiliary.has_only(&target));
+}
+
+#[test]
+fn the_list_of_the_children_is_the_one_of_the_process() {
+    let target = start(STAYS);
+    let list = children_of(target.id()).unwrap();
+    assert_eq!(list.read_at(&mut [0; 8], 0).unwrap(), 0);
+    assert!(children_of(u32::MAX).is_none());
+}
+
+#[test]
+fn places_that_change_at_every_start_are_not_kept() {
+    let Some(landlock) = crate::sandbox::Landlock::of_this_kernel() else {
+        return;
+    };
+    // In a directory that is hidden as a whole, so what others do there changes nothing.
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let root = root.join(format!("auxiliary-places-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let hidden = root.join("hidden");
+    std::fs::create_dir_all(&hidden).unwrap();
+    let layers = crate::sandbox::Layers::default().with(crate::sandbox::Layer::Landlock);
+    let plain = Sandbox::new(ENDS.into(), layers, 1, None);
+    let mut sandbox = plain.clone();
+    sandbox.show(&root).unwrap();
+    sandbox.hide(&hidden).unwrap();
+    assert_eq!(sandbox.landlock(), Some(landlock));
+    let template = |sandbox: &Sandbox| Template::new(sandbox, &plan(ENDS)).unwrap();
+
+    let mut places = Places::of(&[template(&plain), template(&plain)]);
+    for _ in 0..100 {
+        assert!(places.rules().is_some());
+    }
+    let mut places = Places::of(&[template(&sandbox)]);
+    assert!(places.rules().is_some());
+    for number in 1..16 {
+        std::fs::write(root.join(number.to_string()), "").unwrap();
+        assert!(places.rules().is_some(), "{number}");
+    }
+    std::fs::write(root.join("16"), "").unwrap();
+    for _ in 0..2 {
+        assert!(places.rules().is_none());
+    }
+
+    // Two sandboxes, and none.
+    assert!(
+        Places::of(&[template(&sandbox), template(&plain)])
+            .rules()
+            .is_none()
+    );
+    let nothing = Template::from_parts(null(), Shape::from_number(1).unwrap());
+    assert!(Places::of(&[nothing]).rules().is_none());
+    assert!(Places::of(&[]).rules().is_none());
+    let mut places = Places::of(&[template(&sandbox)]);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(places.rules().is_none());
 }

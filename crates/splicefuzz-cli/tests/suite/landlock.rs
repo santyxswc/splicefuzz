@@ -18,12 +18,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::net::{TcpListener, UdpSocket};
 use std::os::linux::net::SocketAddrExt as _;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use splicefuzz::{Denial, Landlock};
@@ -265,6 +266,36 @@ fn a_target_ends_no_process_of_the_host_with_landlock_alone() {
     let (code, _) = escape("landlock-end", "--sandbox off", &["end", &pid]);
     assert_eq!(code, 0);
     assert!(!witness.wait().unwrap().success());
+}
+
+#[test]
+fn a_target_takes_over_no_process_of_the_host_with_landlock_alone() {
+    if alone().is_none() {
+        return;
+    }
+    let mut witness = Command::new(program("escape"))
+        .arg("stand")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut place = String::new();
+    let mut lines = BufReader::new(witness.stdout.take().unwrap());
+    lines.read_line(&mut place).unwrap();
+    let attack = ["take", &witness.id().to_string(), place.trim_end()];
+    let results = |options: &str| {
+        let (code, text) = escape("landlock-take", options, &attack);
+        let lines = text.trim_end_matches(r"\x0a").split(r"\x0a");
+        let ends = lines.map(|line| line.split_once(": ").unwrap().1.to_owned());
+        (code, ends.collect::<Vec<_>>())
+    };
+    // It is no right with a name, and every version denies it.
+    let (code, denied) = results("");
+    assert_eq!(code, NOTHING, "{denied:?}");
+    assert_eq!(denied, ["errno 1", "errno 1", DENIED, "errno 1"]);
+    let (code, free) = results("--sandbox off");
+    assert_eq!((code, free), (0, vec!["done".to_owned(); 4]));
+    witness.kill().unwrap();
+    witness.wait().unwrap();
 }
 
 #[test]
@@ -600,10 +631,7 @@ fn every_command_says_what_landlock_denied() {
     ] {
         let text = run(name, "text");
         assert_eq!(text.matches(&line).count(), 1, "{name}: {text}");
-        // The one of `triage` is a report for other programs, and has no such object.
-        if name != "triage" {
-            assert!(!take_sandbox(&mut parse(&run(name, "json"))));
-        }
+        assert!(!take_sandbox(&mut parse(&run(name, "json"))));
     }
 }
 

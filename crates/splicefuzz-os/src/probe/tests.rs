@@ -57,3 +57,37 @@ fn a_container_is_guessed_from_the_files_of_its_engine() {
     assert_eq!(container_sign_below(&root), Some("/.dockerenv"));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_setting_that_denies_namespaces_is_found_and_said_with_the_value_that_opens_it() {
+    let root = std::env::temp_dir().join(format!("settings-{}", std::process::id()));
+    for directory in ["kernel", "user"] {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    assert_eq!(namespace_lock_below(&root), None);
+    // From the last one to the first: each one is said before the ones after it.
+    for (lock, file, closed, open) in [
+        (NamespaceLock::Maximum, "user/max_user_namespaces", "0", "7"),
+        (
+            NamespaceLock::Privileged,
+            "kernel/unprivileged_userns_clone",
+            "0",
+            "1",
+        ),
+        (
+            NamespaceLock::AppArmor,
+            "kernel/apparmor_restrict_unprivileged_userns",
+            "1",
+            "0",
+        ),
+    ] {
+        let before = namespace_lock_below(&root);
+        std::fs::write(root.join(file), format!("{open}\n")).unwrap();
+        assert_eq!(namespace_lock_below(&root), before, "{file}");
+        std::fs::write(root.join(file), format!("{closed}\n")).unwrap();
+        assert_eq!(namespace_lock_below(&root), Some(lock), "{file}");
+        let (name, _) = lock.opened_by().split_once('=').unwrap();
+        assert_eq!(name.replace('.', "/"), file);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

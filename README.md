@@ -25,12 +25,17 @@ The name comes from splicing, the mutation that joins the beginning of one input
 - `splicefuzz repro` runs a program once on an input, says how it ended (exit code, signal, timeout or a limit) and reads the report of AddressSanitizer or UndefinedBehaviorSanitizer it left.
 - `splicefuzz triage` runs the crashes and the hangs of a campaign again and puts the ones that are probably the same bug in one group. It writes a report in Markdown, JSON and SARIF, and for each group a directory with an input and the command that runs it again. A group is a guess, and [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) says where it fails.
 - `splicefuzz tmin` makes one input smaller while it shows the same bug, or while it reaches the same edges.
-- `splicefuzz doctor` says what the host offers: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
+- `splicefuzz doctor` says what the host offers, and what to do about what is missing: kernel, namespaces, Landlock, core dumps, clang and its sanitizers.
 - The parser of the reports of the sanitizers and the rules of the groups are a library of their own, [`splicefuzz-triage`](crates/splicefuzz-triage), which treats a report as hostile text.
 
 What it does not do yet: `fuzz` does not group or minimize the crashes by itself, `triage` and `tmin` do it afterwards. It only gets through a comparison if the program compares the bytes of the input as they are. A value that is changed first, such as a number in decimal, or a change that needs a new checksum, still stops it ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy)).
 
-**The target runs in a [sandbox](docs/cli.md#sandbox) where the system allows it.** It has no network, sees no other process, does not find your home directory, and nothing that it starts outlives it. It writes only in its own temporary directories and in what `--sandbox-write` names. Where namespaces are denied, as in most containers, Landlock still denies it those writes and your home directory, and [less of the rest](docs/threat-model.md#what-the-sandbox-leaves-open). The output says what was in place, and `--sandbox require` refuses to run without all of it. Run what you do not trust in a disposable machine. It also has limits on the memory it takes, on its processes and on the size of each file it writes, and [they leave gaps](docs/cli.md#limits). It is treated as hostile all the same: what it writes is read with limits and checked, by a process that has [given up its own rights](docs/cli.md#the-fuzzer-confines-itself) where Landlock works: it writes only in its output and executes nothing. The [threat model](docs/threat-model.md) says which gaps are open.
+**The target runs in a [sandbox](docs/cli.md#sandbox), and splicefuzz gives up its own rights too**, as far as the system allows it:
+
+- **What you get.** The target writes only in its own temporary directories and in what `--sandbox-write` names. It does not find your home directory, has no network, sees no other process, and nothing that it starts outlives it. It has limits on its memory, on its processes and on the size of each file. The process that reads what it writes can write only in its output and execute nothing.
+- **What stays open.** Where namespaces are denied, as in most containers, Landlock still denies those writes and your home directory, and less of the rest. A target can read what is outside of your home and is not hidden. Resident memory has no limit. An error in the kernel crosses all of it. Without Landlock and namespaces there is no sandbox.
+
+The output says what was in place, `--sandbox require` refuses to run without all of it, and `splicefuzz doctor` says what is missing and what to do about it. [The list of what stays open](docs/threat-model.md#what-the-sandbox-leaves-open) is complete as far as we know, with a test for each promise next to it. **Run what you do not trust in a disposable machine.**
 
 ### Requirements
 
@@ -54,12 +59,12 @@ Here Docker is the only requirement, because the development container has the r
 ```text
 sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/guided, reads only /work/target/guided, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 started    --seed 9, 1 seed in the queue, 9 positions in the map, forkserver executor
-progress   1000 executions in 0.2 s (3663 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
+progress   1000 executions in 0.2 s (4115 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
 ...
-progress   10000 executions in 2.8 s (3541 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
+progress   10000 executions in 2.3 s (4210 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
 seed       9
 ended      the budget is spent
-ran        10000 executions in 2.8 s (3541 per second)
+ran        10000 executions in 2.4 s (4140 per second)
 findings   1 finding saved, 0 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
@@ -112,7 +117,7 @@ rebuilt    42 bytes, equal to the stored file
 
 ```text
 verdict    crashed with SIGSEGV (signal 11)
-elapsed    0.6 ms
+elapsed    1.9 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
@@ -148,7 +153,7 @@ position  count  place
 ```text
 seed       9
 ended      the budget is spent
-ran        10000 executions in 6.4 s (1539 per second)
+ran        10000 executions in 15.5 s (643 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB of address space
@@ -183,7 +188,7 @@ equal
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.1 s (4237 per second)
+ran        5000 executions in 1.2 s (4095 per second)
 findings   1 finding saved, 24 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 24 with nothing new
 guards     5 in the target
@@ -211,7 +216,7 @@ output     target/dictionary
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.8 s (2767 per second)
+ran        5000 executions in 1.4 s (3360 per second)
 findings   1 finding saved, 138 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 138 with nothing new
 guards     5 in the target
@@ -240,7 +245,7 @@ The crash is the seed with one change. The number was also learned as a word, in
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.7 s (2886 per second)
+ran        5000 executions in 1.1 s (4545 per second)
 findings   no findings
 guards     5 in the target
 coverage   1 entry, 2 of 6 positions seen, 100.0% stable
@@ -268,7 +273,7 @@ This works when the program compares the bytes of the input as they are. [`docs/
 ```text
 seed       1
 ended      the budget is spent
-ran        20000 executions in 14.7 s (1352 per second)
+ran        20000 executions in 24.5 s (815 per second)
 findings   8 findings saved, 1688 more not saved
   SIGABRT (signal 6): 8 saved, 0 repeated, 12 over the limit, 1676 with nothing new
 guards     8 in the target
@@ -292,13 +297,13 @@ Of the 20 000 inputs, 1696 crashed. Each of those cost a new process that repeat
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    26.6 ms
+elapsed    36.4 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     AddressSanitizer: heap-buffer-overflow
-access     read of 101 bytes at 0x7c1df69e005b
+access     read of 101 bytes at 0x7c0b083e005b
 stack
   #0   __asan_memcpy /work/target/echo-records+0xdbb9f
   #1   answer /work/targets/harnesses/echo-records.c:31:5
@@ -381,7 +386,7 @@ The decisions the project starts from are in [`docs/adr`](docs/adr/README.md), t
 | v0.5.0 | A queue in cycles with favored entries and two power schedules, splicing, dictionaries, optional trimming and walks; `cmin`, which reduces a corpus; two more roadblocks; and the [ablation](docs/ablation.md), which measures each mechanism against itself switched off |
 | v0.6.0 | Comparisons: a target that is built with `cc --cmp` says what it compares, `fuzz --cmp` writes it in the input, and `fuzz --auto-dictionary` learns words from it; `showmap --cmp`; and eight more roadblocks, two of which nothing here solves |
 | v0.7.0 | Triage: `triage` puts the crashes of a campaign in groups by a signature, with a class and the CWE, and writes reports in Markdown, JSON and SARIF; `tmin` makes an input smaller while it shows the same bug; reports of UndefinedBehaviorSanitizer are read; and the groups were measured on known bugs, next to CASR |
-| v0.8.0 | Confinement of the target and of the engine, resource limits, and campaigns that survive being killed |
+| v0.8.0 | Confinement: the target in namespaces of its own and under Landlock, the engine without the rights that it does not need, and limits for memory, files and processes; `fuzz --resume`, for campaigns that are killed; and a chaos suite that kills them |
 | v0.9.0 | The evaluation against AFL++ and libFuzzer, with its raw data, and the table of what stops the fuzzer |
 | v1.0.0 | A mode for CI with a GitHub action, and a campaign on real projects |
 
@@ -414,7 +419,7 @@ The crates are on [crates.io](https://crates.io/crates/splicefuzz-cli) from 0.5.
 
 This is the design of 1.0. 0.7.0 has all of this paragraph: a campaign confirms its crashes in a new process, and `triage` and `tmin` group and reduce them afterwards. `splicefuzz cc` compiles the target with stock clang and links a small runtime in C, which numbers the edges of the program and counts them in shared memory. The engine picks an input from the corpus, mutates it, and runs the target through a forkserver or a persistent loop. If the execution touched an edge, or a range of counts, that had not been seen before, the input joins the corpus. If the target was built to say what it compares, that can be written in the input too. Crashes are confirmed in a new process, grouped by a signature and reduced to a small input that still triggers the same bug.
 
-- **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. In 1.0 the process that reads it will have no permission to start the target, and the one that starts it will read nothing from it ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Today one process does both. What exists already is that the engine never judges memory that the target can still change: it judges a copy.
+- **The target is treated as hostile.** What it writes is read with limits and escaped before it is shown. The process that reads it has no permission to start the target, and the one that starts it reads nothing from it ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). The engine never judges memory that the target can still change: it judges a copy.
 - **The engine cannot look at the clock.** It is built without the standard library, and receives the time and the seed from outside. That is what lets a campaign be repeated ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
 - **`unsafe` lives in one crate**, and [every block is listed](docs/unsafe.md) with the reason why it is correct.
 - **Each edge has its own byte.** The map has the size the program needs, so that there are no collisions and a small program does not pay for a large map ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).

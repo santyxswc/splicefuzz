@@ -18,6 +18,15 @@ fn refused<T>() -> io::Result<T> {
     Err(io::ErrorKind::PermissionDenied.into())
 }
 
+/// @brief A machine about which nothing is known.
+const fn host() -> Host {
+    Host {
+        lock: None,
+        is_container: false,
+        landlock: Ok(None),
+    }
+}
+
 #[test]
 fn a_kernel_is_compared_by_number_and_not_as_text() {
     for (release, status) in [
@@ -108,7 +117,7 @@ fn dumps_to_a_program_cannot_be_suppressed_with_a_hard_limit_of_zero() {
 
 #[test]
 fn a_layer_that_nobody_tried_is_unknown() {
-    let nobody = layers(&Err("why".to_owned()));
+    let nobody = layers(&Err("why".to_owned()), &host());
     assert!(nobody.iter().all(|check| check.status == Status::Unknown));
     assert!(nobody.iter().all(|check| check.value == "why"));
     // This program is no launcher, and answers something else.
@@ -205,6 +214,7 @@ fn every_fact_has_its_own_name() {
             "namespace_user_ipc",
             "landlock",
             "engine_confinement",
+            "resume",
             "memory_cgroup",
             "clang",
             "coverage_options",
@@ -213,4 +223,101 @@ fn every_fact_has_its_own_name() {
             "llvm_symbolizer",
         ]
     );
+}
+
+#[test]
+fn every_reason_for_a_missing_namespace_has_its_own_advice() {
+    assert_eq!(remedy(Layer::User, true, &host()), "");
+    for lock in NamespaceLock::ALL {
+        let locked = Host {
+            lock: Some(lock),
+            ..host()
+        };
+        let advice = remedy(Layer::User, true, &locked);
+        let command = format!("`sudo sysctl -w {}`", lock.opened_by());
+        assert!(advice.contains(&command), "{advice}");
+        assert!(!advice.contains("container"), "{advice}");
+        // Both can be true, as on a runner of Ubuntu.
+        let both = Host {
+            is_container: true,
+            ..locked
+        };
+        let both = remedy(Layer::User, true, &both);
+        assert!(both.starts_with(&advice) && both.contains("seccomp"));
+    }
+    // The others are missing because the first one is, and only then.
+    let container = Host {
+        is_container: true,
+        ..host()
+    };
+    for layer in Layer::ALL {
+        if matches!(layer, Layer::User | Layer::Landlock) {
+            continue;
+        }
+        let advice = remedy(layer, true, &container);
+        assert_eq!(advice, "It needs `namespace_user`.");
+        let advice = remedy(layer, false, &container);
+        assert_eq!(advice.contains("systempaths"), layer == Layer::Proc);
+        assert_eq!(remedy(layer, false, &host()), "");
+    }
+}
+
+#[test]
+fn a_kernel_without_landlock_an_old_one_and_a_refusal_are_told_apart() {
+    for (landlock, part) in [
+        (
+            Ok(Some(2)),
+            "This kernel has ABI 2, and it needs 3: Linux 6.2",
+        ),
+        (Ok(None), "`lsm=`"),
+        (Err(()), "Docker allows it since 20.10.18"),
+    ] {
+        let host = Host { landlock, ..host() };
+        let advice = remedy(Layer::Landlock, true, &host);
+        assert!(advice.contains(part), "{advice}");
+    }
+}
+
+#[test]
+fn what_an_old_landlock_leaves_open_comes_with_the_kernel_that_denies_it() {
+    // The version of the hosted runner, the one of a new kernel, and the oldest one.
+    let newer = |version| newer(Landlock::new(version).unwrap());
+    let expected = "A newer kernel denies more: `unix_sockets` needs Linux 7.1, `udp` needs \
+                    Linux 7.2.";
+    assert_eq!(newer(8), expected);
+    assert_eq!(newer(11), "");
+    let oldest = newer(3);
+    for part in ["`tcp` needs Linux 6.7", "`signals` needs Linux 6.12"] {
+        assert!(oldest.contains(part), "{oldest}");
+    }
+}
+
+#[test]
+fn a_directory_that_keeps_a_campaign_is_told_from_one_where_nobody_can_write() {
+    let place = std::env::temp_dir().join(format!("doctor-resume-{}", std::process::id()));
+    std::fs::create_dir(&place).unwrap();
+    let check = resume(&place);
+    assert_eq!(
+        (check.status, check.value.as_str()),
+        (Status::Ok, "possible")
+    );
+    // Nothing of the trial stays.
+    assert_eq!(std::fs::read_dir(&place).unwrap().count(), 0);
+    std::fs::remove_dir(&place).unwrap();
+    // Nobody creates a directory there, not even root, and it says why.
+    let check = resume(Path::new("/proc"));
+    assert_eq!(check.status, Status::Unknown);
+    assert!(
+        check
+            .value
+            .starts_with("the system could not create the directory: ")
+    );
+    assert!(check.note.ends_with("where the output directory will be."));
+}
+
+#[test]
+fn a_trial_that_fails_says_at_which_step() {
+    let directory = Directory::open(Path::new("/proc")).unwrap();
+    let error = keeps_a_campaign(&directory).unwrap_err();
+    assert!(error.starts_with("the system could not create a temporary file: "));
 }

@@ -31,6 +31,7 @@
 use std::error::Error;
 use std::fs::File;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fmt, io};
@@ -113,6 +114,9 @@ struct Client {
     plans: Vec<Plan>,
     /// @brief The connection. One thread at a time asks and waits for the answer.
     connection: Mutex<Connection>,
+    /// @brief The list that the kernel has of the children of the process. `None` if it
+    /// cannot be read here.
+    children: Option<File>,
     /// @brief The process. It is the last field, so that it is reaped last.
     process: Running,
 }
@@ -197,6 +201,8 @@ impl Auxiliary {
         })?;
         let auxiliary = Self(Arc::new(Client {
             plans,
+            // The fuzzer cannot open it later, when it is confined.
+            children: children_of(process.id()),
             connection: Mutex::new(Connection {
                 socket: Some(socket),
                 ended: Vec::new(),
@@ -294,6 +300,32 @@ impl Auxiliary {
                 return known;
             }
         }
+    }
+
+    /// @brief Tells whether a start is the only child that the process has.
+    ///
+    /// The process adopts what leaves a target. So if there is no other child, a sweep
+    /// would find nothing, and nobody has to be asked. It is the same list that the sweep
+    /// reads.
+    ///
+    /// @param running The start.
+    ///
+    /// @return Whether it is. `false` also if it has ended or the list cannot be read:
+    /// then only [`Auxiliary::sweep`] knows.
+    pub(crate) fn has_only(&self, running: &Running) -> bool {
+        let Some(children) = &self.0.children else {
+            return false;
+        };
+        // More than one number, so that a second child is seen. The kernel fills it as
+        // far as the list goes.
+        let mut list = [0; 64];
+        let Ok(len) = children.read_at(&mut list, 0) else {
+            return false;
+        };
+        let own = format!("{} ", running.id());
+        // While it has not ended, its number is of nobody else.
+        list.get(..len) == Some(own.as_bytes())
+            && await_end(running.pidfd(), Duration::ZERO).is_ok_and(|ended| !ended)
     }
 
     /// @brief Ends what targets left.
@@ -413,6 +445,21 @@ impl Connection {
         let place = self.ended.iter().position(|(known, _)| *known == number)?;
         Some(self.ended.swap_remove(place).1)
     }
+}
+
+/// @brief Opens the list of the children of a process with one thread.
+///
+/// @param pid The process.
+///
+/// @return The list, which is made again each time that it is read. `None` if the kernel
+/// has none, or if `/proc` has the numbers of another PID namespace, where this one would
+/// be somebody else.
+fn children_of(pid: u32) -> Option<File> {
+    let own = std::fs::read_link("/proc/self").ok()?;
+    if own.to_str() != Some(std::process::id().to_string().as_str()) {
+        return None;
+    }
+    File::open(format!("/proc/{pid}/task/{pid}/children")).ok()
 }
 
 /// @brief Explains why nothing was started.

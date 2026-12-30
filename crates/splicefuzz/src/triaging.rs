@@ -15,6 +15,7 @@ use std::path::{self, Path, PathBuf};
 use std::slice;
 use std::time::Duration;
 
+use serde::Serialize;
 use splicefuzz_engine::{Case, Known, Reproduction, Triage, Triaged};
 use splicefuzz_exec::{CoverageMode, ExecError, ForkExec, Settings, SpawnError, TargetCommand};
 use splicefuzz_monitor::{sarif, triage as json};
@@ -29,9 +30,9 @@ use splicefuzz_triage::{
 };
 
 use crate::fuzz::MAX_LEN;
-use crate::limits;
+use crate::limits::{self, InPlace};
 use crate::repro::{LEFT_BEHIND, ReproOptions, ReproReport, Symbolizer, is_near_limit};
-use crate::sandbox::{Needs, SandboxReport, keep};
+use crate::sandbox::{self, Needs, SandboxReport, keep};
 use crate::{Error, ReadError, ResourceLimits, target};
 
 pub(crate) mod command;
@@ -143,6 +144,15 @@ pub struct TriagedCampaign {
     pub sandbox: SandboxReport,
 }
 
+/// @brief Where the target ran, in the object for programs.
+#[derive(Serialize)]
+struct Runs {
+    /// @brief How much the target could use.
+    limits: InPlace,
+    /// @brief The sandbox.
+    sandbox: sandbox::InPlace,
+}
+
 impl TriagedCampaign {
     /// @brief Gives the page for people.
     ///
@@ -160,7 +170,11 @@ impl TriagedCampaign {
     ///
     /// @retval `Err(_)` The destination failed.
     pub fn write_json(&self, to: impl io::Write) -> io::Result<()> {
-        json::write(&self.report, to)
+        let runs = Runs {
+            limits: (&self.limits).into(),
+            sandbox: (&self.sandbox).into(),
+        };
+        json::write_with(&self.report, runs, to)
     }
 
     /// @brief Writes the log for code scanning, in SARIF 2.1.0.

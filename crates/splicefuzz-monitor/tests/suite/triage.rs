@@ -335,6 +335,12 @@ fn the_object() {
     triage::write(&report, &mut bytes).unwrap();
     assert!(bytes.ends_with(b"}\n"));
     let object: Value = serde_json::from_slice(&bytes).unwrap();
+    // What somebody else knows about the runs comes after all of this.
+    let mut more = Vec::new();
+    triage::write_with(&report, json!({ "sandbox": [1] }), &mut more).unwrap();
+    let own = bytes.strip_suffix(b"}\n").unwrap();
+    let rest = more.strip_prefix(own).unwrap();
+    assert_eq!(rest, b",\"sandbox\":[1]}\n");
     let expected = json!({
         "schema": "splicefuzz.triage/1",
         "target": "target",

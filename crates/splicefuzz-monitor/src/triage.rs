@@ -207,8 +207,54 @@ impl<'a> From<&'a Group> for Bug<'a> {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub fn write(report: &TriageReport, mut to: impl Write) -> io::Result<()> {
+    serde_json::to_writer(&mut to, &document(report))?;
+    to.write_all(b"\n")
+}
+
+/// @brief A report, and what else is known about its runs.
+#[derive(Serialize)]
+struct Extended<'a, Runs> {
+    /// @brief The report, whose fields come first.
+    #[serde(flatten)]
+    report: Document<'a>,
+    /// @brief The rest.
+    #[serde(flatten)]
+    runs: Runs,
+}
+
+/// @brief Writes a report as [`write()`] does, with more fields after the ones that it has.
+///
+/// @param report The report.
+///
+/// @param runs What else is known about the runs. It is serialized as an object, and none
+/// of its fields has the name of one of the report.
+///
+/// @param to Destination.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` The destination failed.
+pub fn write_with(
+    report: &TriageReport,
+    runs: impl Serialize,
+    mut to: impl Write,
+) -> io::Result<()> {
+    let extended = Extended {
+        report: document(report),
+        runs,
+    };
+    serde_json::to_writer(&mut to, &extended)?;
+    to.write_all(b"\n")
+}
+
+/// @brief Describes a report.
+///
+/// @param report The report.
+///
+/// @return Its serialized form.
+fn document(report: &TriageReport) -> Document<'_> {
     let policy = report.policy();
-    let document = Document {
+    Document {
         schema: SCHEMA,
         target: report.target().to_string(),
         policy: Policy {
@@ -248,7 +294,5 @@ pub fn write(report: &TriageReport, mut to: impl Write) -> io::Result<()> {
             })
             .collect(),
         omitted: report.omitted(),
-    };
-    serde_json::to_writer(&mut to, &document)?;
-    to.write_all(b"\n")
+    }
 }

@@ -65,5 +65,7 @@ What was rejected:
 
 ## More Information
 
+**Note (2026-12-28).** Without a PID namespace the engine asked for a sweep after every input. It asks no more if the only child of the auxiliary process is the target that is alive. It reads that in the list of children that the kernel keeps, `/proc/PID/task/PID/children`, which it opens before it confines itself. The auxiliary process adopts every orphan, so a process that an input left is in that list, or is still below the target and is found with its end. If the list is not there, or says anything else, it asks. That saves about 40 µs for each input of a forkserver ([measured](../performance.md#what-a-start-costs-and-what-was-saved)).
+
 * Linux kernel documentation, "Landlock: unprivileged access control": <https://docs.kernel.org/userspace-api/landlock.html>
 * `unix(7)`, for `SOCK_SEQPACKET` and `SCM_RIGHTS`, and `pidfd_open(2)` in the Linux manual pages.

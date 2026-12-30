@@ -45,7 +45,7 @@ fn every_check_has_a_known_status_and_says_what_it_means() {
     let report = doctor(None);
     assert_eq!(report["schema"], "splicefuzz.doctor/1");
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 24);
+    assert_eq!(checks.len(), 25);
     for check in checks {
         let status = check["status"].as_str().unwrap();
         assert!(["ok", "warning", "missing", "unknown"].contains(&status));
@@ -122,7 +122,7 @@ fn what_a_compiler_prints_is_not_trusted() {
 fn namespaces_are_reported_as_the_environment_promises() {
     // `./dev.sh` denies them and `./dev.sh userns` allows them. Whoever knows
     // where the test runs says so in this variable, as CI does.
-    let expected = match std::env::var("SPLICEFUZZ_TEST_NAMESPACES").as_deref() {
+    let expected_status = match std::env::var("SPLICEFUZZ_TEST_NAMESPACES").as_deref() {
         Ok("available") => "ok",
         Ok("denied") => "missing",
         Ok(other) => panic!("SPLICEFUZZ_TEST_NAMESPACES is {other}"),
@@ -139,9 +139,9 @@ fn namespaces_are_reported_as_the_environment_promises() {
         "namespace_user_ipc",
     ] {
         let check = check(&report, name);
-        assert_eq!(check["status"], expected, "{check}");
+        assert_eq!(check["status"], expected_status, "{check}");
         let value = check["value"].as_str().unwrap();
-        let expected = if expected == "ok" {
+        let expected = if expected_status == "ok" {
             value == "works"
         } else {
             // The first step fails, and the others need it.
@@ -150,6 +150,12 @@ fn namespaces_are_reported_as_the_environment_promises() {
         assert!(expected, "{value}");
         let note = check["note"].as_str().unwrap();
         assert!(note.contains("unless `--sandbox off` is given"), "{note}");
+        // The first one says what to do, and the others that they need it.
+        let needs = note.ends_with("It needs `namespace_user`.");
+        assert_eq!(
+            needs,
+            expected_status == "missing" && name != "namespace_user"
+        );
     }
 }
 
@@ -164,6 +170,25 @@ fn it_says_whether_the_engine_could_confine_itself() {
         assert_eq!(check["status"], "missing");
         assert!(value.starts_with("not possible: "), "{value}");
     }
+}
+
+#[test]
+fn it_says_whether_a_campaign_could_go_on_here_and_leaves_nothing() {
+    let place = crate::support::vacant("doctor-resume");
+    std::fs::create_dir(&place).unwrap();
+    let mut command = splicefuzz();
+    command
+        .args(["doctor", "--format", "json"])
+        .current_dir(&place);
+    let report = parse(&stdout(&command.output().unwrap(), 0));
+    let found = check(&report, "resume");
+    assert_eq!(found["status"], "ok", "{found}");
+    assert_eq!(found["value"], "possible");
+    assert_eq!(std::fs::read_dir(&place).unwrap().count(), 0);
+    // `/proc` stands for a directory that is not writable, for root too.
+    command.current_dir("/proc");
+    let report = parse(&stdout(&command.output().unwrap(), 0));
+    assert_eq!(check(&report, "resume")["status"], "unknown");
 }
 
 #[test]
@@ -193,12 +218,17 @@ fn landlock_is_tried_and_what_it_denies_is_said() {
     }
     assert!(expected.starts_with("works, ABI ") && expected.contains(": denies writes"));
     assert_eq!(value, expected);
+    let note = check["note"].as_str().unwrap();
+    assert_eq!(
+        note.contains("A newer kernel denies more: "),
+        !open.is_empty()
+    );
 }
 
 #[test]
 fn the_text_has_two_lines_for_each_check() {
     let output = splicefuzz().arg("doctor").output().unwrap();
     let text = stdout(&output, 0);
-    assert_eq!(text.lines().count(), 48, "{text}");
+    assert_eq!(text.lines().count(), 50, "{text}");
     assert!(text.starts_with("ok       kernel: "), "{text}");
 }

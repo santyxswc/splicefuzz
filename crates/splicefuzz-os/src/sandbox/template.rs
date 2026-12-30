@@ -14,12 +14,13 @@
 //! this environment, this sandbox and these limits, and nothing else.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
-use super::launcher::TMPDIR;
+use super::launcher::{TMPDIR, read_order};
 use super::scratch::Scratch;
 use super::{Confinement, ENTRY, FIRST_INHERITED, Hiding, Order, Sandbox, environment};
 use crate::memfd::SealedInput;
@@ -178,6 +179,14 @@ impl Template {
         (self.order, self.shape)
     }
 
+    /// @brief Says where its target runs.
+    ///
+    /// @return The sandbox, or `None` if the order is none.
+    pub(crate) fn sandbox(&self) -> Option<Sandbox> {
+        let order = File::from(self.order.try_clone().ok()?);
+        read_order(&order).ok().map(|order| order.sandbox)
+    }
+
     /// @brief Says what it takes.
     ///
     /// @return The shape.
@@ -196,6 +205,9 @@ impl Template {
     /// [`Link`](super::Link), the standard input and the standard output if it gets them,
     /// and the ones that it inherits.
     ///
+    /// @param rules Rules of Landlock with what is the same in every start, if somebody
+    /// has them. Without them the launcher makes its own.
+    ///
     /// @return The launcher. Whether the target starts is what it says over the
     /// connection.
     ///
@@ -207,6 +219,7 @@ impl Template {
         launcher: &Path,
         temporary: &Path,
         descriptors: Vec<OwnedFd>,
+        rules: Option<OwnedFd>,
     ) -> Result<Running, SpawnError> {
         let invalid = || SpawnError::Process(io::ErrorKind::InvalidInput.into());
         if descriptors.len() != self.shape.descriptors() {
@@ -235,11 +248,16 @@ impl Template {
             None
         };
         let directory = scratch.as_ref().map(|scratch| scratch.path().to_owned());
-        let inherit: Vec<OwnedFd> = [order, link].into_iter().chain(descriptors).collect();
+        let has_rules = rules.is_some();
+        let own = [order, link].into_iter().chain(rules);
+        let inherit: Vec<OwnedFd> = own.chain(descriptors).collect();
         let mut args: Vec<Word> = vec![ENTRY.into()];
         let mut numbers = inherit.iter().map(|own| own.as_raw_fd().to_string().into());
         args.extend(numbers.by_ref().take(2));
         args.push(directory.unwrap_or_else(|| PathBuf::from(NONE)).into());
+        if !has_rules {
+            args.push(NONE.into());
+        }
         args.extend(numbers);
         let started = Supervisor::start(Launch {
             program: launcher.to_owned(),

@@ -18,7 +18,7 @@
 //! succeeds. Otherwise a test would pass with an attack that never works.
 
 use std::fs;
-use std::io::{ErrorKind, Read as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::{TcpListener, UdpSocket};
 use std::os::linux::net::SocketAddrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -142,8 +142,17 @@ fn target_processes(mark: &str) -> Vec<u32> {
 ///
 /// @param pid The process.
 fn kill(pid: u32) {
+    signal(pid, "KILL");
+}
+
+/// @brief Sends a signal.
+///
+/// @param pid The process.
+///
+/// @param name The signal, without `SIG`.
+fn signal(pid: u32, name: &str) {
     let status = Command::new("sh")
-        .args(["-c", "kill -s KILL \"$1\"", "sh"])
+        .args(["-c", "kill -s \"$1\" \"$2\"", "sh", name])
         .arg(pid.to_string())
         .status();
     assert!(status.unwrap().success());
@@ -162,6 +171,16 @@ fn a_target_reaches_no_socket_of_the_host() {
     stream.set_nonblocking(true).unwrap();
     datagram.set_nonblocking(true).unwrap();
     local.set_nonblocking(true).unwrap();
+    // Landlock can deny the same, so it says nothing that nobody can be reached.
+    let own = fs::read_link("/proc/self/ns/net").unwrap();
+    let look = ["sh", "-c", "readlink /proc/self/ns/net >&2"];
+    let (_, network) = told(
+        &target("sockets", "--sandbox require", &look)
+            .output()
+            .unwrap(),
+    );
+    assert!(network.starts_with("net:["), "{network}");
+    assert!(!network.contains(own.to_str().unwrap()), "{network}");
     let ports = [
         stream.local_addr().unwrap().port().to_string(),
         datagram.local_addr().unwrap().port().to_string(),
@@ -301,6 +320,29 @@ fn nothing_that_a_target_leaves_outlives_it_in_namespaces() {
         assert_eq!(report["cleanup_complete"], true);
         assert_eq!(marked(&mark), [0; 0]);
     }
+}
+
+#[test]
+fn the_kernel_ends_what_a_target_leaves_in_namespaces() {
+    if !promised() {
+        return;
+    }
+    let mark = "-namespaces-kernel";
+    let path = program("escape");
+    let arguments = [path.to_str().unwrap(), "hang", mark];
+    let mut child = start(&mut target(mark, "--sandbox require", &arguments));
+    wait_until(LONG, || target_processes(mark).len() == 2);
+    // The process that looks for what is left can do nothing now.
+    let auxiliary = starter(child.id());
+    assert_ne!(auxiliary, child.id());
+    signal(auxiliary, "STOP");
+    // The first one is the target, and the other one has left its group and its session.
+    let first = target_processes(mark).into_iter().min();
+    signal(first.unwrap(), "KILL");
+    wait_until(LONG, || target_processes(mark).is_empty());
+    signal(auxiliary, "CONT");
+    child.kill().unwrap();
+    child.wait().unwrap();
 }
 
 #[test]
@@ -583,6 +625,58 @@ fn the_mounts_of_the_host_do_not_change_in_namespaces() {
     assert_eq!(mounts(), before);
 }
 
+#[test]
+fn a_later_mount_of_the_host_does_not_reach_a_target_in_namespaces() {
+    if !promised() {
+        return;
+    }
+    let mark = "-namespaces-later-mount";
+    let place = vacant("namespaces-later-mount");
+    fs::create_dir(&place).unwrap();
+    // Another namespace takes the part of the host, because only there this test can mount.
+    // Its mounts are shared, as the ones of a host with systemd are.
+    let mut command = Command::new("unshare");
+    command.args(["--user", "--map-root-user", "--mount"]);
+    command.args(["--propagation", "shared", "sh", "-c"]);
+    command
+        .arg("place=$1; shift; \"$@\" & read go; mount -t tmpfs later \"$place\"; echo $?; wait");
+    command.arg("sh").arg(&place);
+    let path = program("escape");
+    let arguments = [path.to_str().unwrap(), "hang", mark];
+    let run = target(mark, "--sandbox require", &arguments);
+    command.arg(run.get_program()).args(run.get_args());
+    // The container of the tests allows only the old system call.
+    command.env("LIBMOUNT_FORCE_MOUNT2", "always");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut host = command.spawn().unwrap();
+    let program = fs::canonicalize(&path).unwrap();
+    let is_escape =
+        |pid: &u32| fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path == program);
+    let targets = || -> Vec<u32> { marked(mark).into_iter().filter(is_escape).collect() };
+    wait_until(LONG, || targets().len() == 2);
+    let mut go = host.stdin.take().unwrap();
+    go.write_all(b"go\n").unwrap();
+    let mut answer = [0; 2];
+    let mut told = host.stdout.take().unwrap();
+    told.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"0\n");
+
+    let mounts = |pid: u32| fs::read_to_string(format!("/proc/{pid}/mountinfo")).unwrap();
+    let has_it = |pid: u32| mounts(pid).contains(place.to_str().unwrap());
+    assert!(has_it(host.id()));
+    let reached: Vec<bool> = targets().into_iter().map(has_it).collect();
+    // The fuzzer first, and the kernel ends the rest.
+    let binary = crate::support::binary();
+    let is_fuzzer = |pid: &u32| {
+        fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path == binary)
+            && starter(*pid) != *pid
+    };
+    kill(marked(mark).into_iter().find(is_fuzzer).unwrap());
+    host.wait().unwrap();
+    wait_until(LONG, || marked(mark).is_empty());
+    assert_eq!(reached, [false, false]);
+}
+
 /// @brief Runs a deterministic campaign.
 ///
 /// @param name A name that is unique among the tests.
@@ -777,7 +871,7 @@ fn the_private_entry_executes_nothing_that_it_is_told_without_an_order() {
     let witness = vacant("namespaces-entry");
     let touch = format!("touch {}", witness.display());
     let huge = "9".repeat(400);
-    let cases: [&[&str]; 12] = [
+    let cases: [&[&str]; 16] = [
         &[],
         &["3"],
         &["0", "1"],
@@ -787,12 +881,16 @@ fn the_private_entry_executes_nothing_that_it_is_told_without_an_order() {
         &["", ""],
         &["3", "4"],
         &["3", "4", "5"],
+        &["3", "4", "-", "-"],
+        &["0", "3", "-", "-"],
+        &["0", "1", "/tmp", "2", "3"],
+        &["3", "4", "/tmp", "x", "-"],
         &[&huge, &huge],
         &["4294967295", "2147483648"],
         &["sh", "-c", &touch],
     ];
     for arguments in cases {
-        // An order that nobody sealed is no order, whatever it says.
+        // A text that somebody wrote is no order, whatever it says.
         let order = input("namespaces-entry-order", touch.as_bytes());
         let output = splicefuzz()
             .arg("__splicefuzz-launcher")

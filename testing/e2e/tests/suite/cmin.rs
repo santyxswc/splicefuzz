@@ -23,7 +23,7 @@ use splicefuzz_engine::Executor as _;
 use crate::support::{LONG, command, patient, with_coverage};
 
 /// @brief Never asks for a stop.
-struct Never;
+pub struct Never;
 
 impl StopSignal for Never {
     fn is_requested(&self) -> bool {
