@@ -28,7 +28,7 @@ What happens when there is one, and in which code are they looked for?
 
 Chosen option: "Examine the code that decides without a crash, and fail for every missed mutant".
 
-* **Five areas**: what is new, the buckets of the counts, the energy and the favored set, the protocol of the target, and the signature of a crash with its groups. `.cargo/mutants.toml` has the files.
+* **Six areas**: what is new, the buckets of the counts, the energy and the favored set, the protocol of the target, the signature of a crash with its groups, and what is read back from a checkpoint. `.cargo/mutants.toml` has the files.
 * **A pull request runs the mutants of the lines that it changes**, and only if it changes one of those files. All of them run once a week and on request.
 * **A missed mutant has one of three answers:** a test that states what the program promises, an exclusion because the program is the same, or a correction because the code is wrong.
 * **An exclusion is for one mutant and has its reason next to it**, in the configuration, where a review sees it. One for a whole file or function is only right if one reason is true for every mutant in it.
@@ -44,7 +44,7 @@ Chosen option: "Examine the code that decides without a crash, and fail for ever
 
 ### Confirmation
 
-`cargo xtask mutants` first runs all these tests without a mutant, because one that always fails would make every mutant look caught. It fails if they do, if a mutant was missed or timed out, and if one of the five areas has no mutants in a whole run. `.github/workflows/mutants.yml` runs it. The results are in [`docs/mutation-testing.md`](../mutation-testing.md).
+`cargo xtask mutants` first runs all these tests without a mutant, because one that always fails would make every mutant look caught. It fails if they do, if a mutant was missed or timed out, and if one of the six areas has no mutants in a whole run. `.github/workflows/mutants.yml` runs it. The results are in [`docs/mutation-testing.md`](../mutation-testing.md).
 
 ## Pros and Cons of the Options
 

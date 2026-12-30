@@ -14,7 +14,11 @@ on:
     paths:
       - "crates/splicefuzz-core/src/coverage.rs"
       - "crates/splicefuzz-core/src/coverage/*.rs"
+      - "crates/splicefuzz-engine/src/blocks.rs"
+      - "crates/splicefuzz-engine/src/campaign/resuming.rs"
       - "crates/splicefuzz-engine/src/feedback.rs"
+      - "crates/splicefuzz-engine/src/memento.rs"
+      - "crates/splicefuzz-engine/src/policy.rs"
       - "crates/splicefuzz-engine/src/scheduler.rs"
       - "crates/splicefuzz-engine/src/scheduler/*.rs"
       - "crates/splicefuzz-proto/src/channel.rs"

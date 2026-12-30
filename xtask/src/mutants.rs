@@ -33,7 +33,7 @@ const JOBS: &str = "4";
 
 /// @brief The areas, each with how the paths of its files start. The first one that
 /// fits counts, so the buckets come before the rest of the coverage.
-const AREAS: [(&str, &[&str]); 5] = [
+const AREAS: [(&str, &[&str]); 6] = [
     (
         "Buckets",
         &["crates/splicefuzz-core/src/coverage/buckets.rs"],
@@ -55,6 +55,15 @@ const AREAS: [(&str, &[&str]); 5] = [
         &[
             "crates/splicefuzz-triage/src/signature",
             "crates/splicefuzz-triage/src/report.rs",
+        ],
+    ),
+    (
+        "Checkpoint",
+        &[
+            "crates/splicefuzz-engine/src/memento.rs",
+            "crates/splicefuzz-engine/src/campaign/resuming.rs",
+            "crates/splicefuzz-engine/src/policy.rs",
+            "crates/splicefuzz-engine/src/blocks.rs",
         ],
     ),
 ];

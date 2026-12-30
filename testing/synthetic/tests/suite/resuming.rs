@@ -13,15 +13,17 @@ use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
 use splicefuzz_core::comparison::{Comparison, Comparisons, Kind, Operand, Site, Width};
+use splicefuzz_core::coverage::Novelty;
 use splicefuzz_core::dictionary::Dictionary;
-use splicefuzz_core::lineage::EntryId;
+use splicefuzz_core::lineage::{EntryId, Lineage, encode};
 use splicefuzz_core::mutation::CarriedBytes;
 use splicefuzz_core::rng::Rng;
-use splicefuzz_core::{Fnv, Verdict};
+use splicefuzz_core::{Fnv, Signal, Verdict};
 use splicefuzz_engine::{
     Budget, CampaignConfig, CampaignError, Checkpoints, ComparisonLog, Corpus as _, Cost, Deadline,
-    DeadlineRule, Event, FindingKind, Memento, MementoError, Mutations, Parts, Ports, RestoreError,
-    Restored, Schedule, StopReason, Subject, Summary, TakenBack, campaign, resumable, resume,
+    DeadlineRule, Event, Executor as _, FindingKind, Memento, MementoError, Mutations, Parts,
+    Ports, Reader, RestoreError, Restored, Schedule, StopReason, Subject, Summary, TakenBack,
+    Writer, campaign, resumable, resume,
 };
 use splicefuzz_mutators::Stages;
 use splicefuzz_synthetic::{
@@ -125,7 +127,18 @@ fn everything(executions: u64) -> CampaignConfig {
 ///
 /// @return They.
 fn fresh(config: &CampaignConfig) -> Campaign {
-    shipped(target(), &SEEDS, config, &words())
+    around(target(), config)
+}
+
+/// @brief Does the same with another target.
+///
+/// @param target The target.
+///
+/// @param config The configuration.
+///
+/// @return They.
+fn around(target: SyntheticTarget, config: &CampaignConfig) -> Campaign {
+    shipped(target, &SEEDS, config, &words())
 }
 
 /// @brief Makes the ports of another process, which finds what the memento speaks of.
@@ -138,8 +151,27 @@ fn fresh(config: &CampaignConfig) -> Campaign {
 ///
 /// @return The ports.
 fn after(before: &Campaign, config: &CampaignConfig, memento: &Memento) -> Campaign {
-    let mut ports = fresh(config);
-    ports.executor = target().after(memento.executions());
+    after_with(target(), before, config, memento)
+}
+
+/// @brief Does the same with another target.
+///
+/// @param target The target, which was not run yet.
+///
+/// @param before The campaign that was cut.
+///
+/// @param config The configuration.
+///
+/// @param memento The memento.
+///
+/// @return The ports.
+fn after_with(
+    target: SyntheticTarget,
+    before: &Campaign,
+    config: &CampaignConfig,
+    memento: &Memento,
+) -> Campaign {
+    let mut ports = around(target.after(memento.executions()), config);
     let entries = (0..memento.entries()).map(|entry| before.corpus.bytes(EntryId::new(entry)));
     ports.corpus = MemoryCorpus::new(entries);
     ports
@@ -202,7 +234,7 @@ fn put(
     memento: &Memento,
     ports: &mut Campaign,
 ) -> Result<Restored, RestoreError<splicefuzz_synthetic::Injected>> {
-    let map_len = 9;
+    let map_len = ports.executor.map_len();
     let state = Parts {
         corpus: &mut ports.corpus,
         feedback: &mut ports.feedback,
@@ -370,6 +402,8 @@ fn a_campaign_that_is_cut_again_and_again_is_still_the_same() {
             panic!("the first event says that it goes on");
         };
         assert_eq!(*said, times);
+        let memento = Memento::decode(next.findings.mementos.last().unwrap()).unwrap();
+        assert_eq!(memento.resumes(), times);
         ports = next;
     }
     assert!(times > 100, "{times}");
@@ -696,6 +730,355 @@ fn a_memento_that_was_cut_or_changed_is_refused_at_every_place() {
             sign(&mut lying);
             assert_eq!(refused(&lying), MementoError::Lengths, "{length} {wrong}");
         }
+    }
+}
+
+/// @brief A target whose inputs reach the same each time, and with crashes that a new
+/// process does not repeat. Its word starts with one of [`words`], so a mutation gets there.
+///
+/// @return The target.
+fn steady() -> SyntheticTarget {
+    SyntheticTarget::new()
+        .stages(6, "HOST!")
+        .loops(b'/')
+        .doubts(7, |input| input.last().is_some_and(|byte| *byte >= 0xe0))
+}
+
+#[test]
+fn a_campaign_goes_on_while_an_input_that_is_new_and_stable_enters() {
+    let config = defaults(5, 1500);
+    let mut whole = around(steady(), &config);
+    let summary = resumable(&mut whole, &config, &every(1)).unwrap();
+    let doubted = FindingKind::NotReproduced {
+        signal: Signal::new(7).unwrap(),
+    };
+    let new_positions = whole.events.events.iter().filter_map(|event| match event {
+        Event::EntryAdded {
+            execution,
+            novelty: Novelty::NewPosition,
+            ..
+        } => Some(*execution),
+        _ => None,
+    });
+    let new_positions: Vec<u64> = new_positions.collect();
+    assert_ne!(new_positions, [] as [u64; 0]);
+    let (mut entering, mut with_doubts) = (0, 0);
+    for bytes in &whole.findings.mementos {
+        // Every one of them is accepted.
+        let memento = Memento::decode(bytes).unwrap();
+        let mut ports = after_with(steady(), &whole, &config, &memento);
+        let restored = put(&whole, &config, &memento, &mut ports).unwrap();
+        with_doubts += u32::from(memento.findings().contains_key(&doubted));
+        // The input is run again and trimmed right after its first run.
+        let at = memento.executions();
+        if !new_positions
+            .iter()
+            .any(|first| (*first..first + 20).contains(&at))
+        {
+            continue;
+        }
+        entering += 1;
+        let taken = TakenBack::default();
+        let other = resume(&mut ports, &config, &every(5000), restored, taken).unwrap();
+        compare(&whole, &summary, &memento, &ports, &other);
+    }
+    assert!(
+        entering >= 20 && with_doubts > 0,
+        "{entering} {with_doubts}"
+    );
+}
+
+/// @brief Makes a memento of its parts, with the lengths and the hash that they have.
+///
+/// @param parts The head, the campaign, the feedback, the scheduler and the stages.
+///
+/// @return Its bytes.
+fn framed(parts: &[Vec<u8>; 5]) -> Vec<u8> {
+    let mut bytes = b"splicefuzz-checkpoint 1\n".to_vec();
+    for part in parts {
+        bytes.extend_from_slice(&u64::try_from(part.len()).unwrap().to_le_bytes());
+    }
+    bytes.extend(parts.iter().flatten());
+    bytes.extend_from_slice(&[0; 8]);
+    sign(&mut bytes);
+    bytes
+}
+
+/// @brief Takes a memento that is right into its parts.
+///
+/// @param bytes The memento.
+///
+/// @return They, as [`framed`] gets them.
+fn parts_of(bytes: &[u8]) -> [Vec<u8>; 5] {
+    let (lengths, mut rest) = bytes[24..].split_at(40);
+    std::array::from_fn(|part| {
+        let length = lengths[8 * part..][..8].try_into().unwrap();
+        let length = usize::try_from(u64::from_le_bytes(length)).unwrap();
+        let (part, after) = rest.split_at(length);
+        rest = after;
+        part.to_vec()
+    })
+}
+
+/// @brief Writes numbers as a part has them.
+///
+/// @param numbers The numbers. A flag is one too.
+///
+/// @return The bytes.
+fn numbers(numbers: &[u64]) -> Vec<u8> {
+    let mut writer = Writer::default();
+    for number in numbers {
+        writer.number(*number);
+    }
+    writer.into_bytes()
+}
+
+#[test]
+fn a_head_that_contradicts_itself_is_refused() {
+    let head = |seeds: u64, entries: u64, kinds: &[&[u64]]| {
+        // The subject, seven resumes, a budget of 9 executions, 5 of them done, no time,
+        // and a map of 9.
+        let mut head = numbers(&[1, 2, 3, 7, 0, 9, 5, 0, 9, seeds, entries, 0]);
+        head.extend(numbers(&[u64::try_from(kinds.len()).unwrap()]));
+        for kind in kinds {
+            head.extend(numbers(kind));
+            head.extend(numbers(&[1, 0, 0, 0]));
+        }
+        Memento::decode(&framed(&[head, vec![], vec![], vec![], vec![]]))
+    };
+    let invalid = MementoError::Invalid { part: "head" };
+
+    // A campaign has a seed, and the seeds are the first entries.
+    for (seeds, entries) in [(1, 1), (3, 3), (3, 5)] {
+        let memento = head(seeds, entries, &[]).unwrap();
+        let found = (memento.seeds().into(), memento.entries().into());
+        assert_eq!(found, (seeds, entries));
+        assert_eq!(memento.resumes(), 7);
+    }
+    for (seeds, entries) in [(0, 0), (0, 5), (4, 3)] {
+        assert_eq!(head(seeds, entries, &[]), Err(invalid), "{seeds} {entries}");
+    }
+
+    // Each kind is there once, and they are in order.
+    let signal = Signal::new(6).unwrap();
+    let (crashed, timed_out, doubted): (&[u64], &[u64], &[u64]) = (&[0, 6], &[1], &[2, 6]);
+    let memento = head(1, 1, &[crashed, timed_out, doubted]).unwrap();
+    let kinds: Vec<FindingKind> = memento.findings().keys().copied().collect();
+    let expected = [
+        FindingKind::Crashed { signal },
+        FindingKind::TimedOut,
+        FindingKind::NotReproduced { signal },
+    ];
+    assert_eq!(kinds, expected);
+    let wrong: [&[&[u64]]; 4] = [
+        &[crashed, crashed],
+        &[timed_out, timed_out],
+        &[timed_out, crashed],
+        &[&[3, 6]],
+    ];
+    for kinds in wrong {
+        assert_eq!(head(1, 1, kinds), Err(invalid), "{kinds:?}");
+    }
+}
+
+/// @brief What a false memento says of an input that enters.
+#[derive(Debug, Clone, Copy)]
+struct Entering {
+    /// @brief The seed that it is, if it is one.
+    seed: Option<u64>,
+    /// @brief The entry that it comes from.
+    parent: u64,
+    /// @brief How new it is.
+    novelty: u64,
+    /// @brief Positions of the map.
+    map_len: usize,
+}
+
+impl Entering {
+    /// @brief Writes the place, in the calibration.
+    ///
+    /// @return The bytes.
+    fn encode(self) -> Vec<u8> {
+        let mut to = Writer::default();
+        to.number(3);
+        to.option(self.seed);
+        // The depth, the first execution, how new it is, and the positions up to then.
+        for number in [0, 1, self.novelty, 0, self.parent] {
+            to.number(number);
+        }
+        let lineage = Lineage::Derived {
+            parent: EntryId::new(0),
+            ops: vec![],
+        };
+        to.bytes(encode(&lineage).as_bytes());
+        to.bytes(b"GET");
+        to.map(&vec![0; self.map_len]);
+        to.map(&vec![0; self.map_len]);
+        to.time(Duration::ZERO);
+        to.number(1);
+        to.into_bytes()
+    }
+}
+
+#[test]
+fn a_place_that_a_campaign_cannot_be_at_is_refused() {
+    let config = everything(1000);
+    // With coverage and without. The second memento is the one after the seeds, where no
+    // entry has its turn and the scheduler is asked next.
+    let blind = || SyntheticTarget::new().crashes(11, |input| input.first() == Some(&0xff));
+    for (target, map_len) in [(target as fn() -> SyntheticTarget, 9), (blind, 0)] {
+        let mut whole = around(target(), &config);
+        resumable(&mut whole, &config, &every(1_000_000)).unwrap();
+        assert_eq!(whole.executor.map_len(), map_len);
+        let pieces = parts_of(&whole.findings.mementos[1]);
+        let memento = Memento::decode(&framed(&pieces)).unwrap();
+        let (seeds, entries) = (memento.seeds().into(), memento.entries().into());
+        let campaign = pieces[1].strip_suffix(&[0, 1]).unwrap();
+        let is_accepted = |turn: &[u8], place: &[u8]| {
+            let mut pieces = pieces.clone();
+            pieces[1] = [campaign, turn, place].concat();
+            let memento = Memento::decode(&framed(&pieces)).unwrap();
+            let mut ports = after_with(target(), &whole, &config, &memento);
+            match put(&whole, &config, &memento, &mut ports) {
+                Ok(_) => true,
+                Err(error) => {
+                    let invalid = MementoError::Invalid { part: "campaign" };
+                    assert_eq!(error, RestoreError::Memento(invalid));
+                    false
+                }
+            }
+        };
+        // The turn of the first entry, with an energy of 1.
+        let (none, turn): (&[u8], &[u8]) = (&[0], &[1, 0, 0, 1, 0, 1]);
+
+        // The stages are only asked in a turn, and the others are only without one.
+        assert!(is_accepted(none, &[1]));
+        assert!(!is_accepted(turn, &[1]));
+        assert!(is_accepted(turn, &[2]));
+        assert!(!is_accepted(none, &[2]));
+        for (next, is_right) in [(0, true), (seeds, true), (seeds + 1, false)] {
+            let place = numbers(&[0, next]);
+            assert_eq!(is_accepted(none, &place), is_right, "{next}");
+            assert!(!is_accepted(turn, &place), "{next}");
+        }
+
+        // An input that enters is a seed, or comes from the entry that has its turn. In a
+        // blind campaign there is none.
+        let derived = Entering {
+            seed: None,
+            parent: entries - 1,
+            novelty: 2,
+            map_len,
+        };
+        let seed = Entering {
+            seed: Some(seeds - 1),
+            ..derived
+        };
+        let is_enterable = map_len > 0;
+        for novelty in 0..3 {
+            let (derived, seed) = (
+                Entering { novelty, ..derived },
+                Entering { novelty, ..seed },
+            );
+            assert_eq!(is_accepted(turn, &derived.encode()), is_enterable);
+            assert_eq!(is_accepted(none, &seed.encode()), is_enterable);
+        }
+        assert!(!is_accepted(none, &derived.encode()));
+        assert!(!is_accepted(turn, &seed.encode()));
+        let wrong = [
+            Entering {
+                parent: entries,
+                ..seed
+            },
+            Entering {
+                seed: Some(seeds),
+                ..seed
+            },
+            Entering { novelty: 3, ..seed },
+        ];
+        for wrong in wrong {
+            assert!(!is_accepted(none, &wrong.encode()), "{wrong:?}");
+        }
+    }
+}
+
+/// @brief Writes another deadline into a memento, with the hash of the result.
+///
+/// @param bytes The memento.
+///
+/// @param deadline The deadline that it is to name, in nanoseconds.
+///
+/// @return The false one.
+fn with_deadline(bytes: &[u8], deadline: Option<u64>) -> Vec<u8> {
+    let mut pieces = parts_of(bytes);
+    // What comes before the deadline: the slow ones, those over a limit, the slowest, the
+    // first timeout and the time of the last progress.
+    let mut from = Reader::new(&pieces[1], "campaign");
+    let mut before = Writer::default();
+    before.number(from.number().unwrap());
+    before.number(from.number().unwrap());
+    before.option(from.option().unwrap());
+    before.option(from.option().unwrap());
+    before.time(from.time().unwrap());
+    let before = before.into_bytes();
+    let mut honest = Writer::default();
+    honest.option(from.option().unwrap());
+    let after = pieces[1][before.len() + honest.into_bytes().len()..].to_vec();
+    let mut false_one = Writer::default();
+    false_one.option(deadline);
+    pieces[1] = [before, false_one.into_bytes(), after].concat();
+    framed(&pieces)
+}
+
+#[test]
+fn a_false_memento_does_not_choose_the_deadline() {
+    let is_accepted = |whole: &Campaign, config: &CampaignConfig, bytes: &[u8]| {
+        let memento = Memento::decode(bytes).unwrap();
+        let mut ports = after_with(target(), whole, config, &memento);
+        put(whole, config, &memento, &mut ports).is_ok()
+    };
+    let nanos = |deadline: Duration| u64::try_from(deadline.as_nanos()).unwrap();
+
+    // A fixed one is of the command line, and an honest memento names none. With one that
+    // was accepted, an input that hangs would have had as long as the file says.
+    let config = everything(1000);
+    assert_eq!(config.deadline, Deadline::Fixed);
+    let mut whole = fresh(&config);
+    resumable(&mut whole, &config, &every(1_000_000)).unwrap();
+    let honest = whole.findings.mementos[1].clone();
+    assert_eq!(with_deadline(&honest, None), honest);
+    assert!(is_accepted(&whole, &config, &honest));
+    for deadline in [0, 1, 300_000_000, u64::MAX] {
+        let false_one = with_deadline(&honest, Some(deadline));
+        assert!(!is_accepted(&whole, &config, &false_one), "{deadline}");
+    }
+
+    // The one of the seeds is within the limits of its rule.
+    let rule = DeadlineRule::default();
+    let config = CampaignConfig {
+        deadline: Deadline::Calibrated(rule),
+        ..everything(400)
+    };
+    let mut whole = fresh(&config);
+    whole.executor = target().takes(&whole.clock.clone(), Duration::from_millis(30));
+    resumable(&mut whole, &config, &every(50)).unwrap();
+    let honest = whole.findings.mementos.last().unwrap().clone();
+    assert!(is_accepted(&whole, &config, &honest));
+    let (least, most) = (nanos(rule.minimum), nanos(rule.maximum));
+    for (deadline, is_right) in [
+        (least, true),
+        (most, true),
+        (least - 1, false),
+        (most + 1, false),
+        (0, false),
+        (u64::MAX, false),
+    ] {
+        let changed = with_deadline(&honest, Some(deadline));
+        assert_eq!(
+            is_accepted(&whole, &config, &changed),
+            is_right,
+            "{deadline}"
+        );
     }
 }
 

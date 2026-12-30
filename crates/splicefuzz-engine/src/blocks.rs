@@ -200,6 +200,29 @@ mod tests {
     }
 
     #[test]
+    fn it_goes_on_from_every_place_and_from_no_other() {
+        for len in 0..40 {
+            let mut blocks = Blocks::new(len, SMALLEST_BLOCK);
+            loop {
+                let (size, end) = blocks.place();
+                let resumed = Blocks::resumed_at(len, size, end);
+                let next = blocks.next();
+                let is_last = next.is_none();
+                let resumed = resumed.map(|mut resumed| resumed.next());
+                assert_eq!(resumed, Some(next), "{len} {size} {end}");
+                if is_last {
+                    break;
+                }
+            }
+        }
+        // It ends after the input.
+        assert_eq!(Blocks::resumed_at(16, 8, 17), None);
+        // The size of a block is a power of two.
+        assert_eq!(Blocks::resumed_at(16, 6, 16), None);
+        assert_eq!(Blocks::resumed_at(16, 6, 17), None);
+    }
+
+    #[test]
     fn a_length_over_32_bits_does_not_fail() {
         let mut blocks = Blocks::new(usize::MAX, 4);
         assert!(blocks.next().is_some());

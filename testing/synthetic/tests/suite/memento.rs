@@ -117,6 +117,9 @@ fn a_length_is_compared_with_what_is_left() {
     assert_eq!(reader().end(), Err(INVALID));
     // Steps of a map that add nothing would never end.
     assert_eq!(Reader::new(&[0, 0, 0, 0], PART).map(1), Err(INVALID));
+    // One is refused, also if what comes after it is right.
+    assert_eq!(Reader::new(&[1, 0], PART).map(1), Ok(vec![0]));
+    assert_eq!(Reader::new(&[0, 0, 1, 0], PART).map(1), Err(INVALID));
     assert_eq!(
         INVALID.to_string(),
         "its part `part` says something impossible"

@@ -26,6 +26,13 @@ examine_globs = [
     "crates/splicefuzz-triage/src/signature.rs",
     "crates/splicefuzz-triage/src/signature/*.rs",
     "crates/splicefuzz-triage/src/report.rs",
+    # What is read back from a checkpoint: the file, the campaign in it, and what is
+    # compared with the findings and with the input that is trimmed. What the feedback and
+    # the scheduler read is in their files, above.
+    "crates/splicefuzz-engine/src/memento.rs",
+    "crates/splicefuzz-engine/src/campaign/resuming.rs",
+    "crates/splicefuzz-engine/src/policy.rs",
+    "crates/splicefuzz-engine/src/blocks.rs",
 ]
 
 # The tests of the four crates, and the campaigns on synthetic targets, which are
