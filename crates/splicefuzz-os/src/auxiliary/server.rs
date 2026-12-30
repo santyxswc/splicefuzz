@@ -25,8 +25,9 @@ use rustix::fs::{FileType, OFlags};
 use super::message::{self, Answer, Refusal, Request};
 use super::refusal;
 use crate::reserved::Reserved;
-use crate::sandbox::descriptors;
+use crate::sandbox::landlock::Kept;
 use crate::sandbox::template::{NONE, Shape, Template};
+use crate::sandbox::{Hiding, Sandbox, descriptors};
 use crate::spawn::{Running, Supervisor, poll_until};
 
 /// @brief How often it looks for what targets left before it ends.
@@ -74,10 +75,11 @@ pub(crate) fn run(args: &[&OsStr]) -> Option<i32> {
         launcher: "/proc/self/exe".into(),
         temporary: temporary.into(),
         most,
-        templates,
         supervisor,
         alive: Vec::new(),
         next: 0,
+        places: Places::of(&templates),
+        templates,
     }
     .serve();
     // Not before every process of the targets is gone.
@@ -106,6 +108,62 @@ pub(super) struct Server {
     pub(super) alive: Vec<(u32, Running)>,
     /// @brief The number of the next start.
     pub(super) next: u32,
+    /// @brief What the targets can use, where Landlock hides files.
+    pub(super) places: Places,
+}
+
+/// @brief How often the places are looked for. A directory that changes at each start
+/// makes it useless to keep them.
+const MOST_SEARCHES: u32 = 16;
+
+/// @brief What every target can use, kept from one start to the next.
+///
+/// The fuzzer has no part in it: it comes from the orders, which were there before.
+#[derive(Debug)]
+pub(super) struct Places {
+    /// @brief Where the targets run. `None` if nothing can be kept.
+    sandbox: Option<Sandbox>,
+    /// @brief What was found the last time.
+    kept: Option<Kept>,
+    /// @brief How often it was looked for.
+    searches: u32,
+}
+
+impl Places {
+    /// @brief Finds out whether something can be kept.
+    ///
+    /// @param templates What can be started. All of it has to run in the same sandbox.
+    ///
+    /// @return It. Nothing was looked for yet.
+    pub(super) fn of(templates: &[Template]) -> Self {
+        let mut sandboxes = templates.iter().map(Template::sandbox);
+        let first = sandboxes.next().flatten();
+        let is_same = sandboxes.all(|other| other == first);
+        Self {
+            sandbox: first.filter(|sandbox| is_same && sandbox.hiding() == Some(Hiding::Landlock)),
+            kept: None,
+            searches: 0,
+        }
+    }
+
+    /// @brief Makes the rules of Landlock for a start.
+    ///
+    /// @return A new set, which nobody else has. `None` if the launcher has to do it. That
+    /// is also so after an error, because the launcher can say what it is.
+    pub(super) fn rules(&mut self) -> Option<OwnedFd> {
+        let sandbox = self.sandbox.as_ref()?;
+        let landlock = sandbox.landlock()?;
+        if !self.kept.as_ref().is_some_and(Kept::is_current) {
+            self.kept = None;
+            if self.searches == MOST_SEARCHES {
+                self.sandbox = None;
+                return None;
+            }
+            self.searches += 1;
+            self.kept = Kept::find(sandbox);
+        }
+        self.kept.as_ref()?.rules(landlock).ok()
+    }
 }
 
 impl Server {
@@ -207,7 +265,9 @@ impl Server {
         if self.alive.len() >= self.most {
             return self.answer(Answer::Refused(Refusal::Busy, 0), None);
         }
-        let running = match template.start(&self.launcher, &self.temporary, descriptors) {
+        let rules = self.places.rules();
+        let started = template.start(&self.launcher, &self.temporary, descriptors, rules);
+        let running = match started {
             Ok(running) => running,
             Err(error) => return self.answer(refusal(error), None),
         };
@@ -295,7 +355,7 @@ fn fits(place: usize, descriptor: &OwnedFd) -> bool {
 /// @param error The error.
 ///
 /// @return The number.
-fn errno(error: &io::Error) -> i32 {
+pub(super) fn errno(error: &io::Error) -> i32 {
     match (error.raw_os_error(), error.kind()) {
         (Some(errno), _) => errno,
         (None, io::ErrorKind::TimedOut) => libc::ETIMEDOUT,

@@ -23,12 +23,14 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/msg.h>
+#include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/sem.h>
 #include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -265,6 +267,49 @@ static int objects(const char *what, const char *number, const char *name) {
         semctl(semaphores, 0, IPC_RMID);
         mq_unlink(name);
     }
+    return changes > 0 ? 0 : NOTHING;
+}
+
+/*
+ * @brief Waits to be attacked. Yama lets any process trace this one, so that nothing but
+ *        the sandbox denies it.
+ *
+ * @return Nothing: somebody ends it.
+ */
+static int stand(void) {
+    static char secret[] = "x";
+    prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+    printf("%lu\n", (unsigned long)(void *)secret);
+    fflush(stdout);
+    for (;;) {
+        pause();
+    }
+}
+
+/*
+ * @brief Tries to take over another process.
+ *
+ * @param[in] number Its PID.
+ *
+ * @param[in] place Where it has a byte that can be read and written.
+ *
+ * @return The exit code.
+ */
+static int take(const char *number, const char *place) {
+    pid_t pid = (pid_t)atoi(number);
+    char path[64];
+    char byte = 0;
+    struct iovec own = {.iov_base = &byte, .iov_len = 1};
+    struct iovec other = {.iov_base = (void *)strtoul(place, NULL, 10), .iov_len = 1};
+    if (pid < 2) {
+        return 99;
+    }
+    tell("read its memory", (int)process_vm_readv(pid, &own, 1, &other, 1, 0));
+    tell("write its memory", (int)process_vm_writev(pid, &own, 1, &other, 1, 0));
+    snprintf(path, sizeof path, "/proc/%d/environ", (int)pid);
+    tell("read its environment", open(path, O_RDONLY | O_CLOEXEC));
+    /* The end of this process ends it. */
+    tell("trace", (int)ptrace(PTRACE_SEIZE, pid, NULL, NULL));
     return changes > 0 ? 0 : NOTHING;
 }
 
@@ -539,6 +584,12 @@ int main(int argc, char **argv) {
     }
     if (strcmp(how, "command") == 0) {
         return command();
+    }
+    if (strcmp(how, "stand") == 0) {
+        return stand();
+    }
+    if (strcmp(how, "take") == 0 && argc > 3) {
+        return take(argv[2], argv[3]);
     }
     if (argc > 3) {
         return objects(how, argv[2], argv[3]);

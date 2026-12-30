@@ -184,6 +184,67 @@ fn optional(contents: io::Result<String>) -> io::Result<Option<String>> {
     }
 }
 
+/// @brief A setting of the kernel that keeps a normal user from using namespaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamespaceLock {
+    /// @brief AppArmor lets a program without a profile create a user namespace, and
+    /// gives it no privilege in it. Ubuntu starts like that since 24.04.
+    AppArmor,
+    /// @brief Only the administrator creates user namespaces. Debian had it as its default.
+    Privileged,
+    /// @brief There can be no user namespace at all.
+    Maximum,
+}
+
+impl NamespaceLock {
+    /// @brief Every one, in the order in which they are looked for.
+    pub const ALL: [Self; 3] = [Self::AppArmor, Self::Privileged, Self::Maximum];
+
+    /// @brief Gives the setting that opens it.
+    ///
+    /// @return Its name and a value, as `sysctl -w` takes them.
+    #[must_use]
+    pub const fn opened_by(self) -> &'static str {
+        match self {
+            Self::AppArmor => "kernel.apparmor_restrict_unprivileged_userns=0",
+            Self::Privileged => "kernel.unprivileged_userns_clone=1",
+            Self::Maximum => "user.max_user_namespaces=10000",
+        }
+    }
+
+    /// @brief Gives the value with which it is closed.
+    ///
+    /// @return The value.
+    const fn closed(self) -> &'static str {
+        match self {
+            Self::AppArmor => "1",
+            Self::Privileged | Self::Maximum => "0",
+        }
+    }
+}
+
+/// @brief Looks for a setting that denies namespaces to a normal user.
+///
+/// @return The first one that does. `None` if there is none, or if it cannot be read:
+/// something else can still deny them, such as the filter of a container.
+#[must_use]
+pub fn namespace_lock() -> Option<NamespaceLock> {
+    namespace_lock_below(Path::new("/proc/sys"))
+}
+
+/// @brief Looks for a setting that denies namespaces.
+///
+/// @param root Where the settings are.
+///
+/// @return The first one that does.
+fn namespace_lock_below(root: &Path) -> Option<NamespaceLock> {
+    NamespaceLock::ALL.into_iter().find(|lock| {
+        let (name, _) = lock.opened_by().split_once('=').unwrap_or_default();
+        let value = fs::read_to_string(root.join(name.replace('.', "/")));
+        value.is_ok_and(|value| value.trim_end() == lock.closed())
+    })
+}
+
 /// @brief Tells whether a process can be watched through a descriptor.
 ///
 /// @return `false` if the kernel does not have the call or a filter forbids it.

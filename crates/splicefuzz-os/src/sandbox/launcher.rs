@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::fs::SealFlags;
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Pid, PidfdFlags, Resource, Rlimit, Signal, WaitOptions};
 use rustix::thread::{CapabilitySet, CapabilitySets, UnshareFlags};
@@ -46,6 +47,11 @@ const USAGE: i32 = 2;
 /// @brief Most bytes of an order. The kernel takes less than this for the arguments
 /// and the environment of a program.
 const LONGEST_ORDER: usize = 64 << 20;
+
+/// @brief What an order has to be sealed against.
+const SEALS: SealFlags = SealFlags::WRITE
+    .union(SealFlags::GROW)
+    .union(SealFlags::SHRINK);
 
 /// @brief Most arguments that are looked at. Both entries take fewer.
 const MOST_ARGUMENTS: usize = 64;
@@ -104,21 +110,39 @@ pub fn enter(args: impl IntoIterator<Item = OsString>) {
 ///
 /// @param args The arguments after the first one: the connection for a trial. For a
 /// target they are the order, the connection, the temporary directory of the host or
-/// [`NONE`], and the descriptors that the target inherits.
+/// [`NONE`], the rules of Landlock that were begun or [`NONE`], and the descriptors that
+/// the target inherits.
 ///
 /// @return The exit code. `None` if these are not the arguments of the fuzzer.
 fn be_launcher(args: &[&OsStr]) -> Option<i32> {
     if let [link] = args {
         return descriptor(link).map(|link| trial::run(&Link::from_descriptor(link)));
     }
-    let [order, link, scratch, inherit @ ..] = args else {
+    let [order, link, scratch, rules, inherit @ ..] = args else {
         return None;
     };
-    let mut descriptors = descriptors([order, link].into_iter().chain(inherit))?.into_iter();
+    let rules = Some(rules).filter(|rules| **rules != NONE);
+    let numbers = [order, link].into_iter().chain(rules).chain(inherit);
+    let mut descriptors = descriptors(numbers)?.into_iter();
     let order = descriptors.next()?;
     let link = Link::from_descriptor(descriptors.next()?);
-    let scratch = (*scratch != NONE).then(|| PathBuf::from(scratch));
-    Some(run(order, link, scratch, descriptors.collect()))
+    let own = Own {
+        scratch: (*scratch != NONE).then(|| PathBuf::from(scratch)),
+        rules: rules.and_then(|_| descriptors.next()),
+        inherit: descriptors.collect(),
+    };
+    Some(run(order, link, own))
+}
+
+/// @brief What a start has that is not in its order.
+struct Own {
+    /// @brief The temporary directory of the host for the target, if it gets one.
+    scratch: Option<PathBuf>,
+    /// @brief The rules of Landlock with what is the same in every start, if whoever
+    /// started this process has them.
+    rules: Option<OwnedFd>,
+    /// @brief The descriptors for the target.
+    inherit: Vec<OwnedFd>,
 }
 
 /// @brief Takes descriptors that this process inherited.
@@ -179,20 +203,18 @@ fn adopt(number: RawFd) -> Option<OwnedFd> {
 ///
 /// @param link The connection to the fuzzer.
 ///
-/// @param scratch The temporary directory of the host for the target, if it gets one.
-///
-/// @param inherit The descriptors for the target.
+/// @param own What else came with it.
 ///
 /// @return The exit code, if the target did not end by a signal.
-fn run(order: OwnedFd, link: Link, scratch: Option<PathBuf>, inherit: Vec<OwnedFd>) -> i32 {
-    let (order, link, inherit) = match prepare(order, link, scratch, inherit) {
+fn run(order: OwnedFd, link: Link, own: Own) -> i32 {
+    let (order, link, own) = match prepare(order, link, own) {
         Ok(prepared) => prepared,
         Err((link, trouble)) => {
             let _ = link.send(Message::Failed(trouble));
             return FAILED;
         }
     };
-    match start(&order, inherit, &link) {
+    match start(&order, own, &link) {
         Ok(Ending::Code(code)) => i32::from(code),
         Ok(Ending::Signal(number)) => {
             // Nobody waits for the connection after this.
@@ -234,40 +256,44 @@ impl From<Trouble> for Stop {
 ///
 /// @param link The connection to the fuzzer.
 ///
-/// @param scratch The temporary directory of the host for the target.
+/// @param own What else came with it.
 ///
-/// @param inherit The descriptors for the target.
-///
-/// @return The order with the directory in it, the connection, and the descriptors.
+/// @return The order with the directory in it, the connection, and the rest.
 ///
 /// @retval `Err(_)` The order is none, or what came with it does not fit it. The
 /// connection is there to say so.
-fn prepare(
-    order: OwnedFd,
-    link: Link,
-    scratch: Option<PathBuf>,
-    inherit: Vec<OwnedFd>,
-) -> Result<(Order, Link, Vec<OwnedFd>), (Link, Trouble)> {
+fn prepare(order: OwnedFd, link: Link, own: Own) -> Result<(Order, Link, Own), (Link, Trouble)> {
     let trouble = |error: io::Error| failed(Confinement::Order)(error);
     let order = match read_order(&File::from(order)) {
         Ok(order) => order,
         Err(error) => return Err((link, trouble(error))),
     };
+    let Own {
+        scratch,
+        rules,
+        inherit,
+    } = own;
     let needs_scratch = order.sandbox.hiding() == Some(Hiding::Landlock);
     if inherit.len() != order.inherit
         || scratch.is_some() != needs_scratch
+        || (rules.is_some() && !needs_scratch)
         || scratch.as_deref().is_some_and(Path::is_relative)
     {
         return Err((link, trouble(Errno::INVAL.into())));
     }
     let order = with_scratch(order, scratch);
-    match renumber(&inherit, link.socket()) {
-        Ok((high, moved)) => {
+    match renumber(&inherit, link.socket(), rules.as_ref()) {
+        Ok((high, rules_moved, moved)) => {
             // The numbers are free from here on.
-            drop((inherit, link));
+            drop((inherit, link, rules));
             let link = Link::from_descriptor(high);
+            let own = |inherit| Own {
+                scratch: None,
+                rules: rules_moved,
+                inherit,
+            };
             match settle(moved) {
-                Ok(inherit) => Ok((order, link, inherit)),
+                Ok(inherit) => Ok((order, link, own(inherit))),
                 Err(error) => Err((link, trouble(error))),
             }
         }
@@ -282,11 +308,15 @@ fn prepare(
 ///
 /// @return The order.
 ///
-/// @retval `Err(_)` It cannot be read, or is none.
-fn read_order(file: &File) -> io::Result<Order> {
+/// @retval `Err(_)` It cannot be read, is not sealed, or is none.
+pub(super) fn read_order(file: &File) -> io::Result<Order> {
     let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
     if len > LONGEST_ORDER {
         return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    // Nobody can change it between here and the target.
+    if !rustix::fs::fcntl_get_seals(file)?.contains(SEALS) {
+        return Err(Errno::INVAL.into());
     }
     let mut bytes = vec![0; len];
     file.read_exact_at(&mut bytes, 0)?;
@@ -316,16 +346,23 @@ fn with_scratch(mut order: Order, scratch: Option<PathBuf>) -> Order {
 ///
 /// @param link The one of the connection.
 ///
-/// @return The copy of the connection, and the ones for the target.
+/// @param rules The ones of the rules, if there are any.
+///
+/// @return The copy of the connection, the one of the rules, and the ones for the target.
 ///
 /// @retval `Err(_)` There are none left.
-fn renumber(inherit: &[OwnedFd], link: impl AsFd) -> io::Result<(OwnedFd, Vec<OwnedFd>)> {
+fn renumber(
+    inherit: &[OwnedFd],
+    link: impl AsFd,
+    rules: Option<&OwnedFd>,
+) -> io::Result<(OwnedFd, Option<OwnedFd>, Vec<OwnedFd>)> {
     let count = i32::try_from(inherit.len()).map_err(io::Error::other)?;
     let above = FIRST_INHERITED.saturating_add(count);
     let copy = |descriptor: BorrowedFd<'_>| rustix::io::fcntl_dupfd_cloexec(descriptor, above);
     let link = copy(link.as_fd())?;
+    let rules = rules.map(|rules| copy(rules.as_fd())).transpose()?;
     let moved: Result<_, Errno> = inherit.iter().map(|own| copy(own.as_fd())).collect();
-    Ok((link, moved?))
+    Ok((link, rules, moved?))
 }
 
 /// @brief Gives descriptors the numbers that the target is told.
@@ -352,14 +389,14 @@ fn settle(moved: Vec<OwnedFd>) -> io::Result<Vec<OwnedFd>> {
 ///
 /// @param order What to do.
 ///
-/// @param inherit The descriptors for the target.
+/// @param own The descriptors for the target, and the rules.
 ///
 /// @param link The connection to the fuzzer.
 ///
 /// @return How the target ended, after the fuzzer was told.
 ///
 /// @retval `Err(_)` It was not started, or its end is not known.
-fn start(order: &Order, inherit: Vec<OwnedFd>, link: &Link) -> Result<Ending, Stop> {
+fn start(order: &Order, own: Own, link: &Link) -> Result<Ending, Stop> {
     // The fuzzer, or its auxiliary process, started this one, which asked to end with it
     // before it executed this program. Until the request is repeated, the parent cannot
     // change unseen.
@@ -381,7 +418,8 @@ fn start(order: &Order, inherit: Vec<OwnedFd>, link: &Link) -> Result<Ending, St
     let target = Target {
         program: &program,
         order,
-        inherit,
+        inherit: own.inherit,
+        rules: own.rules,
     };
     if layers.has(Layer::Pid) {
         supervise(target, link)
@@ -890,6 +928,8 @@ struct Target<'order> {
     order: &'order Order,
     /// @brief The descriptors that it gets.
     inherit: Vec<OwnedFd>,
+    /// @brief The rules of Landlock that were begun.
+    rules: Option<OwnedFd>,
 }
 
 impl Target<'_> {
@@ -952,7 +992,7 @@ impl Target<'_> {
         };
         // The files are the ones that the target will find, and the limits, which can be
         // too low for this, are not in place yet.
-        let rules = match landlock::prepare(order, &self.inherit) {
+        let rules = match landlock::prepare(order, &self.inherit, self.rules) {
             Ok(rules) => rules,
             Err(error) => return error.into(),
         };
@@ -1032,7 +1072,15 @@ const fn write_counters() {}
 
 #[cfg(test)]
 mod tests {
+    use rustix::fs::MemfdFlags;
+
     use super::*;
+    use crate::memfd::SealedInput;
+    use crate::sandbox::Sandbox;
+    use crate::spawn::{CoreDumps, Limits};
+
+    /// @brief Far more than a message needs that was sent already.
+    const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
 
     #[test]
     fn a_program_that_a_user_starts_goes_on() {
@@ -1051,6 +1099,118 @@ mod tests {
         let number = std::os::fd::IntoRawFd::into_raw_fd(file);
         let taken = descriptor(number.to_string().as_ref()).unwrap();
         assert_eq!(taken.as_raw_fd(), number);
+        // One that comes twice would be closed twice.
+        let number = std::os::fd::IntoRawFd::into_raw_fd(taken).to_string();
+        let number: &OsStr = number.as_ref();
+        assert!(descriptors([&number, &number]).is_none());
+    }
+
+    /// @brief Gives a memory file with an order in it.
+    fn sealed(order: &Order) -> OwnedFd {
+        let file = SealedInput::new(&order.encode()).unwrap();
+        file.reader().unwrap()
+    }
+
+    /// @brief An order for a program that takes no descriptor.
+    fn order(layers: Layers) -> Order {
+        Order {
+            sandbox: Sandbox::new(PathBuf::new(), layers, 1, None),
+            scratch: None,
+            directory: None,
+            program: "/bin/false".into(),
+            resolved: "/bin/false".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            inherit: 0,
+            core_dumps: CoreDumps::Suppress,
+            limits: Limits::default(),
+        }
+    }
+
+    #[test]
+    fn what_does_not_fit_its_order_is_refused_and_the_fuzzer_is_told() {
+        let null = || OwnedFd::from(File::open("/dev/null").unwrap());
+        let plain = || order(Layers::default().with(Layer::User));
+        let with_two = || Order {
+            inherit: 2,
+            ..plain()
+        };
+        // No message is this long, and the memory for it is not asked for.
+        let long = rustix::fs::memfd_create("long", MemfdFlags::CLOEXEC).unwrap();
+        rustix::fs::ftruncate(&long, LONGEST_ORDER as u64 + 1).unwrap();
+        let open_to_changes = rustix::fs::memfd_create("open", MemfdFlags::ALLOW_SEALING).unwrap();
+        rustix::io::pwrite(&open_to_changes, &plain().encode(), 0).unwrap();
+        let own = |scratch: Option<&str>, rules: bool, inherit: usize| Own {
+            scratch: scratch.map(PathBuf::from),
+            rules: rules.then(null),
+            inherit: (0..inherit).map(|_| null()).collect(),
+        };
+        let mut cases = vec![
+            (null(), own(None, false, 0), libc::EINVAL),
+            (sealed(&plain()), own(None, false, 1), libc::EINVAL),
+            (sealed(&with_two()), own(None, false, 1), libc::EINVAL),
+            // Nothing is hidden by Landlock, so these are for another order.
+            (sealed(&plain()), own(Some("/tmp"), false, 0), libc::EINVAL),
+            (sealed(&plain()), own(None, true, 0), libc::EINVAL),
+            (long, own(None, false, 0), libc::EIO),
+            // The same bytes as in the last case, and somebody could still change them.
+            (open_to_changes, own(None, false, 0), libc::EINVAL),
+        ];
+        let landlock = order(Layers::default().with(Layer::Landlock));
+        if landlock.sandbox.hiding().is_some() {
+            for own in [own(None, false, 0), own(Some("tmp"), true, 0)] {
+                cases.push((sealed(&landlock), own, libc::EINVAL));
+            }
+        }
+        for (place, (order, own, errno)) in cases.into_iter().enumerate() {
+            let (ours, theirs) = Link::pair().unwrap();
+            assert_eq!(run(order, Link::from_descriptor(theirs), own), FAILED);
+            let told = ours.receive(SECOND).unwrap();
+            let Some(Message::Failed(trouble)) = told else {
+                panic!("{place}: {told:?}");
+            };
+            assert_eq!((trouble.step, trouble.errno), (Confinement::Order, errno));
+            // It says one thing, and is gone.
+            assert_eq!(ours.receive(SECOND).unwrap(), None, "{place}");
+        }
+        // This one fits, and a process with several threads is no launcher.
+        let (ours, theirs) = Link::pair().unwrap();
+        let link = Link::from_descriptor(theirs);
+        assert_eq!(run(sealed(&plain()), link, own(None, false, 0)), FAILED);
+        let told = ours.receive(SECOND).unwrap();
+        assert!(
+            matches!(told, Some(Message::Failed(trouble)) if trouble.step == Confinement::Alone),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn a_target_is_told_its_temporary_directory_and_keeps_its_own_value() {
+        let layers = Layers::default().with(Layer::User);
+        let told = with_scratch(order(layers), Some("/tmp/own".into()));
+        assert_eq!(told.env, [(TMPDIR.into(), "/tmp/own".into())]);
+        assert_eq!(told.scratch.as_deref(), Some(Path::new("/tmp/own")));
+        let mut other = order(layers);
+        other.env.push((TMPDIR.into(), "/other".into()));
+        let told = with_scratch(other.clone(), Some("/tmp/own".into()));
+        assert_eq!(told.env, other.env);
+        assert_eq!(with_scratch(other.clone(), None), other);
+    }
+
+    #[test]
+    fn a_process_whose_parent_is_another_one_does_not_go_on() {
+        let parent = rustix::process::getppid();
+        assert_eq!(end_with(parent), Ok(()));
+        let trouble = end_with(Some(rustix::process::getpid())).unwrap_err();
+        rustix::process::set_parent_process_death_signal(None).unwrap();
+        assert_eq!(trouble.step, Confinement::ParentDeath);
+        assert_eq!(trouble.errno, libc::ESRCH);
+    }
+
+    #[test]
+    fn a_process_that_is_not_a_child_is_not_waited_for() {
+        let error = wait_for(rustix::process::getpid()).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
     }
 
     #[test]

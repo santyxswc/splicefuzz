@@ -137,6 +137,7 @@ What is done with the rest of a report:
 | `not_reproduced` | The inputs with which the target did not fail as before: `input`, `verdict`, and `contradictory`, which is `true` if it completed and left a report of a sanitizer |
 | `not_run` | The inputs that were not run: `input` and `reason` |
 | `omitted` | How many more there were over the limit |
+| `limits`, `sandbox` | What the target could use and where it ran, with the form that they have in [`repro`](cli.md#json) and in [the sandbox](cli.md#what-the-output-says). They are in what the command writes. The function `write` of the library, which knows only the findings, leaves them out |
 
 `id` is the name of the group, also in the Markdown and in the [report directory](cli.md#the-report-directory). It is the signature, with `-2` if another group has the same digits.
 

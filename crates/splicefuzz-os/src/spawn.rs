@@ -537,7 +537,7 @@ impl Supervisor {
             auxiliary.launch(&plan, descriptors)?
         } else {
             let template = Template::new(sandbox, &plan)?;
-            template.start(sandbox.launcher(), &std::env::temp_dir(), descriptors)?
+            template.start(sandbox.launcher(), &std::env::temp_dir(), descriptors, None)?
         };
         launcher.introduce(link, sandbox)
     }
@@ -668,13 +668,23 @@ impl Supervisor {
     ///
     /// @param running The target. In a PID namespace of its own nothing can leave it, so
     /// the first process of the namespace is asked. If not, this is
-    /// [`Supervisor::reap_orphans`].
+    /// [`Supervisor::reap_orphans`], but an auxiliary process is not asked if the kernel
+    /// says that it has no other child.
     ///
     /// @return What was found.
     ///
     /// @retval `Err(_)` The orphans cannot be searched for.
     pub fn reap_orphans_of(&self, running: &Running) -> io::Result<Sweep> {
         let Some(link) = &running.link else {
+            if let Some((auxiliary, _)) = &running.auxiliary
+                && auxiliary.has_only(running)
+            {
+                return Ok(Sweep {
+                    killed: 0,
+                    rounds: 1,
+                    complete: true,
+                });
+            }
             return self.reap_orphans();
         };
         // It can wait as long as this for each process, and then it gives up.

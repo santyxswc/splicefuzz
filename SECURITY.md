@@ -14,7 +14,13 @@ Only the latest release, and the current `main` branch, receive security fixes. 
 
 ## Scope
 
-splicefuzz is designed to run programs with memory errors and to read what they write. The target is assumed to be compromised in every execution, and seeds and dictionaries are assumed to be hostile. The [threat model](docs/threat-model.md) lists what is defended, how each defence will be tested and in which phase it arrives. A defence that has not been released yet is missing work and not a vulnerability.
+splicefuzz is designed to run programs with memory errors and to read what they write. The target is assumed to be compromised in every execution, and seeds, dictionaries and output directories are assumed to be hostile. The [threat model](docs/threat-model.md) lists what is defended, with the test of each defence, and what is not. A defence that has not been released yet is missing work and not a vulnerability.
+
+Since 0.8.0 the target runs in a sandbox, and the process that reads what it writes confines itself:
+
+- **What you get:** a target that writes only in its temporary directories, does not find your home directory, reaches no network and no other process, and leaves none behind; and limits on memory, on the size of a file and on the number of processes.
+- **What stays open:** more of it where namespaces are denied, as in most containers; files outside of your home; resident memory; and the kernel itself. The lists are [here for the target](docs/threat-model.md#what-the-sandbox-leaves-open) and [here for the fuzzer](docs/threat-model.md#what-the-confinement-of-the-engine-leaves-open). What is in them is known and not a vulnerability.
+- The line `sandbox` of every command says which layers were in place. Please put it in a report.
 
 In scope:
 

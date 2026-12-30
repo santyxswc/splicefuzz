@@ -141,8 +141,9 @@ impl Roadblock {
         );
         let mut command = match kind {
             // A blind campaign starts a process for each input, and a start in the
-            // sandbox takes two or three times as long. These campaigns only count
-            // executions, and a sandbox changes none of them
+            // sandbox takes about twice as long: that would be 7 to 13 minutes more for
+            // all the gates on the machine of `docs/roadblocks.md`. These campaigns only
+            // count executions, and a sandbox changes none of them
             // (`a_roadblock_takes_the_same_executions_in_namespaces`).
             Kind::Blind => place.fuzz(&format!("{options} --sandbox off")),
             Kind::Guided(more) | Kind::Comparisons(more) => {

@@ -25,12 +25,17 @@ El nombre viene de *splicing*, la mutación que une el principio de una entrada 
 - `splicefuzz repro` ejecuta un programa una vez con una entrada, dice cómo terminó (código de salida, señal, tiempo agotado o un límite) y lee el informe de AddressSanitizer o de UndefinedBehaviorSanitizer que haya dejado.
 - `splicefuzz triage` ejecuta otra vez los fallos y los cuelgues de una campaña y junta en un grupo los que probablemente son el mismo error. Escribe un informe en Markdown, JSON y SARIF y, por cada grupo, un directorio con una entrada y la orden que la vuelve a ejecutar. Un grupo es una conjetura, y [`docs/triage.md`](docs/triage.md#what-this-does-not-tell) (en inglés) dice dónde falla.
 - `splicefuzz tmin` hace más pequeña una entrada mientras muestre el mismo error, o mientras llegue a las mismas aristas.
-- `splicefuzz doctor` dice qué ofrece la máquina: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
+- `splicefuzz doctor` dice qué ofrece la máquina, y qué hacer con lo que falta: kernel, namespaces, Landlock, volcados de memoria, clang y sus sanitizers.
 - El parser de los informes de los sanitizers y las reglas de los grupos son una biblioteca aparte, [`splicefuzz-triage`](crates/splicefuzz-triage), que trata cada informe como texto hostil.
 
 Lo que todavía no hace: `fuzz` no agrupa ni minimiza los fallos por sí mismo; eso lo hacen después `triage` y `tmin`. Y solo pasa una comparación si el programa compara los bytes de la entrada tal como están. Lo siguen deteniendo un valor que se transforma antes, como un número en decimal, y un cambio que exige otra suma de comprobación ([`docs/roadblocks.md`](docs/roadblocks.md#what-comparisons-do-not-buy), en inglés).
 
-**El target se ejecuta en un [sandbox](docs/cli.md#sandbox) (en inglés) donde el sistema lo permite.** No tiene red, no ve ningún otro proceso, no encuentra tu directorio personal, y nada de lo que arranca le sobrevive. Solo escribe en sus propios directorios temporales y en lo que indique `--sandbox-write`. Donde los namespaces están denegados, como en la mayoría de los contenedores, Landlock le sigue negando esas escrituras y tu directorio personal, y [menos de lo demás](docs/threat-model.md#what-the-sandbox-leaves-open) (en inglés). La salida dice qué hubo, y `--sandbox require` se niega a ejecutarlo si falta algo. Ejecuta lo que no sea de confianza en una máquina desechable. También tiene límites para la memoria que usa, para sus procesos y para el tamaño de cada archivo que escribe, y [dejan huecos](docs/cli.md#limits) (en inglés). Aun así se trata como hostil: lo que escribe se lee con límites y se comprueba, en un proceso que ha [renunciado a sus propios permisos](docs/cli.md#the-fuzzer-confines-itself) (en inglés) donde Landlock funciona: solo escribe en su salida y no ejecuta nada. El [modelo de amenazas](docs/threat-model.md) (en inglés) dice qué huecos siguen abiertos.
+**El target se ejecuta en un [sandbox](docs/cli.md#sandbox) (en inglés), y splicefuzz también renuncia a sus propios permisos**, hasta donde el sistema lo permite:
+
+- **Lo que obtienes.** El target solo escribe en sus propios directorios temporales y en lo que indique `--sandbox-write`. No encuentra tu directorio personal, no tiene red, no ve ningún otro proceso, y nada de lo que arranca le sobrevive. Tiene límites para su memoria, para sus procesos y para el tamaño de cada archivo. El proceso que lee lo que escribe solo puede escribir en su salida y no puede ejecutar nada.
+- **Lo que sigue abierto.** Donde los namespaces están denegados, como en la mayoría de los contenedores, Landlock le sigue negando esas escrituras y tu directorio personal, y menos de lo demás. El target puede leer lo que está fuera de tu directorio personal y no se ha ocultado. La memoria residente no tiene límite. Un error del kernel atraviesa todo esto. Sin Landlock ni namespaces no hay sandbox.
+
+La salida dice qué hubo, `--sandbox require` se niega a ejecutar el target si falta algo, y `splicefuzz doctor` dice qué falta y qué se puede hacer. [La lista de lo que sigue abierto](docs/threat-model.md#what-the-sandbox-leaves-open) (en inglés) está completa hasta donde sabemos, y al lado está la prueba de cada promesa. **Ejecuta lo que no sea de confianza en una máquina desechable.**
 
 ### Requisitos
 
@@ -54,12 +59,12 @@ Aquí solo hace falta Docker, porque el contenedor de desarrollo trae lo demás.
 ```text
 sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes only /work/target/guided, reads only /work/target/guided, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 started    --seed 9, 1 seed in the queue, 9 positions in the map, forkserver executor
-progress   1000 executions in 0.2 s (3663 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
+progress   1000 executions in 0.2 s (4115 per second), no findings, 2 entries, 3 of 9 positions seen, 100.0% stable, cycle 3 with 2 favored
 ...
-progress   10000 executions in 2.8 s (3541 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
+progress   10000 executions in 2.3 s (4210 per second), 1 finding saved, 0 more not saved, 4 entries, 5 of 9 positions seen, 100.0% stable, cycle 14 with 4 favored
 seed       9
 ended      the budget is spent
-ran        10000 executions in 2.8 s (3541 per second)
+ran        10000 executions in 2.4 s (4140 per second)
 findings   1 finding saved, 0 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 0 with nothing new
 guards     8 in the target
@@ -112,7 +117,7 @@ rebuilt    42 bytes, equal to the stored file
 
 ```text
 verdict    crashed with SIGSEGV (signal 11)
-elapsed    0.6 ms
+elapsed    1.9 ms
 input      target/guided/crashes/id:000000,sig:11 (42 bytes)
 target     /work/target/magic-bytes
 limits     1GiB for a file, 2GiB of address space
@@ -148,7 +153,7 @@ position  count  place
 ```text
 seed       9
 ended      the budget is spent
-ran        10000 executions in 6.4 s (1539 per second)
+ran        10000 executions in 15.5 s (643 per second)
 findings   no findings
 executor   forkexec, with a deadline of 1000 ms
 limits     1GiB for a file, 2GiB of address space
@@ -183,7 +188,7 @@ equal
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.1 s (4237 per second)
+ran        5000 executions in 1.2 s (4095 per second)
 findings   1 finding saved, 24 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 24 with nothing new
 guards     5 in the target
@@ -211,7 +216,7 @@ output     target/dictionary
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.8 s (2767 per second)
+ran        5000 executions in 1.4 s (3360 per second)
 findings   1 finding saved, 138 more not saved
   SIGSEGV (signal 11): 1 saved, 0 repeated, 0 over the limit, 138 with nothing new
 guards     5 in the target
@@ -240,7 +245,7 @@ El fallo es la semilla con un solo cambio. El número también queda aprendido c
 ```text
 seed       1
 ended      the budget is spent
-ran        5000 executions in 1.7 s (2886 per second)
+ran        5000 executions in 1.1 s (4545 per second)
 findings   no findings
 guards     5 in the target
 coverage   1 entry, 2 of 6 positions seen, 100.0% stable
@@ -268,7 +273,7 @@ Esto funciona cuando el programa compara los bytes de la entrada tal como están
 ```text
 seed       1
 ended      the budget is spent
-ran        20000 executions in 14.7 s (1352 per second)
+ran        20000 executions in 24.5 s (815 per second)
 findings   8 findings saved, 1688 more not saved
   SIGABRT (signal 6): 8 saved, 0 repeated, 12 over the limit, 1676 with nothing new
 guards     8 in the target
@@ -292,13 +297,13 @@ De las 20 000 entradas fallaron 1696. Cada una costó un proceso nuevo que la re
 
 ```text
 verdict    crashed with SIGABRT (signal 6)
-elapsed    26.6 ms
+elapsed    36.4 ms
 input      target/persistent/crashes/id:000001,sig:06 (27 bytes)
 target     /work/target/echo-records
 limits     1GiB for a file, 2GiB for one allocation and none for all together, because of a sanitizer
 sandbox    landlock; no user, pid, network, mount, proc, process_limit, ipc: cannot create the namespaces: Operation not permitted (os error 1); denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp; files hidden by Landlock; the engine writes nothing, reads nothing, executes nothing, and is denied by Landlock (ABI 11): writes, tcp, device_ioctl, abstract_sockets, signals, unix_sockets, udp
 report     AddressSanitizer: heap-buffer-overflow
-access     read of 101 bytes at 0x7c1df69e005b
+access     read of 101 bytes at 0x7c0b083e005b
 stack
   #0   __asan_memcpy /work/target/echo-records+0xdbb9f
   #1   answer /work/targets/harnesses/echo-records.c:31:5
@@ -381,7 +386,7 @@ Las decisiones de las que parte el proyecto están en [`docs/adr`](docs/adr/READ
 | v0.5.0 | Una cola por ciclos con entradas favoritas y dos planes de energía, splicing, diccionarios, y recorte y recorridos opcionales; `cmin`, que reduce un corpus; dos obstáculos más; y la [ablación](docs/ablation.md), que mide cada mecanismo frente a sí mismo apagado |
 | v0.6.0 | Comparaciones: un target compilado con `cc --cmp` dice qué compara, `fuzz --cmp` lo escribe en la entrada y `fuzz --auto-dictionary` aprende palabras de ahí; `showmap --cmp`; y ocho obstáculos más, dos de los cuales no resuelve nada de lo que hay aquí |
 | v0.7.0 | Triage: `triage` junta los fallos de una campaña en grupos según una firma, con una clase y el CWE, y escribe informes en Markdown, JSON y SARIF; `tmin` hace más pequeña una entrada mientras muestre el mismo error; se leen los informes de UndefinedBehaviorSanitizer; y los grupos se midieron con errores conocidos, junto a CASR |
-| v0.8.0 | Encierro del target y del motor, límites de recursos y campañas que sobreviven a que las maten |
+| v0.8.0 | Encierro: el target en sus propios namespaces y bajo Landlock, el motor sin los permisos que no necesita, y límites para la memoria, los archivos y los procesos; `fuzz --resume`, para las campañas que alguien mata; y una batería de pruebas de caos que las mata |
 | v0.9.0 | La evaluación frente a AFL++ y libFuzzer, con sus datos crudos, y la tabla de lo que detiene al fuzzer |
 | v1.0.0 | Un modo para CI con una acción de GitHub y una campaña sobre proyectos reales |
 
@@ -414,7 +419,7 @@ Los crates están en [crates.io](https://crates.io/crates/splicefuzz-cli) desde 
 
 Este es el diseño de la 1.0. La 0.7.0 tiene todo lo que describe este párrafo: una campaña confirma sus fallos en un proceso nuevo, y `triage` y `tmin` los agrupan y los reducen después. `splicefuzz cc` compila el target con el clang de serie y le enlaza un runtime pequeño en C, que numera las aristas del programa y las cuenta en memoria compartida. El motor elige una entrada del corpus, la muta y ejecuta el target con un forkserver o en un bucle persistente. Si la ejecución tocó una arista, o un rango de cuentas, que no se había visto, la entrada pasa al corpus. Si el target se compiló para decir qué compara, eso también se puede escribir en la entrada. Los fallos se confirman en un proceso nuevo, se agrupan por su firma y se reducen a una entrada pequeña que sigue provocando el mismo error.
 
-- **El target se trata como hostil.** Lo que escribe se lee con límites y se escapa antes de mostrarlo. En la 1.0, el proceso que lo lee no tendrá permisos para lanzar el target, y el que lo lanza no leerá nada de él ([ADR 0009](docs/adr/0009-target-is-hostile.md)). Hoy un solo proceso hace las dos cosas. Lo que ya existe es que el motor nunca juzga memoria que el target todavía pueda cambiar: juzga una copia.
+- **El target se trata como hostil.** Lo que escribe se lee con límites y se escapa antes de mostrarlo. El proceso que lo lee no tiene permisos para lanzar el target, y el que lo lanza no lee nada de él ([ADR 0017](docs/adr/0017-confined-engine-and-auxiliary-process.md)). El motor nunca juzga memoria que el target todavía pueda cambiar: juzga una copia.
 - **El motor no puede mirar el reloj.** Se construye sin la biblioteca estándar y recibe de fuera la hora y la semilla de azar. Por eso se puede repetir una campaña ([ADR 0007](docs/adr/0007-unsafe-in-one-crate-and-pure-crates.md)).
 - **`unsafe` vive en un solo crate**, y [cada bloque está registrado](docs/unsafe.md) con la razón por la que es correcto.
 - **Cada arista tiene su propio byte.** El mapa mide lo que el programa necesita, para que no haya colisiones y un programa pequeño no pague por un mapa grande ([ADR 0005](docs/adr/0005-numbered-guards-and-exact-map.md)).

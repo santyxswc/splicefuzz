@@ -120,39 +120,50 @@ Before splicefuzz was designed, the official image of AFL++ (5.04a, with clang 2
 
 ## What the sandbox costs
 
-This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`, on code after 0.7.0. The targets do almost nothing: `exit-code` ends at once, and `harness-nothing` is an empty harness, both of [`testing/programs`](../testing/programs). Each cell is the median of three campaigns, in turns with the others.
-
-Where every layer works, in the container of `./dev.sh userns`:
-
-| | `--sandbox off` | In the sandbox | |
-| --- | --- | --- | --- |
-| 100 starts, `--blind` | 71 ms | 420 ms | 3.5 ms more for each one |
-| 2 100 starts, `--blind` | 1.44 s | 8.70 s | 3.5 ms more for each one |
-| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 16.6 s | 17.2 s | 4 % longer |
-| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 17.8 s | 18.5 s | 4 % longer |
+This is with [the sandbox](cli.md#sandbox) and with `--sandbox off`. "Before" is the code that had every layer, and "now" is the same after [the savings](#what-a-start-costs-and-what-was-saved). The targets do almost nothing: `exit-code` ends at once, `harness-nothing` is an empty harness, both of [`testing/programs`](../testing/programs), and `magic-bytes` is [a roadblock](roadblocks.md). Each cell is the median of five campaigns, in turns with the others, in microseconds for each execution.
 
 Where Landlock is the only layer, in the container of `./dev.sh`:
 
-| | `--sandbox off` | In the sandbox | |
-| --- | --- | --- | --- |
-| 100 starts, `--blind` | 71 ms | 215 ms | 1.4 ms more for each one |
-| 2 100 starts, `--blind` | 1.42 s | 4.40 s | 1.4 ms more for each one |
-| `--executor forkserver`, 60 000 inputs of `harness-nothing` | 16.9 s | 15.7 s | the noise is larger |
-| `--executor persistent`, 1 500 000 inputs of `harness-nothing` | 18.3 s | 17.8 s | the noise is larger |
+| | `--sandbox off` | In the sandbox, before | Now | More than without it |
+| --- | --- | --- | --- | --- |
+| `exit-code`, `--blind`, 1 500 starts | 537 | 1 595 | 1 302 | 0.8 ms for each start |
+| the same, with the static program of a release | 491 | 1 292 | 966 | 0.5 ms for each start |
+| `harness-nothing`, `forkexec`, 1 500 starts | 566 | 1 641 | 1 340 | 0.8 ms for each start |
+| `magic-bytes`, `forkexec`, 1 500 starts | 436 | 1 515 | 1 212 | 0.8 ms for each start |
+| `harness-nothing`, `forkserver`, 20 000 inputs | 216 | 238 | 196 | nothing |
+| `magic-bytes`, `forkserver`, 20 000 inputs | 155 | 179 | 141 | nothing |
+| `harness-nothing`, `persistent`, 700 000 inputs | 11.2 | 11.2 | 10.9 | nothing |
 
-There, each entry next to something hidden [gets a rule](cli.md#without-namespaces) at each start. The output directory is hidden, so what is next to it counts, unless it is in a temporary directory, which is hidden as a whole. These are 1 000 starts with an output directory in the checkout:
+Where every layer works, in the container of `./dev.sh userns`:
 
-| Other entries next to the output directory | `--sandbox off` | In the sandbox | More for each start |
-| --- | --- | --- | --- |
-| 0 | 0.81 s | 2.72 s | 1.9 ms |
-| 1 000 | 0.83 s | 8.68 s | 7.9 ms |
-| 4 000 | 0.87 s | 26.25 s | 25 ms |
+| | `--sandbox off` | In the sandbox, before | Now | More than without it |
+| --- | --- | --- | --- | --- |
+| `exit-code`, `--blind`, 1 500 starts | 531 | 2 885 | 2 979 | 2.4 ms for each start |
+| the same, with the static program of a release | 479 | 2 443 | 2 494 | 2.0 ms for each start |
+| `harness-nothing`, `forkexec`, 1 500 starts | 562 | 2 926 | 2 878 | 2.3 ms for each start |
+| `magic-bytes`, `forkexec`, 1 500 starts | 425 | 2 755 | 2 981 | 2.6 ms for each start |
+| `harness-nothing`, `forkserver`, 20 000 inputs | 208 | 225 | 227 | 9 % |
+| `magic-bytes`, `forkserver`, 20 000 inputs | 152 | 171 | 171 | 12 % |
+| `harness-nothing`, `persistent`, 700 000 inputs | 10.9 | 10.9 | 11.1 | the noise is larger |
 
-**So put the output in a directory with few other things**, if every input is a new process and namespaces are denied.
-
-- **A new process for each input pays all of it.** A target that needs 20 ms, such as many with AddressSanitizer, takes about 17 % longer with every layer. One that needs 1 ms takes four to five times as long.
-- **A forkserver pays it once**, and for each input the question about the processes that it left, which goes to the launcher and back. `magic-bytes`, [a roadblock](roadblocks.md), took 23 % longer, before Landlock was a layer.
+- **A new process for each input pays all of it.** With the program of a release, a target that needs 20 ms, such as many with AddressSanitizer, takes 2 % longer where Landlock is the only layer, and 10 % longer with every layer. `exit-code`, which needs 0.5 ms, takes twice and five times as long.
+- **A forkserver pays the start once.** With a PID namespace it also pays, for each input, the question about the processes that it left, which goes to the launcher and back.
+- **With a forkserver and Landlock alone the sandbox is even faster than `--sandbox off`.** Without a sandbox splicefuzz looks for what an input left in lists that it opens again each time. With one, a single list that stays open answers. That was not changed for `--sandbox off`.
+- **With every layer nothing was saved.** The differences between "before" and "now" in that table are noise.
 - The crashes and the timeouts of a campaign are run again in a new process, and each of these pays a start.
+
+Where Landlock is the only layer, each entry next to something hidden [gets a rule](cli.md#without-namespaces). The output directory is hidden, so what is next to it counts, unless it is in a temporary directory, which is hidden as a whole. These are 500 starts of `exit-code` with an output directory in the checkout, the median of three campaigns, without the wait for the disk at the end:
+
+| Other entries next to the output directory | `--sandbox off` | Before | Now |
+| --- | --- | --- | --- |
+| 0 | 0.44 s | 1.45 s | 0.94 s |
+| 200 | 0.34 s | 1.88 s | 1.59 s |
+| 1 000 | 0.39 s | 3.93 s | 3.72 s |
+| 4 000 | 0.35 s | 11.2 s | 11.3 s |
+
+The places are kept from one start to the next up to 256 of them. With more, each start finds them again, as before. **So put the output in a directory with few other things**, if every input is a new process and namespaces are denied.
+
+It was measured on 2026-12-29 on a Ryzen 7 5700G with Linux 7.3.11 (Landlock ABI 11), on four of its 16 threads, with the output of the first two tables on a tmpfs, one seed of two bytes, a fixed `--seed` and, except where the table says so, a release build with the C library of Debian. **The machine was not idle**: the load average was between 4 and 11, because of other programs on the other threads. The five campaigns of a cell differ by less than 5 % in the best rows and by up to 57 % in the worst one, where one campaign was slow. So a few percent mean nothing. An earlier session with a load of up to 14 had the same differences between "before" and "now", within 0.1 ms for a start.
 
 `--sandbox-restart` adds a start of the target every so many inputs. The same campaigns with other values, with every layer but Landlock and the IPC namespace, which came later:
 
@@ -165,11 +176,66 @@ There, each entry next to something hidden [gets a rule](cli.md#without-namespac
 
 One start again costs about 5 ms. **50 000 is the default because that is less than 1 % of the fastest campaign**, where it happens every half a second. What it buys is empty temporary directories, and no more: the processes of an input are ended before the next one in any case.
 
-It was measured on 2026-12-28 on a Ryzen 7 5700G with Linux 7.3.9 (Landlock ABI 11), with the output on a tmpfs except for the last table, one seed of two bytes, a fixed `--seed` and a release build with the C library of Debian. **The machine was not idle**: the load average was between 5 and 8, on 16 threads. The three campaigns of one cell differ by up to 25 %, and one with `persistent` took twice as long as the other two. So the small percentages are not far from the noise.
+That table was measured on 2026-12-28 on the same machine with Linux 7.3.9, with a load average between 5 and 8, before the savings. A start takes less time now where Landlock is the only layer, and as much as then with the namespaces.
+
+## What a start costs, and what was saved
+
+One start of `exit-code` with a new process, where Landlock is the only layer, before the savings. The times were taken inside the processes in campaigns of 1 000 starts, with the program that is linked with the C library of Debian. The whole period was 2.4 ms in the sandbox, and 0.7 ms without it:
+
+| Step | Time |
+| --- | --- |
+| The request to the auxiliary process, and its answer | 47 µs |
+| The temporary directory of the target | 32 µs |
+| `fork` and `execve` of the launcher | 456 µs |
+| The dynamic loader and the runtime of the launcher, until its first line | 407 µs |
+| Reading its order, and checking that it has one thread | 71 µs |
+| Its capabilities, and staying with its parent | 32 µs |
+| **Listing the directories next to what is hidden, and building the rules** | **470 µs** |
+| `execve` of the target until it runs | 297 µs |
+| The sweep, and removing the temporary directory | 72 µs |
+
+What was built:
+
+- **The auxiliary process keeps the places for the rules.** It opens them at the first start, and builds the rules of each start from them. Before each start it looks whether a directory that it listed, or a path that was named, has changed, and then finds everything again. The launcher adds what is only of this start: the temporary directory, the program and the descriptors. A start takes 0.3 ms less. **No target can reach more than before**: each one still has rules of its own, and one never gets a place of another. The tests are `what_is_kept_is_what_a_new_search_finds`, `a_change_is_seen_and_what_is_hidden_is_not_allowed_before_that` and `what_cannot_be_kept_is_left_to_the_launcher` in [`landlock.rs`](../crates/splicefuzz-os/src/sandbox/landlock.rs) of `splicefuzz-os`.
+- **No sweep is asked for if nothing can be left.** The auxiliary process adopts every process that loses its parent. So if the kernel says that its only child is the target that is alive, there is nothing to sweep. The engine reads that in one file, and saves a message and an answer: about 40 µs for each input of a forkserver. If the file says anything else or cannot be read, it asks.
+
+What was not, because a promise would be weaker:
+
+- **One set of rules for all the starts.** The temporary directory of each input would have to be in it, so an input could read and write in the one of another.
+- **One temporary directory for several inputs of `forkexec`.** The target of one input would find what another left. A session has that, and [says so](threat-model.md#what-the-sandbox-leaves-open), but with a new process for each input nothing is shared, and that is why somebody chooses it.
+- **One user and network namespace for several starts.** The target of an input could leave a socket for the next one, and the launcher of the next one would enter a namespace that a target was in.
+- **One sweep for several inputs.** What an input left would run while the next one does, and could change its verdict.
+- **A launcher that is forked and not executed.** It would save about 0.2 ms with the static program and 0.5 ms with the other. But the launcher would have a copy of the memory of its parent, and [ADR 0015](adr/0015-launcher-of-the-target.md) decided against that.
+
+**With every layer, most of the time is the kernel making and removing namespaces.** `unshare` of util-linux, which only makes the same ones and runs `true` in them, takes 1.3 ms more than `true` alone. About 0.5 ms of that is for the network namespace, and about as much for starting `unshare`. None of these can be taken away without taking its layer away.
+
+**The gates of the roadblocks did not get slower because of the sandbox.** The job "Roadblocks" of CI took 41 minutes once, and 24 to 29 before. All its gates, on four threads of the machine above with a release build, took 18.4 minutes with the code of 0.7.0, and 21.4 with the code that had every layer and the checkpoints, on a disk that other programs used. Shorter campaigns of the same kinds, in turns, say how much of that is the code:
+
+| Code | All the gates |
+| --- | --- |
+| 0.7.0 | 16.2 min |
+| With the namespaces | 16.5 min |
+| With Landlock for the target | 16.3 min |
+| With the engine confined | 17.1 min |
+| With the checkpoints | 17.3 min |
+| The same, with `--checkpoint-every none` | 16.8 min |
+| Now | 15.6 min |
+
+So one minute was ours: the question after each input. It is gone. The rest is not in the code. It has to be the runner, where the same job took between 17 and 38 minutes on `main` before the checkpoints. The blind campaigns of these gates run with `--sandbox off`. They make 3.8 million starts, ten campaigns at a time on four threads, and the sandbox would add 7 to 12 minutes here, and more on a runner, which takes about one and a half times as long or more. So they stay without it. The test `a_roadblock_takes_the_same_executions_in_namespaces` shows that the sandbox changes no execution.
+
+**The wait for the disk.** A campaign waits at its end, and at each checkpoint, until its files are on the disk, with one `syncfs` for the whole file system. That also writes what other programs have there. Waiting for each file alone was tried, on an SSD with ext4:
+
+| Files | `syncfs` | `fsync` for each one | The same two, while another program writes |
+| --- | --- | --- | --- |
+| 6 | 4.4 ms | 12 ms | 0.8 s and 0.02 s |
+| 60 | 7.7 ms | 133 ms | 0.9 s and 7.9 s |
+| 600 | 31 ms | 1.4 s | 1.5 s and 70 s |
+
+It is better only for a handful of files on a busy disk, so `syncfs` stays. Ten short campaigns on a disk that another program keeps busy can wait for several seconds each.
 
 ## What the confinement of the engine costs
 
-Where Landlock works, splicefuzz [confines itself](cli.md#the-fuzzer-confines-itself), and another process starts the target. This is the same sandbox for the target in both columns, without that and with it, and `--sandbox off` next to them. Each cell is the median of three campaigns, in turns with the others.
+Where Landlock works, splicefuzz [confines itself](cli.md#the-fuzzer-confines-itself), and another process starts the target. This is the same sandbox for the target in both columns, without that and with it, and `--sandbox off` next to them. Each cell is the median of three campaigns, in turns with the others. **These numbers are from before [the savings](#what-a-start-costs-and-what-was-saved)**, which took away what the `forkserver` pays in the first table.
 
 Where Landlock is the only layer, in the container of `./dev.sh`:
 
@@ -197,7 +263,7 @@ Where every layer works, in the container of `./dev.sh userns`:
 
 - **The start of a target pays almost nothing for the exchange of messages.** It is lost in the milliseconds that the sandbox takes.
 - **A command takes about 1 ms more to its first execution.** The first row is a campaign with a budget of one execution, from the start of the process to its report, so it also has the end of the campaign.
-- **Without a PID namespace the `forkserver` pays 15 to 20 µs for each input.** After each one somebody has to look for the processes that it left. That is the auxiliary process now, and asking it costs a message and an answer. With the PID namespace the question goes to the launcher, as before.
+- **Without a PID namespace the `forkserver` paid 15 to 20 µs for each input.** After each one somebody has to look for the processes that it left. That is the auxiliary process, and asking it cost a message and an answer. Now it is asked only if there can be one. With the PID namespace the question goes to the launcher, as before.
 - `magic-bytes` is no harness, so it has no row with `persistent`.
 
 It was measured on 2026-12-28 on the same machine, with a small program that calls the library with and without `SandboxOptions::confine_engine`, because the command always has both. The seed is of two bytes, `--seed` is 1, the build is a release with the C library of Debian, and the output is on a tmpfs. The load average was between 2.4 and 4.5, on 16 threads. The three campaigns of a cell differ by less than 3 % except in the rows with one execution, where they differ by up to 25 %.

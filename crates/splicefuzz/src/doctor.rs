@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use splicefuzz_core::Escaped;
-use splicefuzz_exec::{Landlock, Layer};
+use splicefuzz_exec::{Denial, Landlock, Layer};
+use splicefuzz_os::directory::{Directory, DirectoryError, FileName};
 use splicefuzz_os::file::find_program;
-use splicefuzz_os::probe::{self, CorePattern, MemoryControl};
+use splicefuzz_os::probe::{self, CorePattern, MemoryControl, NamespaceLock};
 use splicefuzz_os::sandbox::{self, Trial};
 
 use crate::limits::{FILE_SIZE, MEMORY, size};
@@ -115,7 +116,8 @@ pub struct DoctorReport {
 
 /// @brief Looks at what this host offers.
 ///
-/// Nothing is changed. The compiler is executed to ask where its libraries are,
+/// Nothing is changed. A directory is created in the working directory, to see what can be
+/// done there, and removed again. The compiler is executed to ask where its libraries are,
 /// and it has to answer within a deadline. Each layer of the sandbox is used once, in a
 /// process that exists only for that.
 ///
@@ -150,8 +152,14 @@ pub fn doctor(launcher: Option<&Path>) -> DoctorReport {
         Some(launcher) => sandbox::probe(launcher).map_err(|error| error.to_string()),
         None => Err("this program named no launcher".to_owned()),
     };
-    checks.extend(layers(&trial));
+    let host = Host {
+        lock: probe::namespace_lock(),
+        is_container: probe::container_sign().is_some(),
+        landlock: probe::landlock_abi().map_err(|_| ()),
+    };
+    checks.extend(layers(&trial, &host));
     checks.push(engine(&trial));
+    checks.push(resume(Path::new(".")));
     checks.push(memory_cgroup(probe::memory_control()));
     checks.extend(clang::checks());
     checks.push(symbolizer(find_program("llvm-symbolizer".as_ref())));
@@ -382,12 +390,109 @@ fn memory_limit(hard: Option<u64>) -> Check {
     )
 }
 
+/// @brief What says why a layer is missing.
+#[derive(Debug)]
+struct Host {
+    /// @brief The setting that denies namespaces, if one does.
+    lock: Option<NamespaceLock>,
+    /// @brief Whether this looks like a container.
+    is_container: bool,
+    /// @brief The version of Landlock. `None` if the kernel has none, and an error if
+    /// nobody may ask.
+    landlock: Result<Option<u32>, ()>,
+}
+
+/// @brief Says what to do about a layer that does not work.
+///
+/// @param layer The layer.
+///
+/// @param without_user Whether the namespace of the user does not work either.
+///
+/// @param host What is known about the reason.
+///
+/// @return The advice, or nothing if there is none.
+fn remedy(layer: Layer, without_user: bool, host: &Host) -> String {
+    match layer {
+        Layer::Landlock => match host.landlock {
+            Ok(Some(version)) => format!(
+                "This kernel has ABI {version}, and it needs {}: Linux 6.2 or newer.",
+                Landlock::OLDEST
+            ),
+            Ok(None) => "It needs Linux 6.2 or newer, with Landlock in it and turned on: \
+                         `landlock` has to be in `/sys/kernel/security/lsm`, and the parameter \
+                         `lsm=` of the kernel decides that."
+                .to_owned(),
+            Err(()) => "Something forbids asking for it, such as the filter of system calls of a \
+                        container engine. The one of Docker allows it since 20.10.18."
+                .to_owned(),
+        },
+        Layer::User => {
+            let mut advice = Vec::new();
+            if let Some(lock) = host.lock {
+                advice.push(format!(
+                    "A setting of this machine denies it. `sudo sysctl -w {}` allows it, for \
+                     every program and until the next start.",
+                    lock.opened_by()
+                ));
+            }
+            if host.is_container {
+                advice.push(
+                    "This looks like a container, whose engine has to allow namespaces. Docker \
+                     does with a seccomp profile that has `unshare` and `mount`, and with \
+                     `--security-opt systempaths=unconfined`. Outside of the container it can \
+                     work as it is."
+                        .to_owned(),
+                );
+            }
+            advice.join(" ")
+        }
+        _ if without_user => "It needs `namespace_user`.".to_owned(),
+        Layer::Proc if host.is_container => "A container that covers a part of its `/proc` can \
+                                             mount no other one. In Docker, `--security-opt \
+                                             systempaths=unconfined` leaves it uncovered."
+            .to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// @brief Says from which kernel on something is denied that this one leaves open.
+///
+/// @param landlock What this kernel has.
+///
+/// @return A sentence, or nothing if it denies all of it.
+fn newer(landlock: Landlock) -> String {
+    let missing: Vec<_> = landlock
+        .lacks()
+        .map(|denial| {
+            // Where each version of the interface arrived.
+            let release = match denial {
+                Denial::Writes => "6.2",
+                Denial::Tcp => "6.7",
+                Denial::DeviceIoctl => "6.10",
+                Denial::AbstractSockets | Denial::Signals => "6.12",
+                Denial::UnixSockets => "7.1",
+                Denial::Udp => "7.2",
+            };
+            format!("`{}` needs Linux {release}", denial.name())
+        })
+        .collect();
+    if missing.is_empty() {
+        return String::new();
+    }
+    format!("A newer kernel denies more: {}.", missing.join(", "))
+}
+
 /// @brief Describes the layers of the sandbox, each of which was really used.
 ///
 /// @param trial What became of them, or why nothing did.
 ///
+/// @param host What says why one is missing.
+///
 /// @return One check for each layer.
-fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
+fn layers(trial: &Result<Trial, String>, host: &Host) -> [Check; Layer::ALL.len()] {
+    let without_user = trial
+        .as_ref()
+        .is_ok_and(|trial| trial.trouble(Layer::User).is_some());
     Layer::ALL.map(|layer| {
         let (name, purpose) = match layer {
             Layer::User => (
@@ -423,24 +528,29 @@ fn layers(trial: &Result<Trial, String>) -> [Check; Layer::ALL.len()] {
             ),
         };
         let note = format!("{purpose} It is used if it is there, unless `--sandbox off` is given.");
+        let with = |advice: String| match advice.as_str() {
+            "" => note.clone(),
+            advice => format!("{note} {advice}"),
+        };
         match trial {
             Err(reason) => Check::new(name, Status::Unknown, reason, note),
             Ok(trial) => match trial.trouble(layer) {
                 None => {
                     let landlock = Landlock::of_this_kernel();
-                    let value = match landlock.filter(|_| layer == Layer::Landlock) {
-                        Some(landlock) => format!(
-                            "works, ABI {}: denies {}",
-                            landlock.version(),
-                            denied(landlock)
-                        ),
-                        None => "works".to_owned(),
+                    let Some(landlock) = landlock.filter(|_| layer == Layer::Landlock) else {
+                        return Check::new(name, Status::Ok, "works", note);
                     };
-                    Check::new(name, Status::Ok, value, note)
+                    let value = format!(
+                        "works, ABI {}: denies {}",
+                        landlock.version(),
+                        denied(landlock)
+                    );
+                    Check::new(name, Status::Ok, value, with(newer(landlock)))
                 }
                 Some(trouble) => {
                     let value = format!("cannot {}: {}", trouble.step, trouble.error());
-                    Check::new(name, Status::Missing, value, note)
+                    let advice = remedy(layer, without_user, host);
+                    Check::new(name, Status::Missing, value, with(advice))
                 }
             },
         }
@@ -464,9 +574,83 @@ fn engine(trial: &Result<Trial, String>) -> Check {
             None => Check::new(name, Status::Ok, "possible", note),
             Some(trouble) => {
                 let value = format!("not possible: {}", trouble.error());
+                let note = format!("{note} It needs `landlock`.");
                 Check::new(name, Status::Missing, value, note)
             }
         },
+    }
+}
+
+/// @brief Describes whether a campaign that writes in a directory could go on later.
+///
+/// It depends on the file system: a checkpoint takes the place of the one before in one
+/// step, a new file never takes the place of another, and a lock keeps two processes from
+/// working in one directory.
+///
+/// @param directory The directory in which the trial has one of its own.
+///
+/// @return The check.
+fn resume(directory: &Path) -> Check {
+    let name = "resume";
+    let note = "A campaign needs it from the file system of its output directory, to be cut at \
+                any moment and to go on with `fuzz --resume`. What was tried is the working \
+                directory.";
+    let place = directory.join(format!("splicefuzz-doctor-{}", std::process::id()));
+    let trial = match Directory::create(&place, 0o700) {
+        Ok(trial) => trial,
+        Err(error) => {
+            let note = format!("{note} Start this where the output directory will be.");
+            return Check::new(name, Status::Unknown, explained(&error), note);
+        }
+    };
+    let result = keeps_a_campaign(&trial);
+    // What is in it was created a moment ago.
+    let _ = std::fs::remove_dir_all(&place);
+    match result {
+        Ok(()) => Check::new(name, Status::Ok, "possible", note),
+        Err(error) => {
+            let note = format!("{note} Put the output directory in another file system.");
+            let value = format!("not possible: {error}");
+            Check::new(name, Status::Missing, value, note)
+        }
+    }
+}
+
+/// @brief Does with a directory what a campaign and its resume do.
+///
+/// @param directory An empty directory.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` What does not work.
+fn keeps_a_campaign(directory: &Directory) -> Result<(), String> {
+    let why = |error: DirectoryError| explained(&error);
+    let name = FileName::new(b"trial").map_err(|error| error.to_string())?;
+    directory.create_file(&name, b"1").map_err(why)?;
+    match directory.create_file(&name, b"2") {
+        Err(DirectoryError::Exists) => {}
+        Err(error) => return Err(why(error)),
+        Ok(()) => return Err("a new file takes the place of another one".to_owned()),
+    }
+    let lock = directory.lock(&name).map_err(why)?;
+    match directory.lock(&name) {
+        Err(DirectoryError::Locked) => {}
+        Err(error) => return Err(why(error)),
+        Ok(_) => return Err("a lock that is taken is given again".to_owned()),
+    }
+    drop(lock);
+    directory.replace_file(&name, b"3").map_err(why)
+}
+
+/// @brief Says an error with its reason.
+///
+/// @param error The error.
+///
+/// @return Both.
+fn explained(error: &DirectoryError) -> String {
+    match std::error::Error::source(error) {
+        Some(source) => format!("{error}: {source}"),
+        None => error.to_string(),
     }
 }
 

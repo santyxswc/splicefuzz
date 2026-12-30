@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use splicefuzz_core::Verdict;
 use splicefuzz_core::coverage::Trace;
-use splicefuzz_e2e::{namespaces_are_promised as promised, program};
+use splicefuzz_e2e::{landlock, namespaces_are_promised as promised, program};
 use splicefuzz_engine::Executor as _;
 use splicefuzz_exec::{
     Arg, ExecError, ForkExec, Layer, Layers, Sandbox, Settings, SpawnError, TargetCommand,
@@ -89,19 +89,33 @@ fn each_layer_works_without_the_others_in_namespaces() {
     if !promised() {
         return;
     }
-    // Each line says what one layer changes.
-    let look = "exec >&2; [ \"$$\" -lt 9 ] && echo pid; \
-                [ \"$(wc -l < /proc/net/dev)\" = 3 ] && echo network; \
-                [ -z \"$(ls -A /run)\" ] && echo mount; \
-                grep -q '^Max processes *5[0-9] ' /proc/self/limits && echo limit; exit 7";
-    let all = [Layer::Pid, Layer::Network, Layer::Mount, Layer::Processes];
-    let outside = std::fs::read_to_string("/proc/net/dev").unwrap();
-    // The test container has only a loopback too, so the layer shows in no line.
-    let network = outside.lines().count() == 3;
+    let own = |name: &str| {
+        let link = std::fs::read_link(Path::new("/proc/self/ns").join(name)).unwrap();
+        link.into_os_string().into_string().unwrap()
+    };
+    // Each line says what one layer changes. Landlock is not among them, and it could do
+    // the work of another one unseen.
+    let look = format!(
+        "exec >&2; [ \"$$\" -lt 9 ] && echo pid; \
+         [ \"$(readlink /proc/self/ns/net)\" != '{}' ] && echo network; \
+         [ \"$(readlink /proc/self/ns/ipc)\" != '{}' ] && echo ipc; \
+         [ -z \"$(ls -A /run)\" ] && echo mount; \
+         grep -q '^Max processes *5[0-9] ' /proc/self/limits && echo limit; exit 7",
+        own("net"),
+        own("ipc")
+    );
+    let all = [
+        Layer::Pid,
+        Layer::Network,
+        Layer::Ipc,
+        Layer::Mount,
+        Layer::Processes,
+    ];
     for wanted in [
         &[][..],
         &[Layer::Pid],
         &[Layer::Network],
+        &[Layer::Ipc],
         &[Layer::Mount],
         &[Layer::Processes],
         &[Layer::Pid, Layer::Mount],
@@ -109,18 +123,19 @@ fn each_layer_works_without_the_others_in_namespaces() {
     ] {
         let mut sandbox = sandbox(wanted);
         sandbox.hide(Path::new("/run")).unwrap();
-        let (verdict, text) = run(script(look), sandbox).unwrap();
+        let (verdict, text) = run(script(&look), sandbox).unwrap();
         assert_eq!(verdict, completed(7), "{wanted:?}");
-        let found: Vec<&str> = text.lines().filter(|line| *line != "network").collect();
+        let found: Vec<&str> = text.lines().collect();
         let names = [
             (Layer::Pid, "pid"),
+            (Layer::Network, "network"),
+            (Layer::Ipc, "ipc"),
             (Layer::Mount, "mount"),
             (Layer::Processes, "limit"),
         ];
         let expected = names.iter().filter(|(layer, _)| wanted.contains(layer));
         let expected: Vec<&str> = expected.map(|(_, name)| *name).collect();
         assert_eq!(found, expected, "{wanted:?}");
-        assert!(network || !text.contains("network") || wanted.contains(&Layer::Network));
     }
 }
 
@@ -154,6 +169,18 @@ fn a_step_that_fails_stops_the_run_in_namespaces() {
         assert!(text.starts_with("the sandbox could not be prepared: cannot "));
         assert!(text.contains("(/sys/fs)"), "{text}");
         assert!(error.source().is_some());
+    }
+    // The rules are built by the last process, below the first one of the namespace.
+    if landlock().is_some() {
+        let place = std::env::temp_dir().join(format!("namespaces-gone-{}", std::process::id()));
+        std::fs::create_dir(&place).unwrap();
+        let mut sandbox = sandbox(&[Layer::Pid, Layer::Landlock]);
+        sandbox.allow_writing(&place).unwrap();
+        std::fs::remove_dir(&place).unwrap();
+        let error = refused(run(command("exit-code", &["0"]), sandbox));
+        assert!(matches!(error, SpawnError::Confine { .. }), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains(place.to_str().unwrap()), "{text}");
     }
 }
 

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use splicefuzz_e2e::{BUGS, Bug, program};
 
 use crate::campaign::{finish, start};
-use crate::support::{complaint, harmless, parse, splicefuzz, stdout, vacant};
+use crate::support::{complaint, harmless, parse, splicefuzz, stdout, take_sandbox, vacant};
 
 /// @brief The sum of the schema of SARIF, which `testing/schemas/THIRD-PARTY.md` has too.
 const SCHEMA_SUM: &str = "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e";
@@ -265,6 +265,10 @@ fn every_planted_bug_has_one_group_of_its_own_in_the_three_forms() {
     }
     assert_eq!(seen, [1; BUGS]);
     assert_eq!(object["not_reproduced"].as_array().unwrap().len(), BUGS);
+    // Where the target ran, as in the object of every other command.
+    let limits = json!({ "file_size": 1 << 30, "memory": null, "oom_is_bug": false });
+    assert_eq!(object["limits"], limits);
+    take_sandbox(&mut object.clone());
 
     assert_eq!(validate(&sarif), (Some(0), String::new()));
     // The check is not one that accepts anything.

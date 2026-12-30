@@ -27,6 +27,7 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{TcpStream, UdpSocket};
 use std::os::linux::net::SocketAddrExt as _;
+use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -51,6 +52,9 @@ struct Attack {
     port: u16,
     /// @brief Another process of the user.
     pid: Pid,
+    /// @brief The children of this process, in a file that was opened before the campaign.
+    /// Where this process is confined, there is only the auxiliary one.
+    children: File,
     /// @brief How many times the campaign has asked.
     asked: Cell<u32>,
 }
@@ -110,6 +114,8 @@ impl Attack {
                 rustix::process::kill_process(self.pid, Signal::CONT).map_err(Into::into),
             ),
             ("kill_pidfd", signalled.map_err(Into::into)),
+            ("look_into", look_into(self.pid)),
+            ("look_into_child", self.child().and_then(look_into)),
             ("tcp", TcpStream::connect(address).map(drop)),
             ("udp", datagram(address)),
             (
@@ -118,6 +124,7 @@ impl Attack {
                     .and_then(|name| UnixStream::connect_addr(&name))
                     .map(drop),
             ),
+            ("unix", UnixStream::connect(outside("socket")).map(drop)),
             // This one is allowed: it is what a campaign does.
             (
                 "output",
@@ -125,6 +132,39 @@ impl Attack {
             ),
         ]
     }
+}
+
+impl Attack {
+    /// @brief Finds the first child of this process.
+    ///
+    /// @return Its PID.
+    ///
+    /// @retval `Err(_)` There is none.
+    fn child(&self) -> io::Result<Pid> {
+        let mut text = [0; 64];
+        let len = self.children.read_at(&mut text, 0)?;
+        let text = String::from_utf8_lossy(text.get(..len).unwrap_or_default());
+        let first = text.split(' ').next().and_then(|first| first.parse().ok());
+        first
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| io::Error::other("no child"))
+    }
+}
+
+/// @brief Asks which program another process runs.
+///
+/// Before the kernel says it, it asks whether this process could trace the other one, and
+/// a link is nothing that the rules for files are about. So this says without unsafe code
+/// whether the memory of the other process is out of reach. `ptrace` and the calls that
+/// read and write memory are tried next to the rules, in `splicefuzz-os`.
+///
+/// @param process The process.
+///
+/// @return Nothing.
+///
+/// @retval `Err(_)` It is denied.
+fn look_into(process: Pid) -> io::Result<()> {
+    fs::read_link(format!("/proc/{process}/exe")).map(drop)
 }
 
 /// @brief Moves a new file from the output to another directory.
@@ -189,7 +229,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if mode == "off" {
         options.sandbox.mode = SandboxMode::Off;
     }
+    let own = std::process::id();
     let attack = Attack {
+        children: File::open(format!("/proc/{own}/task/{own}/children"))?,
         output: output.into(),
         outside: outside.into(),
         secret: secret.into(),

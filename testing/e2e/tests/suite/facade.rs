@@ -15,10 +15,12 @@ use std::time::Duration;
 use splicefuzz::repro::Symbolizer;
 use splicefuzz::triage::ErrorKind;
 use splicefuzz::{
-    CoreDumps, Error, ErrorClass, ReadError, ReportOutcome, ReproOptions, ReproReport, Verdict,
+    Budget, CoreDumps, Error, ErrorClass, FuzzOptions, ReadError, ReportOutcome, ReproOptions,
+    ReproReport, Verdict,
 };
 use splicefuzz_e2e::program;
 
+use crate::cmin::Never;
 use crate::support::{LONG, completed, crashed};
 
 /// @brief Writes an input for one test.
@@ -175,4 +177,51 @@ fn an_engine_with_several_threads_is_not_confined_and_that_is_an_error() {
     assert_eq!(error.class(), ErrorClass::Infrastructure);
     // Nothing was confined: this process can still open what it likes.
     assert!(std::fs::read_dir("/").is_ok());
+}
+
+#[test]
+fn nothing_of_a_checkpoint_is_read_before_the_engine_is_confined() {
+    if splicefuzz_e2e::landlock().is_none() {
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("facade-order");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("seeds")).unwrap();
+    std::fs::write(root.join("seeds/a"), "x").unwrap();
+    let options = |confine_engine| {
+        let mut options = FuzzOptions::new(
+            root.join("seeds"),
+            root.join("out"),
+            program("harness-nothing"),
+        );
+        options.budget = Some(Budget::Executions(20));
+        options.sandbox.launcher = Some(env!("CARGO_BIN_EXE_runner").into());
+        options.sandbox.confine_engine = confine_engine;
+        options
+    };
+    splicefuzz::fuzz(options(false), Never, ()).unwrap();
+    let resume = |confine_engine| {
+        let resumed = splicefuzz::resume(options(confine_engine), &[], Never, ());
+        resumed.unwrap_err()
+    };
+    // Whoever reads one of these finds an error. An engine with the threads of this
+    // process cannot be confined, so that is the error of one that is confined first.
+    let mut queue = std::fs::read_dir(root.join("out/queue")).unwrap();
+    let entry = queue.next().unwrap().unwrap().path();
+    let names = ["out/splicefuzz/checkpoint", "out/events.jsonl"];
+    let places = names.into_iter().map(|name| root.join(name));
+    for place in places.chain([entry]) {
+        let name = place.display();
+        let kept = root.join("kept");
+        std::fs::rename(&place, &kept).unwrap();
+        let error = resume(true);
+        assert!(matches!(error, Error::Engine { .. }), "{name}: {error:?}");
+        let error = resume(false);
+        assert!(
+            matches!(error, Error::Output(_) | Error::Resume(_)),
+            "{name}: {error:?}"
+        );
+        std::fs::rename(&kept, &place).unwrap();
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

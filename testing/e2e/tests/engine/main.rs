@@ -77,6 +77,7 @@ fn expected(attempt: &str, landlock: Landlock) -> &'static str {
         "tcp" => (denies(Denial::Tcp), DENIED),
         "udp" => (denies(Denial::Udp), DENIED),
         "abstract" => (denies(Denial::AbstractSockets), NOT_PERMITTED),
+        "unix" => (denies(Denial::UnixSockets), DENIED),
         "kill" | "kill_pidfd" => (denies(Denial::Signals), NOT_PERMITTED),
         _ => (true, DENIED),
     };
@@ -110,6 +111,8 @@ fn attack(name: &str, mode: &str, executor: &str) -> (BTreeMap<String, String>, 
     let _udp = UdpSocket::bind(("127.0.0.1", port)).unwrap();
     let address = SocketAddr::from_abstract_name(port.to_string()).unwrap();
     let _socket = UnixListener::bind_addr(&address).unwrap();
+    let path = outside.join("socket");
+    let _named = UnixListener::bind(&path).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_escaping-engine"))
         .args([mode, executor])
         .arg(&seeds)
@@ -128,6 +131,7 @@ fn attack(name: &str, mode: &str, executor: &str) -> (BTreeMap<String, String>, 
         (name.to_owned(), result.to_owned())
     });
     let results = results.collect();
+    fs::remove_file(path).unwrap();
     let left = names(&outside);
     fs::remove_dir_all(root).unwrap();
     (results, left)
@@ -146,7 +150,12 @@ fn cannot_leave(name: &str) {
         // The campaign goes on, and is the same.
         assert_eq!(confined.remove("executions").unwrap(), "300");
         assert_eq!(free.remove("executions").unwrap(), "300");
-        assert_eq!(confined.len(), 19);
+        assert_eq!(confined.len(), 22);
+        if executor == "forkexec" {
+            // No target lives between two inputs, and without a sandbox nobody else does.
+            assert_eq!(free["look_into_child"], "no child");
+            free.insert("look_into_child".to_owned(), "done".to_owned());
+        }
         for (attempt, result) in confined {
             let wanted = expected(&attempt, landlock);
             assert_eq!(result, wanted, "{executor} {attempt}");
