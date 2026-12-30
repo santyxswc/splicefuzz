@@ -18,8 +18,8 @@ on:
       - "crates/splicefuzz-engine/**"
       - "crates/splicefuzz-mutators/**"
       - "crates/splicefuzz-proto/**"
-      - "crates/splicefuzz-os/src/shared.rs"
-      - "crates/splicefuzz-os/src/shared/**"
+      # All of it: Miri builds the whole crate, with another way to call the system.
+      - "crates/splicefuzz-os/**"
       - "fuzz/**"
       - "testing/synthetic/**"
       - "deny.toml"
@@ -31,8 +31,8 @@ on:
       - "crates/splicefuzz-engine/**"
       - "crates/splicefuzz-mutators/**"
       - "crates/splicefuzz-proto/**"
-      - "crates/splicefuzz-os/src/shared.rs"
-      - "crates/splicefuzz-os/src/shared/**"
+      # All of it: Miri builds the whole crate, with another way to call the system.
+      - "crates/splicefuzz-os/**"
       - "fuzz/**"
       - "testing/synthetic/**"
       - "deny.toml"
