@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 **The target runs in a sandbox, splicefuzz gives up its own rights before it runs it, and a campaign that was killed goes on.** The sandbox is on by default and uses what the system allows to a normal user: namespaces and Landlock. Where namespaces are denied, as in most containers, Landlock is what is left, and more is open. The output of every command says what was in place.
 
 **What to do:**
@@ -334,7 +336,8 @@ The first release. splicefuzz runs a program once on an input and says how it en
 - `splicefuzz`, the library behind the commands, and the crates under it: `splicefuzz-core` and `splicefuzz-engine`, which are `no_std`; `splicefuzz-exec`, which runs the target; and `splicefuzz-sys`, the only one with `unsafe` code, all of it listed in `docs/unsafe.md`.
 - A static binary for Linux on x86-64. The archive has a CycloneDX bill of materials and signed provenance, and the build is reproducible.
 
-[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/santyxswc/splicefuzz/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.8.0
 [0.7.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.7.0
 [0.6.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.6.0
 [0.5.0]: https://github.com/santyxswc/splicefuzz/releases/tag/v0.5.0

@@ -6,7 +6,7 @@ splicefuzz runs a program with memory errors, on purpose, millions of times, wit
 
 **It is not a proven boundary, and it has gaps**: [what the sandbox leaves open](#what-the-sandbox-leaves-open), [what the confinement of the engine leaves open](#what-the-confinement-of-the-engine-leaves-open) and [what is not promised](#what-is-not-promised) are the lists. Run what you do not trust in a machine that you can throw away.
 
-The confinement, the limits and the campaigns that go on are of v0.8.0, which is not released yet. What else is there is of the versions before it, and [a table](#what-holds-without-the-sandbox-too) lists it with its tests. What is planned and does not exist yet says so: it is in the last column of the table of threats, with a phase after 7.
+The confinement, the limits and the campaigns that go on are of v0.8.0. What else is there is of the versions before it, and [a table](#what-holds-without-the-sandbox-too) lists it with its tests. What is planned and does not exist yet says so: it is in the last column of the table of threats, with a phase after 7.
 
 ## What is protected
 

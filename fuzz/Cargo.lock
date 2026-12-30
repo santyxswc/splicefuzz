@@ -83,7 +83,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "splicefuzz-contract"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
@@ -91,11 +91,11 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-core"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "splicefuzz-engine"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-triage",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-mutators"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-core",
  "splicefuzz-engine",
@@ -124,14 +124,14 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-proto"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-core",
 ]
 
 [[package]]
 name = "splicefuzz-synthetic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-contract",
  "splicefuzz-core",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "splicefuzz-triage"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "splicefuzz-core",
 ]
